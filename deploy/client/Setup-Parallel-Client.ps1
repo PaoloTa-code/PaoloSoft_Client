@@ -5,14 +5,14 @@
 .DESCRIPTION
     Clona o aggiorna la nuova architettura Thin Client (`PaoloSoft_client`) in una cartella separata
     senza toccare la produzione esistente (`Desktop\PaoloSoft2`):
-      1. Clona/aggiorna il branch Git indicato (default: 'cleaning') in `Desktop\PaoloSoft_client`.
+      1. Clona/aggiorna il branch Git indicato (default: 'main') in `Desktop\PaoloSoft_client`.
       2. Crea un virtualenv leggero con `requirements-client.txt` (solo PyQt6 + httpx, zero Firebird/Playwright).
       3. Scrive `Desktop\PaoloSoft_client\config.json` puntato al Server parallelo (`http://<ServerHost>:<Port>`)
          con `profile_name` ben visibile nel titolo finestra.
       4. Crea un collegamento Desktop distinto (`PaoloSoft Client (Parallelo 27500).lnk`).
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup-Parallel-Client.ps1 -ServerHost 192.168.10.85 -Port 27500 -ApiToken "<TOKEN>" -Branch cleaning
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup-Parallel-Client.ps1 -ServerHost 192.168.10.85 -Port 27500 -ApiToken "<TOKEN>" -Branch main
 #>
 
 [CmdletBinding()]
@@ -88,7 +88,12 @@ $DesktopRoot = if (Test-Path (Join-Path $env:USERPROFILE "Desktop")) {
 }
 
 if (-not $ClientDir) {
-    $ClientDir = Join-Path $DesktopRoot "PaoloSoft_client"
+    $scriptRepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    if ((Test-Path (Join-Path $scriptRepoRoot "ui\shell\bootstrap.py")) -and -not (Test-Path (Join-Path $scriptRepoRoot "microservices\server\app.py"))) {
+        $ClientDir = $scriptRepoRoot
+    } else {
+        $ClientDir = Join-Path $DesktopRoot "PaoloSoft_client"
+    }
 }
 if (-not $ProfileName) {
     $ProfileName = if ($Port -ne 27400) { "STAGING (Parallelo :$Port)" } else { "Server Principale" }
@@ -124,7 +129,7 @@ if (-not (Test-Path (Join-Path $ClientDir ".git"))) {
     Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "reset", "--hard", "origin/$Branch") -FailureMessage "git reset Client fallito"
 }
 
-foreach ($batName in @("Avvia-Client.bat", "Aggiorna-Client.bat")) {
+foreach ($batName in @("Avvia-Client.bat", "Aggiorna-Client.bat", "Configura-Client.bat")) {
     $srcBat = Join-Path $ClientDir "deploy\client\$batName"
     $dstBat = Join-Path $ClientDir $batName
     if (Test-Path $srcBat) {

@@ -65,13 +65,13 @@ function Write-Utf8NoBom {
 
 function Sync-RootClientLaunchers {
     param([string]$CodeRoot)
-    foreach ($batName in @("Avvia-Client.bat", "Aggiorna-Client.bat")) {
+    foreach ($batName in @("Avvia-Client.bat", "Aggiorna-Client.bat", "Configura-Client.bat")) {
         $srcBat = Join-Path $CodeRoot "deploy\client\$batName"
         $dstBat = Join-Path $CodeRoot $batName
-        if ((Test-Path $srcBat) -and (Test-Path $dstBat)) {
-            $srcHash = (Get-FileHash -Path $srcBat -Algorithm SHA256).Hash
-            $dstHash = (Get-FileHash -Path $dstBat -Algorithm SHA256).Hash
-            if ($srcHash -ne $dstHash) {
+        $hasRootBatch = (Test-Path (Join-Path $CodeRoot "Avvia-Client.bat")) -or (Test-Path $dstBat)
+        if ((Test-Path $srcBat) -and $hasRootBatch) {
+            $needsCopy = (-not (Test-Path $dstBat)) -or ((Get-FileHash -Path $srcBat -Algorithm SHA256).Hash -ne (Get-FileHash -Path $dstBat -Algorithm SHA256).Hash)
+            if ($needsCopy) {
                 Copy-Item -Path $srcBat -Destination $dstBat -Force
                 Write-ClientLog "Aggiornato launcher root '$batName' da deploy\client."
             }
