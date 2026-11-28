@@ -160,9 +160,16 @@ if (-not $SkipPull -and (Test-Path (Join-Path $ClientDir ".git")) -and (Get-Comm
     $dirty = (& git -C $ClientDir status --porcelain 2>$null | Out-String).Trim()
     if (-not $dirty) {
         Write-Host "[1/4] Aggiornamento codice Client da GitHub (origin/$Branch)..." -ForegroundColor Green
-        & git -C $ClientDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
-        & git -C $ClientDir fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}"
-        if ($LASTEXITCODE -eq 0) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & git -C $ClientDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
+            & git -C $ClientDir fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" 2>$null | Out-Null
+            $fetchExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($fetchExit -eq 0) {
             Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "checkout", "-B", $Branch, "origin/$Branch") -FailureMessage "git checkout Client fallito"
             Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "reset", "--hard", "origin/$Branch") -FailureMessage "git reset Client fallito"
         } else {

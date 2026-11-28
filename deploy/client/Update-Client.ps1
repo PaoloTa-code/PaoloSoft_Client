@@ -120,35 +120,48 @@ if (-not (Test-Path $VenvPython)) {
     & $VenvPython -m pip install --upgrade pip --quiet 2>$null | Out-Null
 }
 
+function Invoke-GitCapture {
+    param([Parameter(Mandatory = $true)][string[]]$Args)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & git @Args 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return @{ Code = $code; Output = (($out | Out-String).Trim()) }
+}
+
 if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-ClientLog "Controllo aggiornamenti GitHub ($Branch)..."
-    & git -C $AppDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
-    $fetchOut = (& git -C $AppDir fetch --prune origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) {
-        Write-ClientLog "Errore git fetch da origin/$Branch`: $fetchOut" "ERROR"
-        throw "Aggiornamento Client fallito (git fetch): $fetchOut"
+    [void](Invoke-GitCapture -Args @("-C", $AppDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"))
+    $fetchRes = Invoke-GitCapture -Args @("-C", $AppDir, "fetch", "--prune", "origin", "+refs/heads/${Branch}:refs/remotes/origin/${Branch}")
+    if ($fetchRes.Code -ne 0) {
+        Write-ClientLog "Errore git fetch da origin/$Branch`: $($fetchRes.Output)" "ERROR"
+        throw "Aggiornamento Client fallito (git fetch): $($fetchRes.Output)"
     }
-    $localSha = (& git -C $AppDir rev-parse HEAD 2>$null | Out-String).Trim()
-    $remoteSha = (& git -C $AppDir rev-parse "origin/$Branch" 2>$null | Out-String).Trim()
-    $dirty = (& git -C $AppDir status --porcelain --untracked-files=no 2>$null | Out-String).Trim()
+    $localSha = (Invoke-GitCapture -Args @("-C", $AppDir, "rev-parse", "HEAD")).Output
+    $remoteSha = (Invoke-GitCapture -Args @("-C", $AppDir, "rev-parse", "origin/$Branch")).Output
+    $dirty = (Invoke-GitCapture -Args @("-C", $AppDir, "status", "--porcelain", "--untracked-files=no")).Output
     if ($remoteSha -and ($localSha -ne $remoteSha -or $dirty)) {
         Write-ClientLog "Aggiornamento Client al commit $($remoteSha.Substring(0, 7)) (config.json e venv preservati)..."
         if (-not $dirty) {
-            & git -C $AppDir checkout -B $Branch --track "origin/$Branch" 2>$null | Out-Null
-            & git -C $AppDir pull --ff-only origin $Branch
-            if ($LASTEXITCODE -ne 0) {
+            [void](Invoke-GitCapture -Args @("-C", $AppDir, "checkout", "-B", $Branch, "--track", "origin/$Branch"))
+            $pullRes = Invoke-GitCapture -Args @("-C", $AppDir, "pull", "--ff-only", "origin", $Branch)
+            if ($pullRes.Code -ne 0) {
                 Write-ClientLog "Fast-forward non applicabile; riallineamento pulito su origin/$Branch..." "WARN"
-                & git -C $AppDir reset --hard "origin/$Branch"
-                if ($LASTEXITCODE -ne 0) {
-                    throw "git reset --hard origin/$Branch fallito sul Client."
+                $rstRes = Invoke-GitCapture -Args @("-C", $AppDir, "reset", "--hard", "origin/$Branch")
+                if ($rstRes.Code -ne 0) {
+                    throw "git reset --hard origin/$Branch fallito sul Client: $($rstRes.Output)"
                 }
             }
         } else {
             Write-ClientLog "File tracciati modificati/CRLF rilevati; riallineamento pulito su origin/$Branch (config.json preservato)..." "WARN"
-            & git -C $AppDir checkout -B $Branch --track "origin/$Branch"
-            & git -C $AppDir reset --hard "origin/$Branch"
-            if ($LASTEXITCODE -ne 0) {
-                throw "git reset --hard origin/$Branch fallito sul Client."
+            [void](Invoke-GitCapture -Args @("-C", $AppDir, "checkout", "-B", $Branch, "--track", "origin/$Branch"))
+            $rstRes = Invoke-GitCapture -Args @("-C", $AppDir, "reset", "--hard", "origin/$Branch")
+            if ($rstRes.Code -ne 0) {
+                throw "git reset --hard origin/$Branch fallito sul Client: $($rstRes.Output)"
             }
         }
     } else {
