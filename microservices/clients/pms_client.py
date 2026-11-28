@@ -154,6 +154,29 @@ class HttpPmsClientAdapter(BasePmsClient):
             progress_cb=progress_cb,
         )
 
+    def fetch_cruscotto_range(
+        self,
+        start_date: date,
+        end_date: date,
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> list[dict[str, Any]]:
+        """Recupera risorse grezze multi-giorno per il Forecast Colazioni via HTTP (`fetch_cruscotto_range`).
+
+        Args:
+            start_date (date): Data iniziale inclusa dell'intervallo.
+            end_date (date): Data finale inclusa dell'intervallo.
+            progress_cb (Optional[PmsProgressCallback]): Callback avanzamento opzionale.
+
+        Returns:
+            list[dict[str, Any]]: Lista risorse grezze dell'intervallo richiesto.
+        """
+        return self._client.fetch_cruscotto_range(
+            start_date=start_date,
+            end_date=end_date,
+            headless=self._headless_override,
+            progress_cb=progress_cb,
+        )
+
     def fetch_housekeeping_snapshot(
         self,
         query_date: date,
@@ -532,8 +555,47 @@ class PmsServiceClient(BaseServiceClient):
             resources=resources,
             raw_reserved_resources=list(res.get("raw_reserved_resources") or []),
             next_day_raw_reserved_resources=res.get("next_day_raw_reserved_resources"),
+            forecast_raw_reserved_resources=res.get("forecast_raw_reserved_resources"),
             source_mode=str(res.get("source_mode") or "graphql"),
         )
+
+    def fetch_cruscotto_range(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> list[dict[str, Any]]:
+        """Recupera risorse grezze multi-giorno dal PMS via HTTP (`fetch_cruscotto_range`).
+
+        Args:
+            start_date (date): Data iniziale inclusa dell'intervallo.
+            end_date (date): Data finale inclusa dell'intervallo.
+            headless (Optional[bool]): Se eseguire il browser headless lato Server.
+            unattended (bool): Flag esecuzione automatica non presidiata.
+            progress_cb (Optional[PmsProgressCallback]): Callback avanzamento opzionale.
+
+        Returns:
+            list[dict[str, Any]]: Risorse grezze restituite dal PMS nell'intervallo.
+        """
+        params: dict[str, Any] = {
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+        }
+        if headless is not None:
+            params["headless"] = headless
+        if unattended:
+            params["unattended"] = True
+        res = self._request_with_progress(
+            "GET",
+            "/api/v1/pms/cruscotto/range",
+            params=params,
+            progress_cb=progress_cb,
+            default_total=3,
+        )
+        return list(res.get("raw_reserved_resources") or [])
 
     def fetch_housekeeping_snapshot(
         self,

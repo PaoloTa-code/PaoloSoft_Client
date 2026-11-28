@@ -6,13 +6,15 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Optional, Sequence
 
-from core.formatting import MONTH_NAMES_IT, WEEKDAY_NAMES_IT
+from core.formatting import MONTH_NAMES_IT, WEEKDAY_NAMES_IT, WEEKDAY_SHORT_IT_TITLE
 from core.print_ports import PdfRendererFn, PrintPortRegistry, PrinterRendererFn
 from core.property_profile import get_property_profile
 from features.breakfast.domain import (
     BreakfastDayReport,
+    BreakfastForecastDay,
     BreakfastReportDiff,
     BreakfastRoomItem,
+    compute_breakfast_pax_breakdown,
     normalize_breakfast_room_key,
 )
 
@@ -256,32 +258,8 @@ def _compute_summary_box_totals(rooms: Sequence[BreakfastRoomItem]) -> tuple[int
     Returns:
         tuple[int, int, int, int, int, int]: Collezione degli elementi estratti o elaborati.
     """
-    rooms_col = [r for r in rooms if r.has_active_breakfast]
-    rooms_no_col = [r for r in rooms if not r.has_active_breakfast]
-
-    total_pax_col = sum(r.total_pax_breakfast for r in rooms_col)
-    total_pax_col_a = 0
-    total_pax_col_b = 0
-    for r in rooms_col:
-        norm_a = r.adults_normal + r.free_count
-        norm_b = r.children_normal
-        guest_c = len([g for g in r.guests if g.category == "CHILD"]) if r.guests else 0
-        known_c = max(r.room_pax_children, guest_c, norm_b)
-        box_b = min(r.box_count, max(0, known_c - norm_b))
-        box_a = r.box_count - box_b
-        total_pax_col_a += norm_a + box_a
-        total_pax_col_b += norm_b + box_b
-
-    total_pax_no_a = sum(
-        max(r.room_pax_adults, len([g for g in r.guests if g.category == "ADULT"]) if r.guests else 0, 1)
-        for r in rooms_no_col
-    )
-    total_pax_no_b = sum(
-        max(r.room_pax_children, len([g for g in r.guests if g.category == "CHILD"]) if r.guests else 0, 0)
-        for r in rooms_no_col
-    )
-    total_pax_no = total_pax_no_a + total_pax_no_b
-    return total_pax_col, total_pax_col_a, total_pax_col_b, total_pax_no, total_pax_no_a, total_pax_no_b
+    col, col_a, col_b, no_col, no_a, no_b, _box = compute_breakfast_pax_breakdown(rooms)
+    return col, col_a, col_b, no_col, no_a, no_b
 
 
 def _render_summary_box_html(
@@ -334,6 +312,57 @@ def _render_summary_box_html(
 </table>"""
 
 
+def _render_forecast_box_html(
+    forecast_days: Sequence[BreakfastForecastDay],
+    *,
+    title: str = "Forecast colazioni — Prossimi 7 giorni (escluso Room Only)",
+) -> str:
+    """Genera la striscia HTML compatta con il forecast colazioni dei giorni successivi (`_render_forecast_box_html`).
+
+    Args:
+        forecast_days (Sequence[BreakfastForecastDay]): Giorni previsionali da renderizzare.
+        title (str): Titolo dell'intestazione del riquadro forecast.
+
+    Returns:
+        str: Tabella HTML pronta per l'inserimento nel PDF oppure stringa vuota se non ci sono dati.
+    """
+    if not forecast_days:
+        return ""
+    col_count = len(forecast_days)
+    col_w = f"{100.0 / col_count:.2f}%"
+    day_headers: list[str] = []
+    day_cells: list[str] = []
+    for fc in forecast_days:
+        w_short = WEEKDAY_SHORT_IT_TITLE[fc.service_date.weekday()]
+        d_short = fc.service_date.strftime("%d/%m")
+        day_headers.append(
+            f'<th width="{col_w}" align="center" class="fc-th">{w_short} {d_short}</th>'
+        )
+        cam_lbl = f"{fc.rooms_count} cam."
+        box_note = f' · {fc.box_pax}B' if fc.box_pax > 0 else ""
+        day_cells.append(
+            f'<td width="{col_w}" align="center" class="fc-td">'
+            f'<div class="fc-total">{fc.total_pax}</div>'
+            f'<div class="fc-split">{fc.adults_pax}A+{fc.children_pax}B{html.escape(box_note)}</div>'
+            f'<div class="fc-rooms">{html.escape(cam_lbl)}</div>'
+            f'</td>'
+        )
+    return f"""
+<table class="forecast-box" width="100%" cellpadding="3" cellspacing="0" border="1" bordercolor="#64748b" bgcolor="#f8fafc">
+    <tr>
+        <td colspan="{col_count}" align="left" class="fc-title-cell">
+            <span class="box-title">{html.escape(title)}</span>
+        </td>
+    </tr>
+    <tr>
+        {"".join(day_headers)}
+    </tr>
+    <tr>
+        {"".join(day_cells)}
+    </tr>
+</table>"""
+
+
 class BreakfastPdfGenerator:
     """Classe `BreakfastPdfGenerator` che rappresenta e gestisce colazioni PDF generatore (del modulo Report Colazioni).
     """
@@ -371,6 +400,7 @@ class BreakfastPdfGenerator:
             report.get_next_day_rooms(),
             show_room_service=False,
         )
+        forecast_box_html = _render_forecast_box_html(getattr(report, "forecast_days", []) or [])
         diff_banner_html = _render_diff_banner_html(diff)
         excluded_note_html = _render_excluded_note_html(report)
 
@@ -474,6 +504,51 @@ class BreakfastPdfGenerator:
         color: #1e293b;
         text-transform: uppercase;
         letter-spacing: 0.3px;
+    }}
+    table.forecast-box {{
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        margin-bottom: 6px;
+        background-color: #f8fafc;
+        border: 1px solid #64748b;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }}
+    table.forecast-box td.fc-title-cell {{
+        background-color: #e2e8f0;
+        border: 1px solid #64748b;
+        padding: 3px 8px;
+    }}
+    table.forecast-box th.fc-th {{
+        background-color: #f1f5f9;
+        color: #1e293b;
+        border: 1px solid #94a3b8;
+        padding: 2.5px 2px;
+        font-size: 7pt;
+        font-weight: 700;
+    }}
+    table.forecast-box td.fc-td {{
+        background-color: #ffffff;
+        border: 1px solid #94a3b8;
+        padding: 3px 2px;
+        vertical-align: middle;
+    }}
+    .fc-total {{
+        font-size: 9pt;
+        font-weight: 700;
+        color: #0369a1;
+        line-height: 1.15;
+    }}
+    .fc-split {{
+        font-size: 6.7pt;
+        color: #334155;
+        line-height: 1.15;
+    }}
+    .fc-rooms {{
+        font-size: 6.2pt;
+        color: #64748b;
+        line-height: 1.1;
     }}
     table.data-table {{
         width: 100%;
@@ -661,6 +736,8 @@ class BreakfastPdfGenerator:
 
 {summary_box_next_day}
 
+{forecast_box_html}
+
 {diff_banner_html}
 
 {excluded_note_html}
@@ -750,3 +827,239 @@ class BreakfastPdfGenerator:
         except Exception as exc:
             logger.exception("Error printing Breakfast report directly to printer: %s", exc)
             return False, f"Errore durante l'invio alla stampante:\n{exc}"
+
+    @classmethod
+    def render_forecast_html_report(
+        cls,
+        forecast_days: Sequence[BreakfastForecastDay],
+        *,
+        hotel_name: Optional[str] = None,
+        generated_at: Optional[datetime] = None,
+        generated_from_date: Optional[date] = None,
+    ) -> str:
+        """Genera l'HTML autonomo per il PDF del Forecast Colazioni 7 giorni (`render_forecast_html_report`).
+
+        Args:
+            forecast_days (Sequence[BreakfastForecastDay]): Giorni previsionali da visualizzare.
+            hotel_name (Optional[str]): Denominazione struttura alberghiera.
+            generated_at (Optional[datetime]): Data/ora generazione PDF.
+            generated_from_date (Optional[date]): Data base di riferimento estrazione.
+
+        Returns:
+            str: Documento HTML pronto per WeasyPrint.
+        """
+        hotel_name = hotel_name or get_property_profile().short_hotel_name
+        gen_dt = generated_at or datetime.now()
+        gen_str = f"{gen_dt.day} {MONTH_NAMES_IT[gen_dt.month]} {gen_dt.year} alle ore {gen_dt.strftime('%H:%M')}"
+        ref_date = generated_from_date or gen_dt.date()
+        if forecast_days:
+            range_lbl = f"Dal {forecast_days[0].service_date:%d/%m/%Y} al {forecast_days[-1].service_date:%d/%m/%Y}"
+        else:
+            range_lbl = f"Dal {(ref_date + timedelta(days=1)):%d/%m/%Y}"
+
+        forecast_box_html = _render_forecast_box_html(
+            forecast_days,
+            title=f"Forecast Colazioni — Prossimi {len(forecast_days) or 7} giorni (escluso Room Only)",
+        )
+        rows: list[str] = []
+        tot_pax = 0
+        tot_adults = 0
+        tot_children = 0
+        tot_box = 0
+        for idx, fc in enumerate(forecast_days):
+            tot_pax += int(fc.total_pax)
+            tot_adults += int(fc.adults_pax)
+            tot_children += int(fc.children_pax)
+            tot_box += int(fc.box_pax)
+            w_name = WEEKDAY_NAMES_IT[fc.service_date.weekday()].capitalize()
+            bg = "#eef2f6" if idx % 2 == 1 else "#ffffff"
+            rows.append(
+                f"""<tr bgcolor="{bg}">
+                    <td align="left">{html.escape(w_name)} {fc.service_date:%d/%m/%Y}</td>
+                    <td align="center">{fc.rooms_count}</td>
+                    <td align="center"><strong>{fc.total_pax}</strong></td>
+                    <td align="center">{fc.adults_pax}</td>
+                    <td align="center">{fc.children_pax}</td>
+                    <td align="center">{fc.box_pax}</td>
+                </tr>"""
+            )
+        rows.append(
+            f"""<tr bgcolor="#e2e8f0">
+                <td align="left"><strong>Totale periodo</strong></td>
+                <td align="center">&mdash;</td>
+                <td align="center"><strong>{tot_pax}</strong></td>
+                <td align="center"><strong>{tot_adults}</strong></td>
+                <td align="center"><strong>{tot_children}</strong></td>
+                <td align="center"><strong>{tot_box}</strong></td>
+            </tr>"""
+        )
+        footer_css = _css_string_escape(f"Forecast Colazioni — {range_lbl}")
+        return f"""<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8"/>
+<title>Forecast Colazioni &mdash; {html.escape(range_lbl)}</title>
+<style>
+    @page {{
+        size: A4 portrait;
+        margin: 12mm 12mm 16mm 12mm;
+        @bottom-left {{
+            content: "{footer_css}";
+            font-family: "Segoe UI", Arial, sans-serif;
+            font-size: 7.5pt;
+            color: #475569;
+        }}
+        @bottom-right {{
+            content: "Pagina " counter(page) " di " counter(pages);
+            font-family: "Segoe UI", Arial, sans-serif;
+            font-size: 7.5pt;
+            font-weight: 700;
+            color: #334155;
+        }}
+    }}
+    body {{
+        font-family: "Segoe UI", Arial, sans-serif;
+        font-size: 9pt;
+        color: #0f172a;
+        margin: 0;
+        padding: 0;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }}
+    .box-title {{
+        font-weight: 700;
+        font-size: 8pt;
+        color: #1e293b;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+    }}
+    table.forecast-box {{
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        margin-bottom: 10px;
+        border: 1px solid #64748b;
+    }}
+    table.forecast-box td.fc-title-cell {{
+        background-color: #e2e8f0;
+        border: 1px solid #64748b;
+        padding: 4px 8px;
+    }}
+    table.forecast-box th.fc-th {{
+        background-color: #f1f5f9;
+        color: #1e293b;
+        border: 1px solid #94a3b8;
+        padding: 3px 2px;
+        font-size: 7.5pt;
+        font-weight: 700;
+    }}
+    table.forecast-box td.fc-td {{
+        background-color: #ffffff;
+        border: 1px solid #94a3b8;
+        padding: 4px 2px;
+    }}
+    .fc-total {{ font-size: 10pt; font-weight: 700; color: #0369a1; }}
+    .fc-split {{ font-size: 7.2pt; color: #334155; }}
+    .fc-rooms {{ font-size: 6.5pt; color: #64748b; }}
+    table.fc-detail {{
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+        font-size: 8.5pt;
+    }}
+    table.fc-detail th {{
+        background-color: #1e293b;
+        color: #ffffff;
+        border: 1px solid #334155;
+        padding: 5px 6px;
+    }}
+    table.fc-detail td {{
+        border: 1px solid #64748b;
+        padding: 4.5px 6px;
+    }}
+    .footer-section {{
+        margin-top: 12px;
+        text-align: center;
+        font-size: 7.5pt;
+        color: #475569;
+        border-top: 0.5pt solid #94a3b8;
+        padding-top: 4px;
+    }}
+</style>
+</head>
+<body>
+<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 8px;">
+    <tr>
+        <td width="68%" align="left" valign="bottom">
+            <div style="font-size: 9.5pt; color: #475569;">{html.escape(hotel_name)}</div>
+            <div style="font-size: 16pt; font-weight: bold; color: #0f172a;">Forecast Colazioni</div>
+        </td>
+        <td width="32%" align="right" valign="bottom">
+            <div style="font-size: 12pt; font-weight: bold; color: #0284c7;">TeamSystem</div>
+            <div style="font-size: 8pt; color: #0369a1;">Hospitality</div>
+        </td>
+    </tr>
+</table>
+<div style="font-size: 8.5pt; color: #334155; margin-bottom: 8px;">
+    <strong>{html.escape(range_lbl)}</strong> &nbsp;|&nbsp; Solo camere con colazione inclusa (escluso Room Only)
+</div>
+{forecast_box_html}
+<table class="fc-detail" border="1" cellpadding="4" cellspacing="0" bordercolor="#475569">
+    <thead>
+        <tr>
+            <th align="left">Giorno Servizio</th>
+            <th align="center">Camere C&amp;C</th>
+            <th align="center">Totale Pax</th>
+            <th align="center">Adulti</th>
+            <th align="center">Bambini</th>
+            <th align="center">di cui Box</th>
+        </tr>
+    </thead>
+    <tbody>
+        {"".join(rows)}
+    </tbody>
+</table>
+<div class="footer-section">
+    Generato il {gen_str}<br/>
+    <strong>{html.escape(hotel_name)}</strong>
+</div>
+</body>
+</html>"""
+
+    @classmethod
+    def generate_forecast_pdf(
+        cls,
+        forecast_days: Sequence[BreakfastForecastDay],
+        output_pdf_path: str,
+        *,
+        hotel_name: Optional[str] = None,
+        generated_at: Optional[datetime] = None,
+        generated_from_date: Optional[date] = None,
+        pdf_renderer: Optional[PdfRendererFn] = None,
+    ) -> tuple[bool, str]:
+        """Genera il file PDF autonomo per il Forecast Colazioni 7 giorni (`generate_forecast_pdf`).
+
+        Args:
+            forecast_days (Sequence[BreakfastForecastDay]): Giorni previsionali da renderizzare.
+            output_pdf_path (str): Percorso PDF di output.
+            hotel_name (Optional[str]): Denominazione struttura alberghiera.
+            generated_at (Optional[datetime]): Timestamp generazione.
+            generated_from_date (Optional[date]): Data di riferimento estrazione.
+            pdf_renderer (Optional[PdfRendererFn]): Renderer HTML->PDF opzionale.
+
+        Returns:
+            tuple[bool, str]: Esito booleano e percorso PDF salvato o messaggio di errore.
+        """
+        hotel_name = hotel_name or get_property_profile().short_hotel_name
+        try:
+            html_text = cls.render_forecast_html_report(
+                forecast_days=forecast_days,
+                hotel_name=hotel_name,
+                generated_at=generated_at,
+                generated_from_date=generated_from_date,
+            )
+            renderer = _resolve_pdf_renderer(pdf_renderer)
+            return renderer(html_text, output_pdf_path)
+        except Exception as exc:
+            logger.exception("Error generating Breakfast Forecast PDF report: %s", exc)
+            return False, f"Errore durante la generazione del PDF Forecast:\n{exc}"

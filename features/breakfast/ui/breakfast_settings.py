@@ -206,6 +206,7 @@ class SettingsBreakfastMixin:
                 "• <b>{elenco_camere_in_attesa}</b> : Elenco sintetico delle sole camere senza check-in (es. '#102, #305')\n"
                 "• <b>{totale_camere}</b> : Totale camere con colazione\n"
                 "• <b>{totale_pax}</b> : Totale persone/coperti colazione\n"
+                "• <b>{forecast_7_giorni}</b> : Riepilogo colazioni prossimi 7 giorni senza Room Only (aggiunto in automatico se omesso)\n"
                 "• <b>{nome_hotel}</b> : Nome della struttura ricettiva\n"
                 "<i>Nota: La firma dell'operatore viene aggiunta dinamicamente in calce tramite il selettore 'Firma Operatore' nel dialogo d'invio.</i>"
             )
@@ -250,6 +251,7 @@ class SettingsBreakfastMixin:
                 "• <b>{camere_aggiunte}</b> : Elenco sintetico camere nuove con numero e pax (es. #104 (2A), #208 (1A))\n"
                 "• <b>{camere_modificate}</b>, <b>{camere_rimosse}</b> : Elenco camere modificate o rimosse/escluse\n"
                 "• <b>{totale_precedente}</b>, <b>{totale_attuale}</b>, <b>{totale_camere}</b>, <b>{totale_pax}</b>, <b>{delta_camere}</b>, <b>{delta_pax}</b>\n"
+                "• <b>{forecast_7_giorni}</b> : Riepilogo colazioni prossimi 7 giorni senza Room Only (aggiunto in automatico se omesso)\n"
                 "• <b>{note_escluse}</b> : Nota separata su eventuali no-show o partenze anticipate senza BOX"
             )
         )

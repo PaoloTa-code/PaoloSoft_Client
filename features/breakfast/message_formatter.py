@@ -3,11 +3,100 @@ from __future__ import annotations
 
 from datetime import datetime
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
+from core.formatting import WEEKDAY_SHORT_IT
 from core.property_profile import get_property_profile
 
 _WEEKDAYS_IT = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
+
+
+def format_forecast_text(
+    forecast_days: Sequence[Any],
+    *,
+    markdown: bool = False,
+) -> str:
+    """Formatta l'elenco previsionale colazioni dei 7 giorni successivi per Email o WhatsApp (`format_forecast_text`).
+
+    Args:
+        forecast_days (Sequence[Any]): Sequenza di `BreakfastForecastDay` da formattare.
+        markdown (bool): Se `True`, applica formattazione grassetto WhatsApp `*...*`.
+
+    Returns:
+        str: Blocco testuale formattato oppure stringa vuota se non sono presenti giorni previsionali.
+    """
+    if not forecast_days:
+        return ""
+    header = (
+        f"*Forecast colazioni — Prossimi {len(forecast_days)} giorni (escluso Room Only):*"
+        if markdown
+        else f"Forecast colazioni — Prossimi {len(forecast_days)} giorni (escluso Room Only):"
+    )
+    lines: list[str] = [header]
+    for fc in forecast_days:
+        w_short = WEEKDAY_SHORT_IT[fc.service_date.weekday()]
+        d_short = fc.service_date.strftime("%d/%m")
+        pax_txt = f"*{fc.total_pax} pax*" if markdown else f"{fc.total_pax} pax"
+        breakdown = f"{fc.adults_pax}A+{fc.children_pax}B"
+        if getattr(fc, "box_pax", 0) > 0:
+            breakdown = f"{breakdown}, {fc.box_pax} Box"
+        lines.append(f"• {w_short} {d_short}: {pax_txt} ({breakdown}) — {fc.rooms_count} cam.")
+    return "\n".join(lines)
+
+
+def format_standalone_forecast_email_body(
+    forecast_days: Sequence[Any],
+    *,
+    hotel_name: Optional[str] = None,
+) -> str:
+    """Formatta il corpo email per l'invio autonomo del solo Forecast Colazioni (`format_standalone_forecast_email_body`).
+
+    Args:
+        forecast_days (Sequence[Any]): Sequenza di `BreakfastForecastDay`.
+        hotel_name (Optional[str]): Denominazione struttura alberghiera.
+
+    Returns:
+        str: Testo email completo con il riepilogo giornaliero senza Room Only.
+    """
+    resolved_hotel = hotel_name or get_property_profile().short_hotel_name
+    block = format_forecast_text(forecast_days, markdown=False)
+    range_txt = (
+        f"dal {forecast_days[0].service_date:%d/%m/%Y} al {forecast_days[-1].service_date:%d/%m/%Y}"
+        if forecast_days
+        else "dei prossimi giorni"
+    )
+    parts = [
+        "Gentili colleghi,",
+        "",
+        f"in allegato il Forecast Colazioni di {resolved_hotel} per il periodo {range_txt} (escluso Room Only).",
+    ]
+    if block:
+        parts.extend(["", block])
+    parts.extend(["", "Cordiali saluti,"])
+    return "\n".join(parts)
+
+
+def format_standalone_forecast_whatsapp_message(
+    forecast_days: Sequence[Any],
+    *,
+    hotel_name: Optional[str] = None,
+) -> str:
+    """Formatta il messaggio WhatsApp per l'invio autonomo del Forecast Colazioni (`format_standalone_forecast_whatsapp_message`).
+
+    Args:
+        forecast_days (Sequence[Any]): Sequenza di `BreakfastForecastDay`.
+        hotel_name (Optional[str]): Denominazione struttura alberghiera.
+
+    Returns:
+        str: Testo WhatsApp compatto accompagnato dall'allegato PDF.
+    """
+    resolved_hotel = hotel_name or get_property_profile().short_hotel_name
+    block = format_forecast_text(forecast_days, markdown=True)
+    parts = [f"*Forecast Colazioni {resolved_hotel}*"]
+    if block:
+        parts.extend(["", block])
+    parts.extend(["", "In allegato il PDF del Forecast Colazioni."])
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(parts)).strip()
 
 
 def format_excluded_rooms_note(report: Any) -> str:
@@ -92,6 +181,7 @@ def format_update_email_body(
 
     prev_tot = f"{diff.previous_rooms_count} camere / {diff.previous_total_pax} pax"
     curr_tot = f"{diff.current_rooms_count} camere / {diff.current_total_pax} pax"
+    forecast_txt = format_forecast_text(getattr(report, "forecast_days", []) or [], markdown=False)
     replacements = {
         "{data_colazione}": date_str,
         "{data}": date_str,
@@ -109,6 +199,7 @@ def format_update_email_body(
         "{delta_camere}": f"{diff.delta_rooms:+d}",
         "{delta_pax}": f"{diff.delta_pax:+d}",
         "{note_escluse}": format_excluded_rooms_note(report),
+        "{forecast_7_giorni}": forecast_txt,
         "{nome_hotel}": resolved_hotel,
         "{hotel_name}": resolved_hotel,
     }
@@ -116,11 +207,14 @@ def format_update_email_body(
         ph in tpl
         for ph in ("{riepilogo_variazioni}", "{camere_aggiunte}", "{camere_modificate}", "{camere_rimosse}")
     )
+    has_forecast_placeholder = "{forecast_7_giorni}" in tpl
     res = tpl
     for placeholder, val in replacements.items():
         res = res.replace(placeholder, val)
     if not has_diff_placeholder and diff.has_changes:
         res = f"{res.rstrip()}\n\n{diff.format_summary_text()}"
+    if not has_forecast_placeholder and forecast_txt:
+        res = f"{res.rstrip()}\n\n{forecast_txt}"
     return re.sub(r"\n{3,}", "\n\n", res).strip()
 
 
@@ -152,6 +246,7 @@ def format_whatsapp_message(
     bf_rooms_cnt = len(report.rooms_with_breakfast)
     bf_pax_cnt = sum(r.total_pax_breakfast for r in report.rooms_with_breakfast)
     excl_note = format_excluded_rooms_note(report).strip()
+    forecast_wa = format_forecast_text(getattr(report, "forecast_days", []) or [], markdown=True)
 
     if diff is None or not (diff.has_baseline and diff.has_changes):
         try:
@@ -166,6 +261,7 @@ def format_whatsapp_message(
                 if (not same_day_effective and report.pending_checkin_rooms)
                 else "Nessuna"
             )
+            has_fc_ph = "{forecast_7_giorni}" in custom_wa_tpl
             rendered_wa = (
                 custom_wa_tpl.replace("{hotel_name}", resolved_hotel)
                 .replace("{data_colazione}", date_str)
@@ -174,7 +270,10 @@ def format_whatsapp_message(
                 .replace("{totale_pax}", str(bf_pax_cnt))
                 .replace("{camere_in_attesa}", pending_rooms_str)
                 .replace("{note_escluse}", excl_note)
+                .replace("{forecast_7_giorni}", forecast_wa)
             )
+            if not has_fc_ph and forecast_wa:
+                rendered_wa = f"{rendered_wa.rstrip()}\n\n{forecast_wa}"
             return re.sub(r"\n{3,}", "\n\n", rendered_wa).strip()
 
     if diff is not None and diff.has_baseline and diff.has_changes:
@@ -210,6 +309,8 @@ def format_whatsapp_message(
             f"(prec.: {diff.previous_rooms_count} cam. / {diff.previous_total_pax} pax | "
             f"{diff.delta_rooms:+d} cam., {diff.delta_pax:+d} pax)"
         )
+        if forecast_wa:
+            lines.extend(["", forecast_wa])
         if excl_note:
             lines.extend(["", excl_note])
         lines.extend(["", "In allegato il PDF aggiornato con le novità evidenziate."])
@@ -222,6 +323,8 @@ def format_whatsapp_message(
             f"Nessuna variazione rispetto al report del {diff.format_baseline_time()}.",
             f"*Totale confermato:* {bf_rooms_cnt} camere / {bf_pax_cnt} pax",
         ]
+        if forecast_wa:
+            lines.extend(["", forecast_wa])
         if excl_note:
             lines.extend(["", excl_note])
         lines.extend(["", "In allegato il PDF del Report Colazioni."])
@@ -235,6 +338,8 @@ def format_whatsapp_message(
     if not same_day_effective and report.pending_checkin_rooms:
         rooms_list_str = ", ".join(f"#{rm}" for rm in report.pending_checkin_rooms)
         lines.append(f"Camere ancora in attesa di check-in: {rooms_list_str}")
+    if forecast_wa:
+        lines.extend(["", forecast_wa])
     if excl_note:
         lines.extend(["", excl_note])
     lines.extend(["", "In allegato il PDF del Report Colazioni."])
@@ -285,6 +390,7 @@ def format_email_body(
                 "Cordiali saluti,"
             )
 
+    forecast_txt = format_forecast_text(getattr(report, "forecast_days", []) or [], markdown=False)
     replacements = {
         "{data_colazione}": date_str,
         "{data}": date_str,
@@ -295,10 +401,18 @@ def format_email_body(
         "{totale_camere}": str(len(report.rooms_with_breakfast)),
         "{totale_pax}": str(sum(r.total_pax_breakfast for r in report.rooms_with_breakfast)),
         "{note_escluse}": format_excluded_rooms_note(report),
+        "{forecast_7_giorni}": forecast_txt,
         "{nome_hotel}": resolved_hotel,
         "{hotel_name}": resolved_hotel,
     }
+    has_fc_ph = "{forecast_7_giorni}" in tpl
     res = tpl
     for placeholder, val in replacements.items():
         res = res.replace(placeholder, val)
+    if not has_fc_ph and forecast_txt:
+        closing_marker = "Cordiali saluti"
+        if closing_marker in res:
+            res = res.replace(closing_marker, f"{forecast_txt}\n\n{closing_marker}", 1)
+        else:
+            res = f"{res.rstrip()}\n\n{forecast_txt}"
     return res

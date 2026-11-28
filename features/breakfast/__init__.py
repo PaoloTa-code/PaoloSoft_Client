@@ -43,11 +43,13 @@ from features.breakfast.cruscotto_mapper import (
 from features.breakfast.domain import (
     BreakfastDayReport,
     BreakfastDiffRoomEntry,
+    BreakfastForecastDay,
     BreakfastGuestItem,
     BreakfastReportDiff,
     BreakfastRoomChange,
     BreakfastRoomItem,
     compute_breakfast_diff,
+    compute_breakfast_pax_breakdown,
     compute_guest_age,
     normalize_breakfast_room_key,
 )

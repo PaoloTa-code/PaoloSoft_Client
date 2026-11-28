@@ -127,6 +127,54 @@ class CoreApiClient(BaseServiceClient):
         }
         return self._http().post("/api/v1/jobs/breakfast/send-weekly", json=payload)
 
+    def run_breakfast_forecast(
+        self,
+        *,
+        start_day: str = "tomorrow",
+        start_date: Optional[date] = None,
+        days_count: int = 7,
+        delivery_channel: Optional[str] = None,
+        recipients: Optional[str] = None,
+        whatsapp_recipients: Optional[str] = None,
+        only_if_changed: bool = False,
+        auto_print: bool = False,
+        printer_name: Optional[str] = None,
+        dry_run: bool = False,
+        trigger_source: str = "cli",
+    ) -> dict[str, Any]:
+        """Avvia il job schedulato Forecast Colazioni 7 giorni su Core API (`run_breakfast_forecast`).
+
+        Args:
+            start_day (str): Giorno di partenza relativo (`'tomorrow'` o `'today'`).
+            start_date (Optional[date]): Data iniziale esplicita opzionale.
+            days_count (int): Numero di giorni del forecast (default `7`).
+            delivery_channel (Optional[str]): Canale invio (`'email'`, `'whatsapp'`, `'both'`).
+            recipients (Optional[str]): Override destinatari email.
+            whatsapp_recipients (Optional[str]): Override numeri WhatsApp.
+            only_if_changed (bool): Invia solo se cambiato dall'ultimo invio.
+            auto_print (bool): Flag stampa automatica PDF.
+            printer_name (Optional[str]): Stampante Windows opzionale.
+            dry_run (bool): Modalità simulazione senza invio.
+            trigger_source (str): Origine esecuzione job.
+
+        Returns:
+            dict[str, Any]: Esito completo dell'esecuzione job.
+        """
+        payload = {
+            "start_day": start_day,
+            "start_date": start_date.isoformat() if start_date else None,
+            "days_count": int(days_count or 7),
+            "delivery_channel": delivery_channel,
+            "recipients": recipients,
+            "whatsapp_recipients": whatsapp_recipients,
+            "only_if_changed": only_if_changed,
+            "auto_print": auto_print,
+            "printer_name": printer_name,
+            "dry_run": dry_run,
+            "trigger_source": trigger_source,
+        }
+        return self._http().post("/api/v1/jobs/breakfast/send-forecast", json=payload)
+
     def run_options_check_expired(
         self,
         *,

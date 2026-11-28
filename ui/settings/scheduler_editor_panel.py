@@ -336,6 +336,30 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
     db_form.addRow(owner.tr("Cartella Output:"), owner.db_output_dir_edit)
     owner.job_options_stack.addWidget(db_w)
 
+    # Page 5: breakfast.send_forecast
+    bf_fc_w = QWidget()
+    bf_fc_form = QFormLayout(bf_fc_w)
+    bf_fc_form.setContentsMargins(0, 4, 0, 4)
+    owner.fc_start_day_combo = QComboBox()
+    owner.fc_start_day_combo.addItem(owner.tr("Prossimi giorni a partire da DOMANI"), "tomorrow")
+    owner.fc_start_day_combo.addItem(owner.tr("Prossimi giorni a partire da OGGI"), "today")
+    owner.fc_start_day_combo.currentIndexChanged.connect(owner._update_cli_preview)
+    owner.fc_days_spin = QSpinBox()
+    owner.fc_days_spin.setRange(1, 14)
+    owner.fc_days_spin.setValue(7)
+    owner.fc_days_spin.setSuffix(owner.tr(" giorni"))
+    owner.fc_days_spin.valueChanged.connect(owner._update_cli_preview)
+    owner.fc_auto_print_chk = QCheckBox(owner.tr("Stampa automaticamente il PDF del Forecast"))
+    owner.fc_auto_print_chk.stateChanged.connect(owner._on_delivery_controls_changed)
+    owner.fc_printer_name_edit = QLineEdit()
+    owner.fc_printer_name_edit.setPlaceholderText(owner.tr("[Vuoto = stampante predefinita Windows]"))
+    owner.fc_printer_name_edit.textChanged.connect(owner._update_cli_preview)
+    bf_fc_form.addRow(owner.tr("Data inizio Forecast:"), owner.fc_start_day_combo)
+    bf_fc_form.addRow(owner.tr("Orizzonte Forecast:"), owner.fc_days_spin)
+    bf_fc_form.addRow(owner.tr("Stampa Automatica:"), owner.fc_auto_print_chk)
+    bf_fc_form.addRow(owner.tr("Stampante (opzionale):"), owner.fc_printer_name_edit)
+    owner.job_options_stack.addWidget(bf_fc_w)
+
     ed_layout.addWidget(owner.job_options_stack)
 
 

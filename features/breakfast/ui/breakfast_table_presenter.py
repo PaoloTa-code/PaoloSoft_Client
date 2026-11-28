@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.formatting import WEEKDAY_SHORT_IT
 from core.service_ports import get_core_service_client
 from features.breakfast import (
     BreakfastDayReport,
@@ -721,11 +722,17 @@ def build_report_from_table(
         )
         for r_idx in range(table.rowCount())
     ]
+    preserved_forecast = (
+        list(existing_report.forecast_days)
+        if existing_report is not None and existing_report.service_date == service_date
+        else []
+    )
     return BreakfastDayReport(
         query_date=query_date,
         service_date=service_date,
         rooms=rooms,
         next_day_rooms=_merge_next_day_rooms(rooms, existing_report, service_date),
+        forecast_days=preserved_forecast,
     )
 
 
@@ -741,6 +748,7 @@ def update_summary_labels(
     lbl_tot_rs: QLabel,
     lbl_tot_cost: QLabel,
     lbl_pending_checkin: QLabel,
+    lbl_forecast_summary: Optional[QLabel] = None,
 ) -> None:
     """Aggiorna e sincronizza riepilogo etichette (`update_summary_labels`) (del modulo Report Colazioni).
 
@@ -755,6 +763,7 @@ def update_summary_labels(
         lbl_tot_rs (QLabel): Parametro relativo a lbl totale Room Service (`lbl_tot_rs`).
         lbl_tot_cost (QLabel): Importo o valore economico per lbl totale cost (`lbl_tot_cost`).
         lbl_pending_checkin (QLabel): Parametro relativo a lbl in attesa check-in (`lbl_pending_checkin`).
+        lbl_forecast_summary (Optional[QLabel]): Etichetta opzionale per mostrare l'anteprima del Forecast +7 giorni.
     """
     col_rooms = rep.rooms_with_breakfast
     rs_rooms = rep.rooms_with_room_service
@@ -773,3 +782,17 @@ def update_summary_labels(
         lbl_pending_checkin.setText(f"⚠️ Camere ancora in attesa di check-in ({len(pending)}): {pending_str}")
     else:
         lbl_pending_checkin.setText("✅ Tutte le camere risultano già in casa.")
+
+    if lbl_forecast_summary is not None:
+        fc_days = getattr(rep, "forecast_days", None) or []
+        if fc_days:
+            items = [
+                f"<b>{WEEKDAY_SHORT_IT[d.service_date.weekday()].capitalize()} {d.service_date:%d/%m}</b>: "
+                f"{d.total_pax} pax ({d.rooms_count} cam.)"
+                for d in fc_days
+            ]
+            lbl_forecast_summary.setText("📅 Forecast +7gg (escl. Room Only): " + " &nbsp;|&nbsp; ".join(items))
+            lbl_forecast_summary.setVisible(True)
+        else:
+            lbl_forecast_summary.setText("")
+            lbl_forecast_summary.setVisible(False)

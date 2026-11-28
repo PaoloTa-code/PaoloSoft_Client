@@ -55,6 +55,26 @@ WEEKDAY_NAMES_IT_TITLE: tuple[str, ...] = (
     "Domenica",
 )
 
+WEEKDAY_SHORT_IT: tuple[str, ...] = (
+    "lun",
+    "mar",
+    "mer",
+    "gio",
+    "ven",
+    "sab",
+    "dom",
+)
+
+WEEKDAY_SHORT_IT_TITLE: tuple[str, ...] = (
+    "Lun",
+    "Mar",
+    "Mer",
+    "Gio",
+    "Ven",
+    "Sab",
+    "Dom",
+)
+
 
 def format_italian_date(d: date | datetime) -> str:
     """Formatta e genera l'output per italiano data (`format_italian_date`) (del nucleo infrastrutturale di PaoloSoft).

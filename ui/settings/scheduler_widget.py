@@ -215,12 +215,14 @@ _WEEKDAY_CHOICES: tuple[tuple[str, str], ...] = (
 
 _REPORT_KEY_BY_JOB_KEY: dict[str, str] = {
     "breakfast.send_daily": "breakfast.daily",
+    "breakfast.send_forecast": "breakfast.forecast",
     "breakfast.send_weekly": "breakfast.weekly",
     "housekeeping.send_daily": "housekeeping.daily",
 }
 
 _REPORT_KEY_LABELS: dict[str, str] = {
     "breakfast.daily": "Colazioni Giornaliero",
+    "breakfast.forecast": "Forecast Colazioni 7 Giorni",
     "breakfast.weekly": "Colazioni Settimanale",
     "housekeeping.daily": "Situazione Governante",
 }
@@ -231,6 +233,7 @@ _JOB_OPTIONS_PAGE_INDEX: dict[str, int] = {
     "housekeeping.send_daily": 2,
     "breakfast.send_weekly": 3,
     "db.backup": 4,
+    "breakfast.send_forecast": 5,
 }
 
 
@@ -665,8 +668,12 @@ class SchedulerSettingsWidget(QWidget):
         eff_ch = self._effective_delivery_channel(active_job_key)
         self.override_email_edit.setEnabled(eff_ch in ("email", "both"))
         self.override_whatsapp_edit.setEnabled(eff_ch in ("whatsapp", "both"))
-        auto_print_on = active_job_key == "breakfast.send_daily" and self.bf_auto_print_chk.isChecked()
-        self.bf_printer_name_edit.setEnabled(auto_print_on)
+        auto_print_on = (
+            (active_job_key == "breakfast.send_daily" and self.bf_auto_print_chk.isChecked())
+            or (active_job_key == "breakfast.send_forecast" and self.fc_auto_print_chk.isChecked())
+        )
+        self.bf_printer_name_edit.setEnabled(active_job_key == "breakfast.send_daily" and self.bf_auto_print_chk.isChecked())
+        self.fc_printer_name_edit.setEnabled(active_job_key == "breakfast.send_forecast" and self.fc_auto_print_chk.isChecked())
         show_s4u_warn = ((eff_ch in ("whatsapp", "both")) or auto_print_on) and self.s4u_chk.isChecked()
         self.whatsapp_s4u_warning_lbl.setVisible(show_s4u_warn)
 
@@ -702,6 +709,12 @@ class SchedulerSettingsWidget(QWidget):
         elif job_key == "db.backup":
             self.db_retention_spin.setValue(int(opts.get("retention_days") or 30))
             self.db_output_dir_edit.setText(str(opts.get("output_dir") or ""))
+        elif job_key == "breakfast.send_forecast":
+            idx_fc = self.fc_start_day_combo.findData(str(opts.get("start_day") or "tomorrow"))
+            self.fc_start_day_combo.setCurrentIndex(max(0, idx_fc))
+            self.fc_days_spin.setValue(max(1, min(14, int(opts.get("days_count") or 7))))
+            self.fc_auto_print_chk.setChecked(bool(opts.get("auto_print", False)))
+            self.fc_printer_name_edit.setText(str(opts.get("printer_name") or ""))
 
     def _resolve_thin_client_task_defaults(self, job_key: str) -> dict[str, Any]:
         """Risolve i destinatari e il canale predefinito di un job in modalità Thin Client (`_resolve_thin_client_task_defaults`).
@@ -713,14 +726,14 @@ class SchedulerSettingsWidget(QWidget):
             dict[str, Any]: Dizionario con `channel`, `email_recipients` e `whatsapp_recipients`.
         """
         key = (job_key or "").strip().lower()
-        if key in ("breakfast.send_daily", "breakfast.send_weekly"):
+        if key in ("breakfast.send_daily", "breakfast.send_forecast", "breakfast.send_weekly"):
             try:
                 sdk = PaoloSoftApiClient.from_active_config()
                 try:
                     bf = sdk.core.get_breakfast_config() or {}
                 finally:
                     sdk.close()
-                if key == "breakfast.send_daily":
+                if key in ("breakfast.send_daily", "breakfast.send_forecast"):
                     return {
                         "channel": str(bf.get("breakfast_delivery_channel") or "email"),
                         "email_recipients": str(
@@ -960,6 +973,14 @@ class SchedulerSettingsWidget(QWidget):
             }
         if job_key == "breakfast.send_weekly":
             return {"only_if_changed": self.only_if_changed_chk.isChecked()}
+        if job_key == "breakfast.send_forecast":
+            return {
+                "start_day": self.fc_start_day_combo.currentData() or "tomorrow",
+                "days_count": int(self.fc_days_spin.value()),
+                "only_if_changed": self.only_if_changed_chk.isChecked(),
+                "auto_print": self.fc_auto_print_chk.isChecked(),
+                "printer_name": self.fc_printer_name_edit.text().strip(),
+            }
         if job_key == "db.backup":
             return {
                 "retention_days": int(self.db_retention_spin.value()),

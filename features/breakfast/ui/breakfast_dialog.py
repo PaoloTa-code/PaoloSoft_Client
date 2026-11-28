@@ -45,6 +45,7 @@ from features.breakfast import (
     get_breakfast_weekly_summary_recipients,
     set_breakfast_excel_path,
 )
+from features.breakfast.config import get_breakfast_whatsapp_recipients
 from features.breakfast.report_runner import BreakfastReportRunner
 from features.breakfast.ui.breakfast_history_widget import BreakfastHistoryWidget
 from features.breakfast.ui.breakfast_table_presenter import (
@@ -68,11 +69,16 @@ from core.service_ports import (
 from api_sdk.client_config import is_http_thin_client
 from core.paths import app_dir
 from core.property_profile import get_property_profile
-from core.ui_ports import create_background_task, create_email_send_dialog
+from core.ui_ports import (
+    create_background_task,
+    create_email_send_dialog,
+    create_messaging_send_dialog,
+)
 from services.email import (
     compose_html_with_signature,
     strip_signature_from_html,
 )
+from services.whatsapp import WhatsAppProvider
 
 ReportDispatchStore = None
 
@@ -534,6 +540,12 @@ class BreakfastReportDialog(QDialog):
         self.lbl_pending_checkin = QLabel(self.tr("Nessuna camera in attesa."))
         self.lbl_pending_checkin.setStyleSheet("color: #b45309; font-weight: bold; margin-top: 4px;")
         sum_layout.addWidget(self.lbl_pending_checkin)
+
+        self.lbl_forecast_summary = QLabel("")
+        self.lbl_forecast_summary.setStyleSheet("color: #0369a1; font-size: 11px; margin-top: 2px;")
+        self.lbl_forecast_summary.setWordWrap(True)
+        self.lbl_forecast_summary.setVisible(False)
+        sum_layout.addWidget(self.lbl_forecast_summary)
         root.addWidget(self.summary_frame)
 
     def _build_bottom_action_buttons(self, root: QVBoxLayout) -> None:
@@ -551,6 +563,7 @@ class BreakfastReportDialog(QDialog):
             ("btn_pdf", self.tr("📄 Anteprima / Salva PDF"), "#475569", self.export_pdf),
             ("btn_print", self.tr("🖨️ Stampa PDF (Principale)"), "#0369a1", self.print_pdf),
             ("btn_email", self.tr("✉️ Invia Email con Allegato PDF..."), "#0284c7", self.open_email_dialog),
+            ("btn_whatsapp", self.tr("💬 Invia WhatsApp (PDF)..."), "#16a34a", self.open_whatsapp_dialog),
         )
         for attr, label, bg_hex, handler in button_specs:
             btn = QPushButton(label)
@@ -744,6 +757,14 @@ class BreakfastReportDialog(QDialog):
             return
 
         self.report = report
+        if report.query_date is not None:
+            self.query_date_edit.blockSignals(True)
+            self.query_date_edit.setDate(QDate(report.query_date.year, report.query_date.month, report.query_date.day))
+            self.query_date_edit.blockSignals(False)
+        if report.service_date is not None:
+            self.service_date_edit.blockSignals(True)
+            self.service_date_edit.setDate(QDate(report.service_date.year, report.service_date.month, report.service_date.day))
+            self.service_date_edit.blockSignals(False)
         self._populate_table_from_report(report)
 
     # -------------------------------------------------------------
@@ -976,6 +997,7 @@ class BreakfastReportDialog(QDialog):
             lbl_tot_rs=self.lbl_tot_rs,
             lbl_tot_cost=self.lbl_tot_cost,
             lbl_pending_checkin=self.lbl_pending_checkin,
+            lbl_forecast_summary=self.lbl_forecast_summary,
         )
 
     # -------------------------------------------------------------
@@ -1461,6 +1483,43 @@ class BreakfastReportDialog(QDialog):
         )
         dialog.exec()
 
+    def open_whatsapp_dialog(self) -> None:
+        """Apre il dialogo di invio WhatsApp allegando il PDF del Report Colazioni completo di Forecast (`open_whatsapp_dialog`)."""
+        rep = self._build_report_from_table()
+        hotel_name = get_hotel_name()
+        runner = BreakfastReportRunner(
+            excel_manager_cls=BreakfastWeeklyExcelManager,
+            pdf_generator_cls=BreakfastPdfGenerator,
+        )
+        ok, out_path = runner.generate_day_pdf(rep, hotel_name=hotel_name)
+        if not ok:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore PDF"),
+                self.tr("Impossibile generare il PDF da inviare via WhatsApp:\n{err}").format(err=out_path),
+            )
+            return
+
+        raw_recipient = get_breakfast_whatsapp_recipients().strip()
+        same_day = rep.service_date <= date.today()
+        body = rep.format_whatsapp_message(hotel_name=hotel_name, same_day_effective=same_day)
+        dialog = create_messaging_send_dialog(
+            provider=WhatsAppProvider(),
+            raw_recipient=raw_recipient,
+            message_text=body,
+            default_prefix="39",
+            doc_reference=f"Colazioni {rep.service_date:%d/%m/%Y}",
+            parent=self,
+            attachment_path=out_path,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            sent_to = (
+                dialog.recipient_input.text().strip()
+                if hasattr(dialog, "recipient_input")
+                else raw_recipient
+            )
+            self._record_baseline_and_ledger(rep, channel="whatsapp", recipients=sent_to)
+
     def _set_action_buttons_enabled(self, enabled: bool) -> None:
         """Imposta e aggiorna action pulsanti abilitato (`_set_action_buttons_enabled`) di `BreakfastReportDialog`.
 
@@ -1473,6 +1532,7 @@ class BreakfastReportDialog(QDialog):
             "btn_pdf",
             "btn_print",
             "btn_email",
+            "btn_whatsapp",
             "btn_weekly_summary",
             "excel_btn",
             "pdf_btn",

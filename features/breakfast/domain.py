@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import hashlib
 import json
 import re
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence
 
 
 
@@ -814,6 +814,126 @@ def compute_breakfast_diff(
 
 
 @dataclass
+class BreakfastForecastDay:
+    """Riepilogo previsionale colazioni per singolo giorno futuro (escluso Room Only) (`BreakfastForecastDay`).
+
+    Attributes:
+        service_date (date): Data di servizio della colazione prevista.
+        rooms_count (int): Numero di camere con colazione attiva (escluso Room Only).
+        total_pax (int): Numero totale di coperti colazione (adulti, bambini ed eventuali Box).
+        adults_pax (int): Numero di coperti adulto (inclusi eventuali Box assegnati ad adulti).
+        children_pax (int): Numero di coperti bambino (inclusi eventuali Box assegnati a bambini).
+        box_pax (int): Numero di Breakfast Box previsti dalle note prenotazione.
+    """
+
+    service_date: date
+    rooms_count: int = 0
+    total_pax: int = 0
+    adults_pax: int = 0
+    children_pax: int = 0
+    box_pax: int = 0
+
+    def breakdown_label(self) -> str:
+        """Restituisce l'etichetta sintetica `XA+YB` dei coperti colazione (`breakdown_label`).
+
+        Returns:
+            str: Stringa compatta con suddivisione adulti e bambini.
+        """
+        base = f"{self.adults_pax}A+{self.children_pax}B"
+        if self.box_pax > 0:
+            return f"{base} ({self.box_pax} Box)"
+        return base
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializza `BreakfastForecastDay` in dizionario JSON (`to_dict`).
+
+        Returns:
+            dict[str, Any]: Rappresentazione dizionario dei dati previsionali del giorno.
+        """
+        return {
+            "service_date": self.service_date.isoformat(),
+            "rooms_count": int(self.rooms_count),
+            "total_pax": int(self.total_pax),
+            "adults_pax": int(self.adults_pax),
+            "children_pax": int(self.children_pax),
+            "box_pax": int(self.box_pax),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BreakfastForecastDay":
+        """Ricostruisce `BreakfastForecastDay` da dizionario serializzato (`from_dict`).
+
+        Args:
+            data (dict[str, Any]): Payload dizionario contenente data e contatori.
+
+        Returns:
+            BreakfastForecastDay: Istanza ricostruita di `BreakfastForecastDay`.
+        """
+        raw_d = data.get("service_date")
+        if isinstance(raw_d, date) and not isinstance(raw_d, datetime):
+            parsed_d = raw_d
+        else:
+            parsed_d = date.fromisoformat(str(raw_d or "")[:10])
+        return cls(
+            service_date=parsed_d,
+            rooms_count=int(data.get("rooms_count") or 0),
+            total_pax=int(data.get("total_pax") or 0),
+            adults_pax=int(data.get("adults_pax") or 0),
+            children_pax=int(data.get("children_pax") or 0),
+            box_pax=int(data.get("box_pax") or 0),
+        )
+
+
+def compute_breakfast_pax_breakdown(
+    rooms: Sequence[BreakfastRoomItem],
+) -> tuple[int, int, int, int, int, int, int]:
+    """Calcola in modo uniforme i totali colazioni/Room Only da un elenco di camere (`compute_breakfast_pax_breakdown`).
+
+    Args:
+        rooms (Sequence[BreakfastRoomItem]): Camere da aggregare.
+
+    Returns:
+        tuple[int, int, int, int, int, int, int]: Tupla `(total_col, col_a, col_b, total_no, no_a, no_b, box_pax)`.
+    """
+    rooms_col = [r for r in rooms if r.has_active_breakfast]
+    rooms_no_col = [r for r in rooms if not r.has_active_breakfast]
+
+    total_pax_col = sum(r.total_pax_breakfast for r in rooms_col)
+    total_pax_col_a = 0
+    total_pax_col_b = 0
+    total_box_pax = 0
+    for r in rooms_col:
+        norm_a = r.adults_normal + r.free_count
+        norm_b = r.children_normal
+        guest_c = len([g for g in r.guests if g.category == "CHILD"]) if r.guests else 0
+        known_c = max(r.room_pax_children, guest_c, norm_b)
+        box_b = min(r.box_count, max(0, known_c - norm_b))
+        box_a = r.box_count - box_b
+        total_pax_col_a += norm_a + box_a
+        total_pax_col_b += norm_b + box_b
+        total_box_pax += r.box_count
+
+    total_pax_no_a = sum(
+        max(r.room_pax_adults, len([g for g in r.guests if g.category == "ADULT"]) if r.guests else 0, 1)
+        for r in rooms_no_col
+    )
+    total_pax_no_b = sum(
+        max(r.room_pax_children, len([g for g in r.guests if g.category == "CHILD"]) if r.guests else 0, 0)
+        for r in rooms_no_col
+    )
+    total_pax_no = total_pax_no_a + total_pax_no_b
+    return (
+        total_pax_col,
+        total_pax_col_a,
+        total_pax_col_b,
+        total_pax_no,
+        total_pax_no_a,
+        total_pax_no_b,
+        total_box_pax,
+    )
+
+
+@dataclass
 class BreakfastDayReport:
     """Classe `BreakfastDayReport` che rappresenta e gestisce colazioni giorno report (del modulo Report Colazioni).
 
@@ -822,6 +942,7 @@ class BreakfastDayReport:
         service_date (date): Data effettiva di fruizione del servizio (colazione o governante).
         rooms (List[BreakfastRoomItem]): Parametro relativo a camere (`rooms`).
         next_day_rooms (Optional[List[BreakfastRoomItem]]): Parametro relativo a successivo giorno camere (`next_day_rooms`).
+        forecast_days (List[BreakfastForecastDay]): Riepilogo previsionale colazioni dei 7 giorni successivi (escluso Room Only).
         excluded_noshow_rooms (List[BreakfastRoomItem]): Parametro relativo a esclusi No-Show camere (`excluded_noshow_rooms`).
         excluded_early_checkout_rooms (List[BreakfastRoomItem]): Parametro relativo a esclusi anticipato check-out camere (`excluded_early_checkout_rooms`).
     """
@@ -830,6 +951,7 @@ class BreakfastDayReport:
     service_date: date     # Breakfast service date (DOMANI, e.g. 10/11/2026)
     rooms: List[BreakfastRoomItem] = field(default_factory=list)
     next_day_rooms: Optional[List[BreakfastRoomItem]] = None
+    forecast_days: List[BreakfastForecastDay] = field(default_factory=list)
     excluded_noshow_rooms: List[BreakfastRoomItem] = field(default_factory=list)
     excluded_early_checkout_rooms: List[BreakfastRoomItem] = field(default_factory=list)
 
@@ -1119,3 +1241,16 @@ class BreakfastDayReport:
         from features.breakfast.message_formatter import format_email_body
 
         return format_email_body(self, hotel_name=hotel_name, template=template)
+
+    def format_forecast_text(self, *, markdown: bool = False) -> str:
+        """Formatta l'elenco previsionale a 7 giorni per testo Email o WhatsApp (`format_forecast_text`).
+
+        Args:
+            markdown (bool): Se `True`, usa formattazione grassetto compatibile WhatsApp.
+
+        Returns:
+            str: Blocco testuale del Forecast 7 giorni oppure stringa vuota se assente.
+        """
+        from features.breakfast.message_formatter import format_forecast_text
+
+        return format_forecast_text(self.forecast_days, markdown=markdown)

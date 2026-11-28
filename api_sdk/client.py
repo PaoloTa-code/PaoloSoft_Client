@@ -1248,6 +1248,17 @@ class _CoreSdkModule(_BaseSdkModule):
         """
         return self._http.request("POST", "/api/v1/jobs/breakfast/send-daily", json=kwargs)
 
+    def run_breakfast_forecast(self, **kwargs: Any) -> dict[str, Any]:
+        """Avvia il job Forecast Colazioni 7 giorni sul Server (`run_breakfast_forecast`).
+
+        Args:
+            **kwargs (Any): Parametri del job (`start_day`, `days_count`, `delivery_channel`, `dry_run`, ecc.).
+
+        Returns:
+            dict[str, Any]: Esito esecuzione job.
+        """
+        return self._http.request("POST", "/api/v1/jobs/breakfast/send-forecast", json=kwargs)
+
     def run_housekeeping_daily(self, **kwargs: Any) -> dict[str, Any]:
         """Avvia il job giornaliero Situazione Governante sul Server (`run_housekeeping_daily`).
 

@@ -2875,6 +2875,48 @@
         }
       }
     },
+    "/api/v1/jobs/breakfast/send-forecast": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Job Breakfast Forecast",
+        "description": "Endpoint HTTP `POST /breakfast/send-forecast` per eseguire il Forecast Colazioni 7 giorni (`job_breakfast_forecast`).\n\nArgs:\n    req (BreakfastForecastJobRequest): Parametri intervallo forecast, canali e destinatari.\n    request (Request): Richiesta HTTP corrente con accesso al registry dei microservizi.\n\nReturns:\n    JobExecutionResponse: Esito esecuzione job schedulato.",
+        "operationId": "job_breakfast_forecast_api_v1_jobs_breakfast_send_forecast_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakfastForecastJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobExecutionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/options/check-expired": {
       "post": {
         "tags": [
@@ -3858,6 +3900,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RawCruscottoOccupancySchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/cruscotto/range": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Fetch Cruscotto Range",
+        "description": "Endpoint HTTP `GET /cruscotto/range` per recuperare risorse grezze multi-giorno per Forecast Colazioni (`fetch_cruscotto_range`).\n\nArgs:\n    start_date (date): Data iniziale inclusa dell'intervallo di pernottamento.\n    end_date (date): Data finale inclusa dell'intervallo di pernottamento.\n    headless (Optional[bool]): Se `True`, esegue Chromium headless in caso di fallback DOM/pagina.\n    unattended (bool): Se `True`, fallisce subito su sfida 2FA/CAPTCHA in esecuzione non presidiata.\n    operation_id (Optional[str]): ID operazione per tracciamento avanzamento opzionale.\n\nReturns:\n    RawCruscottoRangeResponseSchema: Risorse grezze estratte per l'intervallo indicato.\n\nRaises:\n    HTTPException: Con codice 409 se la sessione PMS richiede verifica interattiva.",
+        "operationId": "fetch_cruscotto_range_api_v1_pms_cruscotto_range_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawCruscottoRangeResponseSchema"
                 }
               }
             }
@@ -5499,6 +5638,48 @@
         }
       }
     },
+    "/api/v1/documents/breakfast/forecast/pdf": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Breakfast Forecast Pdf",
+        "description": "Endpoint HTTP `POST /breakfast/forecast/pdf` per generazione PDF Forecast Colazioni 7 giorni (`generate_breakfast_forecast_pdf`).\n\nArgs:\n    req (BreakfastForecastPdfRequest): Giorni previsionali, intestazione e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta con file PDF o contenuto Base64.\n\nRaises:\n    HTTPException: Con codice 500 se il rendering PDF fallisce.",
+        "operationId": "generate_breakfast_forecast_pdf_api_v1_documents_breakfast_forecast_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakfastForecastPdfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/breakfast/weekly-excel": {
       "post": {
         "tags": [
@@ -6025,6 +6206,13 @@
             ],
             "title": "Next Day Rooms"
           },
+          "forecast_days": {
+            "items": {
+              "$ref": "#/components/schemas/BreakfastForecastDaySchema"
+            },
+            "type": "array",
+            "title": "Forecast Days"
+          },
           "excluded_noshow_rooms": {
             "items": {
               "$ref": "#/components/schemas/BreakfastRoomSchema"
@@ -6046,7 +6234,193 @@
           "service_date"
         ],
         "title": "BreakfastDayReportSchema",
-        "description": "Schema Pydantic `BreakfastDayReportSchema` per la validazione e serializzazione di colazioni giorno report schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.\n    service_date (date): Data effettiva di fruizione del servizio (colazione o governante).\n    rooms (list[BreakfastRoomSchema]): Parametro relativo a camere (`rooms`).\n    next_day_rooms (Optional[list[BreakfastRoomSchema]]): Parametro relativo a successivo giorno camere (`next_day_rooms`).\n    excluded_noshow_rooms (list[BreakfastRoomSchema]): Parametro relativo a esclusi No-Show camere (`excluded_noshow_rooms`).\n    excluded_early_checkout_rooms (list[BreakfastRoomSchema]): Parametro relativo a esclusi anticipato check-out camere (`excluded_early_checkout_rooms`)."
+        "description": "Schema Pydantic `BreakfastDayReportSchema` per la validazione e serializzazione di colazioni giorno report schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.\n    service_date (date): Data effettiva di fruizione del servizio (colazione o governante).\n    rooms (list[BreakfastRoomSchema]): Parametro relativo a camere (`rooms`).\n    next_day_rooms (Optional[list[BreakfastRoomSchema]]): Parametro relativo a successivo giorno camere (`next_day_rooms`).\n    forecast_days (list[BreakfastForecastDaySchema]): Riepilogo previsionale colazioni dei 7 giorni successivi.\n    excluded_noshow_rooms (list[BreakfastRoomSchema]): Parametro relativo a esclusi No-Show camere (`excluded_noshow_rooms`).\n    excluded_early_checkout_rooms (list[BreakfastRoomSchema]): Parametro relativo a esclusi anticipato check-out camere (`excluded_early_checkout_rooms`)."
+      },
+      "BreakfastForecastDaySchema": {
+        "properties": {
+          "service_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Service Date"
+          },
+          "rooms_count": {
+            "type": "integer",
+            "title": "Rooms Count",
+            "default": 0
+          },
+          "total_pax": {
+            "type": "integer",
+            "title": "Total Pax",
+            "default": 0
+          },
+          "adults_pax": {
+            "type": "integer",
+            "title": "Adults Pax",
+            "default": 0
+          },
+          "children_pax": {
+            "type": "integer",
+            "title": "Children Pax",
+            "default": 0
+          },
+          "box_pax": {
+            "type": "integer",
+            "title": "Box Pax",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "service_date"
+        ],
+        "title": "BreakfastForecastDaySchema",
+        "description": "Schema Pydantic `BreakfastForecastDaySchema` per singolo giorno del Forecast Colazioni (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    service_date (date): Data di servizio della colazione prevista.\n    rooms_count (int): Numero camere con colazione attiva (escluso Room Only).\n    total_pax (int): Numero totale di coperti colazione.\n    adults_pax (int): Numero di coperti adulto.\n    children_pax (int): Numero di coperti bambino.\n    box_pax (int): Numero di Breakfast Box previsti."
+      },
+      "BreakfastForecastJobRequest": {
+        "properties": {
+          "start_day": {
+            "type": "string",
+            "title": "Start Day",
+            "default": "tomorrow"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "days_count": {
+            "type": "integer",
+            "title": "Days Count",
+            "default": 7
+          },
+          "delivery_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Channel"
+          },
+          "recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipients"
+          },
+          "whatsapp_recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp Recipients"
+          },
+          "only_if_changed": {
+            "type": "boolean",
+            "title": "Only If Changed",
+            "default": false
+          },
+          "auto_print": {
+            "type": "boolean",
+            "title": "Auto Print",
+            "default": false
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "trigger_source": {
+            "type": "string",
+            "title": "Trigger Source",
+            "default": "cli"
+          }
+        },
+        "type": "object",
+        "title": "BreakfastForecastJobRequest",
+        "description": "Schema Pydantic `BreakfastForecastJobRequest` per il job schedulato Forecast Colazioni 7 giorni (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    start_day (str): Giorno iniziale relativo (`'tomorrow'` o `'today'`).\n    start_date (Optional[date]): Eventuale data iniziale esplicita del forecast.\n    days_count (int): Numero di giorni inclusi nel forecast (default `7`).\n    delivery_channel (Optional[str]): Canale di invio (`'email'`, `'whatsapp'`, `'both'`).\n    recipients (Optional[str]): Override destinatari email.\n    whatsapp_recipients (Optional[str]): Override numeri WhatsApp.\n    only_if_changed (bool): Se `True`, invia solo se il forecast è variato rispetto all'ultimo invio.\n    auto_print (bool): Se `True`, stampa il PDF su stampante locale.\n    printer_name (Optional[str]): Stampante Windows opzionale.\n    dry_run (bool): Se `True`, genera PDF senza inviare comunicazioni.\n    trigger_source (str): Origine dell'esecuzione."
+      },
+      "BreakfastForecastPdfRequest": {
+        "properties": {
+          "forecast_days": {
+            "items": {
+              "$ref": "#/components/schemas/BreakfastForecastDaySchema"
+            },
+            "type": "array",
+            "title": "Forecast Days"
+          },
+          "generated_from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated From Date"
+          },
+          "hotel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Name"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "BreakfastForecastPdfRequest",
+        "description": "Schema Pydantic `BreakfastForecastPdfRequest` per generare il PDF autonomo Forecast Colazioni 7 giorni (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    forecast_days (list[BreakfastForecastDaySchema]): Elenco dei giorni previsionali da includere nel PDF.\n    generated_from_date (Optional[date]): Data di riferimento di generazione del forecast.\n    hotel_name (Optional[str]): Denominazione della struttura alberghiera.\n    output_path (Optional[str]): Percorso di destinazione opzionale su Server.\n    return_base64 (bool): Se `True`, include il PDF codificato in Base64 nella risposta."
       },
       "BreakfastGuestSchema": {
         "properties": {
@@ -10421,6 +10795,21 @@
             ],
             "title": "Next Day Raw Reserved Resources"
           },
+          "forecast_raw_reserved_resources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Raw Reserved Resources"
+          },
           "source_mode": {
             "type": "string",
             "title": "Source Mode",
@@ -10432,7 +10821,36 @@
           "query_date"
         ],
         "title": "RawCruscottoOccupancySchema",
-        "description": "Schema Pydantic `RawCruscottoOccupancySchema` per la validazione e serializzazione di grezzo Cruscotto PMS occupazione schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.\n    service_date (Optional[date]): Data effettiva di fruizione del servizio (colazione o governante).\n    resources (list[RawCruscottoResourceSchema]): Parametro relativo a risorse / camere (`resources`).\n    raw_reserved_resources (list[dict[str, Any]]): Parametro relativo a grezzo riservate risorse / camere (`raw_reserved_resources`).\n    next_day_raw_reserved_resources (Optional[list[dict[str, Any]]]): Parametro relativo a successivo giorno grezzo riservate risorse / camere (`next_day_raw_reserved_resources`).\n    source_mode (str): Parametro relativo a sorgente modalità (`source_mode`)."
+        "description": "Schema Pydantic `RawCruscottoOccupancySchema` per la validazione e serializzazione di grezzo Cruscotto PMS occupazione schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.\n    service_date (Optional[date]): Data effettiva di fruizione del servizio (colazione o governante).\n    resources (list[RawCruscottoResourceSchema]): Parametro relativo a risorse / camere (`resources`).\n    raw_reserved_resources (list[dict[str, Any]]): Parametro relativo a grezzo riservate risorse / camere (`raw_reserved_resources`).\n    next_day_raw_reserved_resources (Optional[list[dict[str, Any]]]): Parametro relativo a successivo giorno grezzo riservate risorse / camere (`next_day_raw_reserved_resources`).\n    forecast_raw_reserved_resources (Optional[list[dict[str, Any]]]): Risorse grezze dell'intervallo forecast a 7 giorni.\n    source_mode (str): Parametro relativo a sorgente modalità (`source_mode`)."
+      },
+      "RawCruscottoRangeResponseSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "raw_reserved_resources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Raw Reserved Resources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "RawCruscottoRangeResponseSchema",
+        "description": "Schema Pydantic `RawCruscottoRangeResponseSchema` per l'estrazione intervallo risorse Cruscotto (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    start_date (date): Data iniziale dell'intervallo interrogato.\n    end_date (date): Data finale dell'intervallo interrogato.\n    raw_reserved_resources (list[dict[str, Any]]): Risorse grezze restituite da TeamSystem nell'intervallo."
       },
       "RawCruscottoResourceSchema": {
         "properties": {

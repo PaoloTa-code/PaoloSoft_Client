@@ -7,11 +7,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 import os
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from core.paths import app_dir
 from core.property_profile import get_property_profile
-from features.breakfast.domain import BreakfastDayReport, BreakfastReportDiff
+from features.breakfast.domain import BreakfastDayReport, BreakfastForecastDay, BreakfastReportDiff
 from features.housekeeping.domain import HousekeepingReport
 from microservices.clients.base import BaseServiceClient
 from microservices.common.http_client import ServiceClientError
@@ -251,6 +251,48 @@ class DocumentServiceClient(BaseServiceClient):
                     "output_path": None,
                     "return_base64": True,
                     "diff": diff.to_dict() if diff is not None else None,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_breakfast_forecast_pdf(
+        self,
+        forecast_days: Sequence[BreakfastForecastDay],
+        *,
+        generated_from_date: Optional[date] = None,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera via HTTP il PDF autonomo Forecast Colazioni 7 giorni (`generate_breakfast_forecast_pdf`).
+
+        Args:
+            forecast_days (Sequence[BreakfastForecastDay]): Giorni previsionali da esportare.
+            generated_from_date (Optional[date]): Data di riferimento di estrazione.
+            hotel_name (Optional[str]): Denominazione struttura alberghiera.
+            output_path (Optional[str]): Percorso locale di destinazione.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tupla `(ok, saved_path, raw_bytes)`.
+        """
+        resolved_hotel = (hotel_name or "").strip() or get_property_profile().short_hotel_name
+        ref_d = generated_from_date or (forecast_days[0].service_date if forecast_days else date.today())
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Forecast_Colazioni_{ref_d.strftime('%Y%m%d')}.pdf")
+        try:
+            res = self._http().post(
+                "/api/v1/documents/breakfast/forecast/pdf",
+                json={
+                    "forecast_days": [_json_safe(f) for f in forecast_days],
+                    "generated_from_date": generated_from_date.isoformat() if generated_from_date else None,
+                    "hotel_name": resolved_hotel,
+                    "output_path": None,
+                    "return_base64": True,
                 },
             )
         except ServiceClientError as exc:

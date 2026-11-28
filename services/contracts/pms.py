@@ -540,6 +540,7 @@ class RawCruscottoOccupancyResult:
         resources (list[RawCruscottoResource]): Elenco normalizzato delle risorse occupate.
         raw_reserved_resources (list[dict[str, Any]]): Risorse grezze primarie.
         next_day_raw_reserved_resources (Optional[list[dict[str, Any]]]): Risorse grezze del giorno successivo.
+        forecast_raw_reserved_resources (Optional[list[dict[str, Any]]]): Risorse grezze dell'intervallo forecast (7 giorni successivi).
         source_mode (str): Canale utilizzato per l'estrazione (`graphql` o `dom`).
     """
 
@@ -548,6 +549,7 @@ class RawCruscottoOccupancyResult:
     resources: list[RawCruscottoResource] = field(default_factory=list)
     raw_reserved_resources: list[dict[str, Any]] = field(default_factory=list)
     next_day_raw_reserved_resources: Optional[list[dict[str, Any]]] = None
+    forecast_raw_reserved_resources: Optional[list[dict[str, Any]]] = None
     source_mode: str = "graphql"
 
 

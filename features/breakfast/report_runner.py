@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import os
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from core.paths import app_dir
 from core.property_profile import get_property_profile
 from features.breakfast.config import get_breakfast_weekly_summary_recipients
-from features.breakfast.domain import BreakfastDayReport
+from features.breakfast.domain import BreakfastDayReport, BreakfastForecastDay
 from features.breakfast.excel_manager import BreakfastWeeklyExcelManager
 from features.breakfast.pdf_export import BreakfastPdfGenerator
 
@@ -120,6 +120,46 @@ class BreakfastReportRunner:
             report=report,
             output_pdf_path=output_pdf_path,
             hotel_name=resolved_hotel,
+        )
+
+    def generate_forecast_pdf(
+        self,
+        forecast_days: Sequence[BreakfastForecastDay],
+        *,
+        generated_from_date: Optional[date] = None,
+        output_pdf_path: Optional[str] = None,
+        hotel_name: Optional[str] = None,
+    ) -> tuple[bool, str]:
+        """Genera il PDF autonomo del Forecast Colazioni 7 giorni (`generate_forecast_pdf`).
+
+        Args:
+            forecast_days (Sequence[BreakfastForecastDay]): Giorni previsionali da includere.
+            generated_from_date (Optional[date]): Data base di riferimento estrazione.
+            output_pdf_path (Optional[str]): Percorso locale opzionale del file PDF.
+            hotel_name (Optional[str]): Denominazione struttura alberghiera.
+
+        Returns:
+            tuple[bool, str]: Esito booleano e percorso PDF salvato o messaggio di errore.
+        """
+        resolved_hotel = hotel_name or get_hotel_name() or get_property_profile().short_hotel_name
+        ref_d = generated_from_date or (forecast_days[0].service_date if forecast_days else date.today())
+        if not output_pdf_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            output_pdf_path = os.path.join(temp_dir, f"Forecast_Colazioni_{ref_d:%Y%m%d}.pdf")
+        if self.pdf_generator_cls is BreakfastPdfGenerator:
+            ok, saved_path, _ = _doc_client().generate_breakfast_forecast_pdf(
+                forecast_days,
+                generated_from_date=generated_from_date,
+                hotel_name=resolved_hotel,
+                output_path=output_pdf_path,
+            )
+            return ok, saved_path
+        return self.pdf_generator_cls.generate_forecast_pdf(
+            forecast_days=forecast_days,
+            output_pdf_path=output_pdf_path,
+            hotel_name=resolved_hotel,
+            generated_from_date=generated_from_date,
         )
 
     def print_day_pdf(

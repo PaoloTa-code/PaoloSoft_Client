@@ -24,9 +24,13 @@ from features.breakfast.domain import (
 
     BreakfastDayReport,
 
+    BreakfastForecastDay,
+
     BreakfastGuestItem,
 
     BreakfastRoomItem,
+
+    compute_breakfast_pax_breakdown,
 
     compute_guest_age,
 )
@@ -691,14 +695,78 @@ class TeamSystemBreakfastManager:
             allow_unassigned=True,
             same_day_effective=False,
         )
+        forecast_raw = getattr(occupancy, "forecast_raw_reserved_resources", None)
+        forecast_days: List[BreakfastForecastDay] = (
+            self.compute_forecast_days(
+                list(forecast_raw),
+                start_service_date=eff_service_date + timedelta(days=2),
+                days_count=7,
+                min_adult_age=min_adult_age,
+                min_child_age=min_child_age,
+            )
+            if forecast_raw is not None
+            else []
+        )
         return BreakfastDayReport(
             query_date=occupancy.query_date,
             service_date=eff_service_date,
             rooms=rooms,
             next_day_rooms=next_day_rooms,
+            forecast_days=forecast_days,
             excluded_noshow_rooms=excluded_noshow,
             excluded_early_checkout_rooms=excluded_early_checkout,
         )
+
+    def compute_forecast_days(
+        self,
+        rr_list: List[dict[str, Any]],
+        *,
+        start_service_date: date,
+        days_count: int = 7,
+        min_adult_age: Optional[int] = None,
+        min_child_age: Optional[int] = None,
+    ) -> List[BreakfastForecastDay]:
+        """Calcola il riepilogo previsionale colazioni (escluso Room Only) su N giorni consecutivi (`compute_forecast_days`).
+
+        Args:
+            rr_list (List[dict[str, Any]]): Risorse riservate grezze estratte dal Cruscotto PMS.
+            start_service_date (date): Prima data di fruizione colazione inclusa nel forecast.
+            days_count (int): Numero di giorni consecutivi da elaborare (default `7`).
+            min_adult_age (Optional[int]): Soglia età adulto (default da configurazione).
+            min_child_age (Optional[int]): Soglia età bambino (default da configurazione).
+
+        Returns:
+            List[BreakfastForecastDay]: Elenco ordinato di previsioni giornaliere (solo colazioni attive).
+        """
+        eff_min_adult = get_breakfast_min_adult_age() if min_adult_age is None else int(min_adult_age)
+        eff_min_child = get_breakfast_min_child_age() if min_child_age is None else int(min_child_age)
+        total_days = max(1, int(days_count or 7))
+        result: List[BreakfastForecastDay] = []
+        for offset in range(total_days):
+            f_service_date = start_service_date + timedelta(days=offset)
+            f_query_date = f_service_date - timedelta(days=1)
+            day_rooms = self._parse_reserved_resources(
+                rr_list=rr_list,
+                query_date=f_query_date,
+                service_date=f_service_date,
+                min_adult_age=eff_min_adult,
+                min_child_age=eff_min_child,
+                allow_unassigned=True,
+                same_day_effective=False,
+            )
+            bf_rooms = [r for r in day_rooms if r.has_active_breakfast]
+            total_col, col_a, col_b, _no, _no_a, _no_b, box_pax = compute_breakfast_pax_breakdown(bf_rooms)
+            result.append(
+                BreakfastForecastDay(
+                    service_date=f_service_date,
+                    rooms_count=len(bf_rooms),
+                    total_pax=total_col,
+                    adults_pax=col_a,
+                    children_pax=col_b,
+                    box_pax=box_pax,
+                )
+            )
+        return result
 
 
 def extract_breakfast_report(
