@@ -52,6 +52,7 @@ class MenuBarController:
         self._translatables.append((action_create, lambda: tr("Create")))
 
         file_actions = [
+            ("action_home", lambda: tr("🏠 Home / Moduli"), "Ctrl+0", self._window.show_home),
             ("action_generator", lambda: tr("Document Generator"), "Ctrl+2", self._window.show_generator),
             ("action_dashboard", lambda: tr("Dashboard Preventivi/Conferme"), "Ctrl+1", self._window.show_dashboard),
         ]

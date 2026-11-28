@@ -10,6 +10,7 @@ class AppShellProtocol(Protocol):
     Attributes:
         file_menu: Parametro relativo a file barra dei menu (`file_menu`).
         settings_menu: Parametro relativo a impostazioni barra dei menu (`settings_menu`).
+        action_home: Azione di navigazione verso la schermata Home (`action_home`).
         action_create: Parametro relativo a action creazione (`action_create`).
         status_bar: Parametro relativo a stato barra (`status_bar`).
         db_status_label: Stringa o testo per database stato etichetta (`db_status_label`).
@@ -19,6 +20,7 @@ class AppShellProtocol(Protocol):
 
     file_menu: Any
     settings_menu: Any
+    action_home: Any
     action_create: Any
     status_bar: Any
     db_status_label: Any
@@ -72,6 +74,10 @@ class AppShellProtocol(Protocol):
 
     def create_new_document(self) -> None:
         """Costruisce e restituisce nuovo documento (`create_new_document`) di `AppShellProtocol`."""
+        ...
+
+    def show_home(self) -> None:
+        """Visualizza la schermata iniziale Home con le card dei moduli (`show_home`) di `AppShellProtocol`."""
         ...
 
     def show_generator(self) -> None:

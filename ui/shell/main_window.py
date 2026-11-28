@@ -1,12 +1,24 @@
 """Modulo `ui/shell/main_window.py` dedicato a principale finestra (della shell principale PyQt6)."""
-from PyQt6.QtCore import QEvent
+from PyQt6.QtCore import QEvent, QSize, Qt
 from PyQt6.QtGui import QCloseEvent, QIcon
-from PyQt6.QtWidgets import QMainWindow, QMessageBox, QTabWidget
+from PyQt6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.paths import resource_path
 from features.quotes.ui.dashboard_tab import DashboardTab
 from features.quotes.ui.generator import GeneratorTab
 from ui.settings import SettingsTab
+from ui.shell.home_registry import HomeTileSpec
+from ui.shell.home_tab import HomeTab
 from ui.shell.menu_bar import MenuBarController
 from ui.shell.option_expiration_coordinator import OptionExpirationCoordinator
 from ui.shell.status_monitor import StatusMonitor
@@ -20,7 +32,14 @@ class MainWindow(QMainWindow):
         _confirm_close_unsaved (bool): Parametro relativo a conferma chiusura non salvate (`_confirm_close_unsaved`).
         _run_option_expiration_async (bool): Parametro relativo a esecuzione opzione scadenza asincrono (`_run_option_expiration_async`).
         _enable_tray_notifier (bool): Parametro relativo a abilitazione System Tray notificatore (`_enable_tray_notifier`).
+        nav_bar (QFrame): Barra contestuale superiore con pulsante di rientro alla Home e titolo sezione.
+        home_back_btn (QPushButton): Pulsante rapido di ritorno alla schermata iniziale Home.
+        nav_title_label (QLabel): Etichetta con il titolo della sezione attualmente aperta.
+        nav_dashboard_btn (QPushButton): Pulsante rapido verso la Dashboard documenti nella barra di navigazione.
+        nav_new_doc_btn (QPushButton): Pulsante rapido verso la creazione di un nuovo documento nella barra di navigazione.
+        nav_settings_btn (QPushButton): Pulsante rapido verso le Impostazioni nella barra di navigazione.
         tabs: Parametro relativo a schede UI (`tabs`).
+        home_tab (HomeTab): Schermata iniziale con le card dei moduli applicativi.
         dashboard_tab: Parametro relativo a Dashboard scheda UI (`dashboard_tab`).
         generator_tab: Parametro relativo a generatore scheda UI (`generator_tab`).
         settings_tab: Parametro relativo a impostazioni scheda UI (`settings_tab`).
@@ -41,18 +60,31 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon(resource_path("assets/icon.jpg")))
         self.resize(1200, 800)
 
+        central_container = QWidget()
+        central_layout = QVBoxLayout(central_container)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+
+        self.nav_bar = self._build_navigation_bar()
+        central_layout.addWidget(self.nav_bar)
+
         self.tabs = QTabWidget()
         self.tabs.tabBar().setVisible(False)
-        self.setCentralWidget(self.tabs)
+        central_layout.addWidget(self.tabs, 1)
+        self.setCentralWidget(central_container)
 
+        self.home_tab = HomeTab(on_activate_tile=self._on_home_tile_activated)
         self.dashboard_tab = DashboardTab()
         self.generator_tab = GeneratorTab()
         self.settings_tab = SettingsTab()
 
+        self.tabs.addTab(self.home_tab, self.tr("Home"))
         self.tabs.addTab(self.dashboard_tab, self.tr("Dashboard"))
         self.tabs.addTab(self.generator_tab, self.tr("Document Generator"))
         self.tabs.addTab(self.settings_tab, self.tr("Settings"))
-        self.tabs.setCurrentWidget(self.generator_tab)
+        self.tabs.currentChanged.connect(self._on_main_tab_changed)
+        self.tabs.setCurrentWidget(self.home_tab)
+        self._update_nav_bar()
 
         self._menu_controller = MenuBarController(self)
         self._menu_controller.build()
@@ -73,6 +105,119 @@ class MainWindow(QMainWindow):
                 parent=self,
             )
             self._tray_notifier.start()
+
+    def _build_navigation_bar(self) -> QFrame:
+        """Costruisce la barra superiore di navigazione rapida per rientrare alla Home (`_build_navigation_bar`).
+
+        Returns:
+            QFrame: Contenitore della barra contestuale superiore.
+        """
+        bar = QFrame()
+        bar.setObjectName("shellNavBar")
+        bar.setStyleSheet(
+            "QFrame#shellNavBar { background-color: #FFFFFF; border-bottom: 1px solid #E2E8F0; }"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(10)
+
+        self.home_back_btn = QPushButton(self.tr("← Home"))
+        self.home_back_btn.setIcon(QIcon(resource_path("assets/icons/modules/home.svg")))
+        self.home_back_btn.setIconSize(QSize(16, 16))
+        self.home_back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.home_back_btn.setToolTip(self.tr("Torna alla schermata iniziale (Ctrl+0)"))
+        self.home_back_btn.setStyleSheet(
+            "QPushButton { background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; "
+            "padding: 5px 12px; font-weight: 600; color: #0F172A; } "
+            "QPushButton:hover { background-color: #E0F2FE; border-color: #0284C7; color: #0369A1; }"
+        )
+        self.home_back_btn.clicked.connect(self.show_home)
+        layout.addWidget(self.home_back_btn)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setStyleSheet("color: #CBD5E1;")
+        layout.addWidget(sep)
+
+        self.nav_title_label = QLabel()
+        self.nav_title_label.setStyleSheet(
+            "background: transparent; color: #0F172A; font-size: 13px; font-weight: 700;"
+        )
+        layout.addWidget(self.nav_title_label)
+        layout.addStretch()
+
+        quick_style = (
+            "QPushButton { background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; "
+            "padding: 4px 10px; font-size: 12px; color: #334155; } "
+            "QPushButton:hover { background-color: #F1F5F9; border-color: #94A3B8; }"
+        )
+
+        self.nav_dashboard_btn = QPushButton(self.tr("Dashboard"))
+        self.nav_dashboard_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.nav_dashboard_btn.setStyleSheet(quick_style)
+        self.nav_dashboard_btn.clicked.connect(self.show_dashboard)
+        layout.addWidget(self.nav_dashboard_btn)
+
+        self.nav_new_doc_btn = QPushButton(self.tr("Nuovo Documento"))
+        self.nav_new_doc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.nav_new_doc_btn.setStyleSheet(quick_style)
+        self.nav_new_doc_btn.clicked.connect(self.create_new_document)
+        layout.addWidget(self.nav_new_doc_btn)
+
+        self.nav_settings_btn = QPushButton(self.tr("Impostazioni"))
+        self.nav_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.nav_settings_btn.setStyleSheet(quick_style)
+        self.nav_settings_btn.clicked.connect(lambda: self.open_settings_section("general"))
+        layout.addWidget(self.nav_settings_btn)
+
+        return bar
+
+    def _on_home_tile_activated(self, spec: HomeTileSpec) -> None:
+        """Esegue l'azione registrata sulla card della schermata Home (`_on_home_tile_activated`).
+
+        Args:
+            spec (HomeTileSpec): Specifica del modulo cliccato dall'operatore.
+        """
+        spec.on_activate(self)
+
+    def _on_main_tab_changed(self, _index: int) -> None:
+        """Aggiorna la barra contestuale superiore al cambio della pagina principale (`_on_main_tab_changed`).
+
+        Args:
+            _index (int): Indice della nuova tab selezionata.
+        """
+        self._update_nav_bar()
+
+    def _update_nav_bar(self) -> None:
+        """Sincronizza visibilità, titolo e pulsanti rapidi della barra superiore con la vista attiva (`_update_nav_bar`)."""
+        if not hasattr(self, "tabs") or not hasattr(self, "nav_bar"):
+            return
+        current = self.tabs.currentWidget()
+        is_home = current is getattr(self, "home_tab", None)
+        self.nav_bar.setVisible(not is_home)
+        if is_home:
+            return
+
+        if current is getattr(self, "dashboard_tab", None):
+            self.nav_title_label.setText(self.tr("Documenti: Dashboard"))
+            self.nav_dashboard_btn.setVisible(False)
+            self.nav_new_doc_btn.setVisible(True)
+            self.nav_settings_btn.setVisible(True)
+        elif current is getattr(self, "generator_tab", None):
+            self.nav_title_label.setText(self.tr("Document Generator"))
+            self.nav_dashboard_btn.setVisible(True)
+            self.nav_new_doc_btn.setVisible(False)
+            self.nav_settings_btn.setVisible(True)
+        elif current is getattr(self, "settings_tab", None):
+            self.nav_title_label.setText(self.tr("Settings"))
+            self.nav_dashboard_btn.setVisible(True)
+            self.nav_new_doc_btn.setVisible(True)
+            self.nav_settings_btn.setVisible(False)
+        else:
+            self.nav_title_label.setText(self.tabs.tabText(self.tabs.currentIndex()))
+            self.nav_dashboard_btn.setVisible(True)
+            self.nav_new_doc_btn.setVisible(True)
+            self.nav_settings_btn.setVisible(True)
 
     def _build_window_title(self) -> str:
         """Costruisce il titolo della finestra principale includendo l'eventuale profilo Thin Client (`_build_window_title`).
@@ -149,6 +294,10 @@ class MainWindow(QMainWindow):
                 settings._refresh_option_expirations_status_label()
             except Exception:
                 pass
+
+    def show_home(self) -> None:
+        """Visualizza la schermata iniziale Home con i moduli di PaoloSoft (`show_home`) di `MainWindow`."""
+        self.tabs.setCurrentWidget(self.home_tab)
 
     def show_dashboard(self) -> None:
         """Avvia, configura o prepara Dashboard (`show_dashboard`) di `MainWindow`."""
@@ -244,15 +393,34 @@ class MainWindow(QMainWindow):
     def retranslate_ui(self) -> None:
         """Aggiorna dinamicamente tutte le etichette e i testi traducibili dell'interfaccia di `MainWindow`.
         """
-        self.setWindowTitle(self.tr("PaoloSoft - Hotel Quotation & Confirmation System v6.0"))
+        self.setWindowTitle(self._build_window_title())
         if hasattr(self, "tabs"):
-            self.tabs.setTabText(0, self.tr("Dashboard"))
-            self.tabs.setTabText(1, self.tr("Document Generator"))
-            self.tabs.setTabText(2, self.tr("Settings"))
+            for widget, label in (
+                (getattr(self, "home_tab", None), self.tr("Home")),
+                (getattr(self, "dashboard_tab", None), self.tr("Dashboard")),
+                (getattr(self, "generator_tab", None), self.tr("Document Generator")),
+                (getattr(self, "settings_tab", None), self.tr("Settings")),
+            ):
+                if widget is not None:
+                    idx = self.tabs.indexOf(widget)
+                    if idx >= 0:
+                        self.tabs.setTabText(idx, label)
 
+        if hasattr(self, "home_back_btn"):
+            self.home_back_btn.setText(self.tr("← Home"))
+            self.home_back_btn.setToolTip(self.tr("Torna alla schermata iniziale (Ctrl+0)"))
+        if hasattr(self, "nav_dashboard_btn"):
+            self.nav_dashboard_btn.setText(self.tr("Dashboard"))
+        if hasattr(self, "nav_new_doc_btn"):
+            self.nav_new_doc_btn.setText(self.tr("Nuovo Documento"))
+        if hasattr(self, "nav_settings_btn"):
+            self.nav_settings_btn.setText(self.tr("Impostazioni"))
+
+        self._update_nav_bar()
         self._status_monitor.refresh()
         self._menu_controller.retranslate()
         for tab in (
+            getattr(self, "home_tab", None),
             getattr(self, "dashboard_tab", None),
             getattr(self, "generator_tab", None),
             getattr(self, "settings_tab", None),
