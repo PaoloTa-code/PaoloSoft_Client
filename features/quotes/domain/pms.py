@@ -401,12 +401,6 @@ def build_pms_reservation_request_from_domain(
         )
         note_text = f"{prefix}\n{note_text}".strip()
 
-    caparra_val: Optional[float] = (
-        round_currency(doc.caparra_amount)
-        if (doc.caparra_amount is not None and float(doc.caparra_amount) > 0)
-        else None
-    )
-
     return PmsReservationRequest(
         document_id=doc.id,
         document_hash=doc.hash_id,
@@ -432,7 +426,6 @@ def build_pms_reservation_request_from_domain(
         payment_link_url=payment_url,
         payment_verified_at=verified_at,
         payment_gateway_name=verified_gw,
-        caparra_amount=caparra_val,
     )
 
 

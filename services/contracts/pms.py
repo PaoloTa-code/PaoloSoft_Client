@@ -1,8 +1,6 @@
 """Modulo `services/contracts/pms.py` dedicato a PMS TeamSystem (dell'applicazione PaoloSoft)."""
 from __future__ import annotations
 from core.exceptions import (
-    PmsDepositExecutionError,
-    PmsDepositUnsupportedError,
     PmsHousekeepingUnsupportedError,
     PmsProviderNotConfiguredError,
     PmsReservationValidationError,
@@ -206,7 +204,6 @@ class PmsReservationRequest:
         rooms (tuple[PmsRoomReservationItem, ...]): Parametro relativo a camere (`rooms`).
         rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).
         reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).
-        caparra_amount (Optional[float]): Importo caparra valorizzato sulla Conferma in Euro (anche senza verifica online Teya).
     """
 
     document_id: Optional[int]
@@ -235,23 +232,6 @@ class PmsReservationRequest:
     payment_gateway_name: Optional[str] = None
     auto_confirm_deposit: bool = False
     operator_confirmed_fiscal_emission: bool = False
-    caparra_amount: Optional[float] = None
-
-    @property
-    def effective_deposit_amount(self) -> Optional[float]:
-        """Restituisce l'importo caparra effettivo da registrare sul PMS (`effective_deposit_amount`).
-
-        Preferisce l'importo del pagamento online verificato (`payment_verified_amount`) se valorizzato,
-        altrimenti utilizza la caparra esplicita indicata sul documento (`caparra_amount`).
-
-        Returns:
-            Optional[float]: Importo positivo arrotondato in Euro oppure `None` se assente.
-        """
-        if self.payment_verified_amount is not None and float(self.payment_verified_amount) > 0:
-            return round_currency(self.payment_verified_amount)
-        if self.caparra_amount is not None and float(self.caparra_amount) > 0:
-            return round_currency(self.caparra_amount)
-        return None
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `PmsReservationRequest`.
@@ -445,11 +425,6 @@ class PmsCapabilities:
         supports_cruscotto (bool): Indica se il provider supporta l'estrazione occupazione colazioni.
         supports_housekeeping (bool): Indica se il provider supporta l'estrazione Situazione Governante.
         supports_availability_scrape (bool): Indica se il provider supporta la verifica disponibilità web.
-        supports_direct_deposit_prepare (bool): Indica se il provider supporta il preflight diretto caparre via API.
-        supports_direct_deposit_emit (bool): Indica se il provider supporta l'emissione diretta caparre/documenti fiscali via API.
-        supported_fiscal_types (tuple[str, ...]): Elenco dei tipi documento fiscale supportati (es. `'NON_FISCAL'`, `'RECEIPT'`, `'INVOICE'`).
-        requires_cash_desk (bool): Indica se l'emissione richiede la selezione di una cassa aperta.
-        requires_payment_method (bool): Indica se l'emissione richiede la selezione di un metodo di pagamento attivo.
         metadata (tuple[tuple[str, str], ...]): Coppie chiave/valore opzionali con metadati del provider.
     """
 
@@ -460,204 +435,7 @@ class PmsCapabilities:
     supports_cruscotto: bool = False
     supports_housekeeping: bool = False
     supports_availability_scrape: bool = False
-    supports_direct_deposit_prepare: bool = False
-    supports_direct_deposit_emit: bool = False
-    supported_fiscal_types: tuple[str, ...] = ("NON_FISCAL",)
-    requires_cash_desk: bool = True
-    requires_payment_method: bool = True
     metadata: tuple[tuple[str, str], ...] = ()
-
-
-@dataclass(frozen=True)
-class PmsDepositCashDeskOption:
-    """Opzione cassa PMS `PmsDepositCashDeskOption` per preparazione/emissione caparra (dell'applicazione PaoloSoft).
-
-    Attributes:
-        cash_desk_id (str): Identificativo univoco della cassa sul PMS.
-        code (str): Codice breve della cassa (es. `'FRONT'`).
-        name (str): Nome descrittivo della cassa.
-        hotel_date (Optional[str]): Data gestionale corrente della cassa, se disponibile.
-        supported_fiscal_types (tuple[str, ...]): Tipi documento abilitati su questa cassa.
-    """
-
-    cash_desk_id: str
-    code: str = ""
-    name: str = ""
-    hotel_date: Optional[str] = None
-    supported_fiscal_types: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class PmsDepositPaymentOption:
-    """Opzione metodo di pagamento PMS `PmsDepositPaymentOption` per emissione caparra (dell'applicazione PaoloSoft).
-
-    Attributes:
-        payment_id (str): Identificativo univoco del metodo di pagamento attivo sul PMS.
-        name (str): Etichetta leggibile del metodo di pagamento.
-        code (str): Codice tecnico del tipo pagamento (es. `'CC'`).
-        sign (Optional[int]): Segno contabile associato al metodo di pagamento.
-        is_recommended (bool): Indica se il metodo corrisponde al circuito pagamento richiesto.
-    """
-
-    payment_id: str
-    name: str
-    code: str = ""
-    sign: Optional[int] = None
-    is_recommended: bool = False
-
-
-@dataclass(frozen=True)
-class PmsDepositPrepareRequest:
-    """Richiesta `PmsDepositPrepareRequest` di preparazione e controllo idempotenza caparra/documento fiscale (dell'applicazione PaoloSoft).
-
-    Attributes:
-        reservation_id (Optional[str]): Identificativo interno PMS della prenotazione.
-        reservation_code (Optional[str]): Codice prenotazione PMS leggibile.
-        expected_amount (Optional[float]): Importo previsto in Euro da verificare contro duplicati esistenti.
-        payment_card_circuit (Optional[str]): Circuito carta o etichetta incasso per pre-selezionare il metodo PMS.
-        currency (str): Codice valuta ISO a 3 lettere (default `'EUR'`).
-    """
-
-    reservation_id: Optional[str] = None
-    reservation_code: Optional[str] = None
-    expected_amount: Optional[float] = None
-    payment_card_circuit: Optional[str] = None
-    currency: str = "EUR"
-
-
-@dataclass(frozen=True)
-class PmsDepositPrepareResult:
-    """Risultato `PmsDepositPrepareResult` della fase di preparazione caparra/documento fiscale sul PMS (dell'applicazione PaoloSoft).
-
-    Attributes:
-        ok (bool): Esito positivo del caricamento contesto prenotazione/cassa.
-        provider (str): Provider PMS che ha preparato il contesto.
-        reservation_id (str): Identificativo interno PMS risolto della prenotazione.
-        reservation_code (str): Codice prenotazione risolto.
-        main_guest_name (str): Nominativo ospite principale della prenotazione.
-        customer_id (str): Identificativo cliente associato alla prenotazione.
-        customer_name (str): Ragione sociale o nominativo cliente associato.
-        amount (Optional[float]): Importo verificato in Euro.
-        amount_cents (Optional[int]): Importo verificato in centesimi interi.
-        currency (str): Valuta dell'operazione.
-        equivalent_exists (bool): Flag booleano che segnala la presenza di una caparra con lo stesso importo.
-        existing_deposits (tuple[dict[str, Any], ...]): Documenti di deposito già registrati sulla prenotazione.
-        cash_desks (tuple[PmsDepositCashDeskOption, ...]): Casse aperte disponibili per l'emissione.
-        recommended_cash_desk_id (Optional[str]): Identificativo della cassa consigliata.
-        payment_methods (tuple[PmsDepositPaymentOption, ...]): Metodi di pagamento attivi sul PMS.
-        recommended_payment_method_id (Optional[str]): Identificativo del metodo di pagamento consigliato.
-        supported_fiscal_types (tuple[str, ...]): Tipi documento fiscale consentiti.
-        idempotency_key (str): Chiave univoca di idempotenza da ripresentare alla chiamata `/emit`.
-        warnings (tuple[str, ...]): Eventuali avvisi non bloccanti rilevati durante la preparazione.
-        message (str): Messaggio riepilogativo leggibile dall'operatore.
-        error_code (Optional[str]): Eventuale codice errore strutturato in caso di fallimento.
-    """
-
-    ok: bool
-    provider: str = "teamsystem"
-    reservation_id: str = ""
-    reservation_code: str = ""
-    main_guest_name: str = ""
-    customer_id: str = ""
-    customer_name: str = ""
-    amount: Optional[float] = None
-    amount_cents: Optional[int] = None
-    currency: str = "EUR"
-    equivalent_exists: bool = False
-    existing_deposits: tuple[dict[str, Any], ...] = ()
-    cash_desks: tuple[PmsDepositCashDeskOption, ...] = ()
-    recommended_cash_desk_id: Optional[str] = None
-    payment_methods: tuple[PmsDepositPaymentOption, ...] = ()
-    recommended_payment_method_id: Optional[str] = None
-    supported_fiscal_types: tuple[str, ...] = ("NON_FISCAL", "RECEIPT", "INVOICE")
-    idempotency_key: str = ""
-    warnings: tuple[str, ...] = ()
-    message: str = ""
-    error_code: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class PmsDepositEmitRequest:
-    """Richiesta `PmsDepositEmitRequest` di registrazione o emissione fiscale caparra su PMS senza aprire l'UI esterna (dell'applicazione PaoloSoft).
-
-    Attributes:
-        amount (float): Importo in Euro del deposito o documento fiscale.
-        reservation_id (Optional[str]): Identificativo interno PMS della prenotazione.
-        reservation_code (Optional[str]): Codice prenotazione PMS leggibile.
-        currency (str): Valuta ISO a 3 lettere (default `'EUR'`).
-        fiscal_type (str): Tipo documento (`'NON_FISCAL'`, `'RECEIPT'`, `'INVOICE'`).
-        draft (bool): Se `True`, salva come bozza modificabile; se `False`, emette il documento definitivo.
-        operator_confirmed_fiscal_emission (bool): Conferma esplicita dell'operatore obbligatoria quando `draft=False`.
-        idempotency_key (Optional[str]): Chiave univoca ricevuta in fase di preparazione per prevenire duplicati.
-        cash_desk_id (Optional[str]): Identificativo della cassa selezionata.
-        customer_id (Optional[str]): Identificativo del cliente destinatario del documento.
-        payment_active_id (Optional[str]): Identificativo del metodo di pagamento selezionato.
-        payment_card_circuit (Optional[str]): Circuito pagamento fallback se `payment_active_id` non è specificato.
-        note (str): Note contabili o riferimento link/transazione.
-        vat_id (Optional[str]): Eventuale identificativo aliquota IVA richiesto per documenti fiscali.
-        scel_note (Optional[str]): Eventuale nota stampante fiscale / SceL.
-        send_receipt_by_mail (Optional[bool]): Indica se inviare la ricevuta per email tramite PMS.
-        allow_duplicate_override (bool): Consente l'emissione esplicita anche in presenza di importo equivalente.
-    """
-
-    amount: float
-    reservation_id: Optional[str] = None
-    reservation_code: Optional[str] = None
-    currency: str = "EUR"
-    fiscal_type: str = "NON_FISCAL"
-    draft: bool = True
-    operator_confirmed_fiscal_emission: bool = False
-    idempotency_key: Optional[str] = None
-    cash_desk_id: Optional[str] = None
-    customer_id: Optional[str] = None
-    payment_active_id: Optional[str] = None
-    payment_card_circuit: Optional[str] = None
-    note: str = ""
-    vat_id: Optional[str] = None
-    scel_note: Optional[str] = None
-    send_receipt_by_mail: Optional[bool] = None
-    allow_duplicate_override: bool = False
-
-
-@dataclass(frozen=True)
-class PmsDepositEmitResult:
-    """Risultato `PmsDepositEmitResult` dell'emissione caparra/documento fiscale tramite API PMS (dell'applicazione PaoloSoft).
-
-    Attributes:
-        ok (bool): Esito dell'emissione sul PMS.
-        provider (str): Provider PMS che ha emesso il documento.
-        reservation_id (str): Identificativo interno PMS della prenotazione.
-        reservation_code (str): Codice prenotazione PMS.
-        deposit_document_id (Optional[str]): ID documento generato dal PMS.
-        document_number (Optional[str]): Numero progressivo/esteso del documento rilasciato dal PMS.
-        fiscal_type (str): Tipo documento applicato (`'NON_FISCAL'`, `'RECEIPT'`, `'INVOICE'`).
-        draft (bool): Indica se il documento è stato salvato in bozza (`True`) o emesso definitivamente (`False`).
-        amount (float): Importo emesso in Euro.
-        currency (str): Valuta dell'importo.
-        idempotency_key (str): Chiave di idempotenza associata all'operazione.
-        idempotent_replay (bool): Indica se la risposta proviene da replay idempotente senza reinvio al PMS.
-        duplicate_blocked (bool): Indica se l'emissione è stata fermata dal controllo duplicati.
-        message (str): Messaggio riepilogativo leggibile dall'operatore.
-        error_code (Optional[str]): Eventuale codice errore strutturato.
-        warnings (tuple[str, ...]): Eventuali avvisi restituiti dal flusso.
-    """
-
-    ok: bool
-    provider: str = "teamsystem"
-    reservation_id: str = ""
-    reservation_code: str = ""
-    deposit_document_id: Optional[str] = None
-    document_number: Optional[str] = None
-    fiscal_type: str = "NON_FISCAL"
-    draft: bool = True
-    amount: float = 0.0
-    currency: str = "EUR"
-    idempotency_key: str = ""
-    idempotent_replay: bool = False
-    duplicate_blocked: bool = False
-    message: str = ""
-    error_code: Optional[str] = None
-    warnings: tuple[str, ...] = ()
 
 
 _ROOM_MEAL_NOTE_TYPES = frozenset({"RESTAURANT", "MEAL"})
@@ -1007,48 +785,6 @@ class BasePmsClient(ABC):
         return PmsCapabilities(
             provider=self.provider_name.lower(),
             display_name=self.provider_name,
-        )
-
-    def prepare_deposit(
-        self,
-        request: PmsDepositPrepareRequest,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositPrepareResult:
-        """Prepara il contesto caparra/fiscale verificando duplicati, cassa e metodi di pagamento (`prepare_deposit`) di `BasePmsClient`.
-
-        Args:
-            request (PmsDepositPrepareRequest): Richiesta contenente identificativo prenotazione, importo atteso e circuito pagamento.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per notificare l'avanzamento dell'operazione.
-
-        Returns:
-            PmsDepositPrepareResult: Dati completi per mostrare il riepilogo all'operatore e consentire la conferma.
-
-        Raises:
-            PmsDepositUnsupportedError: Se il provider PMS non implementa la preparazione diretta via API.
-        """
-        raise PmsDepositUnsupportedError(
-            f"{self.provider_name} non supporta la preparazione diretta caparre via API."
-        )
-
-    def emit_deposit(
-        self,
-        request: PmsDepositEmitRequest,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositEmitResult:
-        """Registra o emette una caparra o un documento fiscale sul PMS tramite API (`emit_deposit`) di `BasePmsClient`.
-
-        Args:
-            request (PmsDepositEmitRequest): Dati completi dell'emissione inclusa la conferma fiscale esplicita dell'operatore.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per notificare l'avanzamento dell'operazione.
-
-        Returns:
-            PmsDepositEmitResult: Risultato della registrazione/emissione con eventuale numero documento PMS.
-
-        Raises:
-            PmsDepositUnsupportedError: Se il provider PMS non implementa l'emissione diretta via API.
-        """
-        raise PmsDepositUnsupportedError(
-            f"{self.provider_name} non supporta l'emissione diretta caparre o documenti fiscali via API."
         )
 
 

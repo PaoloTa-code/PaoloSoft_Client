@@ -122,21 +122,6 @@ def _create_payment_link_dialog(*args: Any, **kwargs: Any) -> Any:
     return PaymentLinkDialog(*args, **kwargs)
 
 
-def _create_pms_deposit_dialog(*args: Any, **kwargs: Any) -> Any:
-    """Costruisce il dialog nativo 2-step per caparre e documenti fiscali (`_create_pms_deposit_dialog`).
-
-    Args:
-        *args (Any): Argomenti posizionali inoltrati a `DepositEmitDialog`.
-        **kwargs (Any): Argomenti nominali inoltrati a `DepositEmitDialog`.
-
-    Returns:
-        Any: Istanza `DepositEmitDialog`.
-    """
-    from ui.pms.deposit_emit_dialog import DepositEmitDialog
-
-    return DepositEmitDialog(*args, **kwargs)
-
-
 def _create_teya_auth_dialog(*args: Any, **kwargs: Any) -> Any:
     """Costruisce la finestra WebView per risoluzione CAPTCHA Teya (`_create_teya_auth_dialog`).
 
@@ -172,6 +157,5 @@ def register_ui_ports_defaults() -> None:
         messaging_send_dialog_factory=_create_messaging_send_dialog,
         last_messaging_signature_id_getter=_get_last_messaging_signature_id,
         payment_link_dialog_factory=_create_payment_link_dialog,
-        pms_deposit_dialog_factory=_create_pms_deposit_dialog,
         teya_auth_dialog_factory=_create_teya_auth_dialog,
     )

@@ -76,12 +76,6 @@ class MenuBarController:
         )
         self._register_menu_action(
             file_menu,
-            "action_pms_deposit",
-            lambda: tr("💰 Caparra & Documenti Fiscali PMS..."),
-            self._window.open_deposit_dialog,
-        )
-        self._register_menu_action(
-            file_menu,
             "action_automations",
             lambda: tr("🤖 Automazioni & Task Scheduler..."),
             lambda: self._window.open_settings_section("scheduler"),

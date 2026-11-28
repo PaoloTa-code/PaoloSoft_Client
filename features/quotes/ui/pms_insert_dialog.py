@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import html
-import re
 from dataclasses import replace
 from datetime import date, datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from PyQt6.QtCore import QDate, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QIcon
@@ -30,7 +29,7 @@ from PyQt6.QtWidgets import (
 
 from api_sdk.client_config import is_http_thin_client
 from core.paths import resource_path
-from core.ui_ports import create_background_task, create_pms_deposit_dialog
+from core.ui_ports import create_background_task
 from features.quotes.domain.pms import (
     PMS_RESERVATION_STATUSES,
     PmsInsertionResult,
@@ -40,29 +39,6 @@ from features.quotes.domain.pms import (
 from core.service_ports import get_pms_service_client
 
 TOTAL_PMS_STEPS = 10
-_EXPLICIT_PMS_CODE_RE = re.compile(r"(?:Codice\s*PMS\s*:\s*|#)(\d{3,12})\b", re.IGNORECASE)
-_LEADING_PMS_CODE_RE = re.compile(r"^\s*(\d{3,12})(?:\s*(?:$|\(|\[|-))")
-
-
-def _extract_pms_code_for_deposit(raw_ref: Optional[str]) -> Optional[str]:
-    """Estrae il codice prenotazione PMS utilizzabile per `DepositEmitDialog` (`_extract_pms_code_for_deposit`).
-
-    Args:
-        raw_ref (Optional[str]): Riferimento PMS restituito dal connettore o salvato in `pms_insertion_notes`.
-
-    Returns:
-        Optional[str]: Codice numerico PMS estratto oppure riferimento ripulito se non numerico; `None` se assente.
-    """
-    text = str(raw_ref or "").strip()
-    if not text:
-        return None
-    m_exp = _EXPLICIT_PMS_CODE_RE.search(text)
-    if m_exp:
-        return m_exp.group(1)
-    m_lead = _LEADING_PMS_CODE_RE.match(text)
-    if m_lead:
-        return m_lead.group(1)
-    return text
 
 
 class PmsInsertDialog(QDialog):
@@ -80,10 +56,6 @@ class PmsInsertDialog(QDialog):
         _elapsed_seconds (int): Parametro relativo a elapsed secondi (`_elapsed_seconds`).
         _room_note_edits (list[dict[str, QLineEdit]]): Parametro relativo a camera nota edits (`_room_note_edits`).
         _elapsed_timer: Parametro relativo a elapsed timer (`_elapsed_timer`).
-        _resolved_pms_code (Optional[str]): Codice prenotazione PMS già noto o appena creato, usato per inserire la caparra.
-        _insertion_succeeded (bool): Indica se l'inserimento prenotazione nella sessione corrente è andato a buon fine.
-        _deposit_completed_result (Optional[dict[str, Any]]): Esito restituito da `DepositEmitDialog` se eseguito da questa finestra.
-        _deposit_dialog_factory (Optional[Callable[..., Any]]): Factory opzionale per aprire il dialog caparra nei test.
     """
 
     _run_async: bool = True
@@ -95,7 +67,6 @@ class PmsInsertDialog(QDialog):
         initial_headless: bool = True,
         already_inserted_at: Optional[datetime] = None,
         already_inserted_notes: Optional[str] = None,
-        deposit_dialog_factory: Optional[Callable[..., Any]] = None,
         parent=None,
     ) -> None:
         """Inizializza una nuova istanza di `PmsInsertDialog` configurando lo stato interno e le dipendenze.
@@ -106,7 +77,6 @@ class PmsInsertDialog(QDialog):
             initial_headless (bool): Parametro relativo a iniziale headless (`initial_headless`).
             already_inserted_at (Optional[datetime]): Data o timestamp di riferimento per already inserito at (`already_inserted_at`).
             already_inserted_notes (Optional[str]): Parametro relativo a already inserito note (`already_inserted_notes`).
-            deposit_dialog_factory (Optional[Callable[..., Any]]): Factory opzionale per costruire `DepositEmitDialog`.
             parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
         """
         super().__init__(parent)
@@ -127,13 +97,6 @@ class PmsInsertDialog(QDialog):
         self._elapsed_seconds: int = 0
         self._room_note_edits: list[dict[str, QLineEdit]] = []
         self._option_release_note_template: str = self._load_option_release_note_template()
-        self._resolved_pms_code: Optional[str] = (
-            _extract_pms_code_for_deposit(self.request.existing_pms_code)
-            or _extract_pms_code_for_deposit(self.already_inserted_notes)
-        )
-        self._insertion_succeeded: bool = False
-        self._deposit_completed_result: Optional[dict[str, Any]] = None
-        self._deposit_dialog_factory: Optional[Callable[..., Any]] = deposit_dialog_factory
 
         doc_type_label = (
             self.tr("Opzione")
@@ -335,7 +298,6 @@ class PmsInsertDialog(QDialog):
             )
 
         payment_badge_line = ""
-        dep_amount = self._effective_deposit_amount()
         if self.request.payment_card_circuit or self.request.payment_verified_amount:
             gw_name = (getattr(self.request, "payment_gateway_name", None) or "").strip()
             gw_part = f" tramite {html.escape(gw_name)}" if gw_name else ""
@@ -355,12 +317,6 @@ class PmsInsertDialog(QDialog):
             payment_badge_line = (
                 f"<b>Pagamento Online Verificato{gw_part}:</b> "
                 f"{circuit_txt}{amt_txt}{ver_dt_txt}<br>"
-            )
-        elif not self.request.is_optioned and dep_amount and dep_amount > 0:
-            payment_badge_line = (
-                f"<b>Caparra Conferma:</b> "
-                f"<span style='background-color: #dcfce7; color: #166534; "
-                f"padding: 1px 6px; border-radius: 4px; font-weight: bold;'>💶 € {dep_amount:.2f}</span><br>"
             )
 
         summary_html = (
@@ -460,16 +416,16 @@ class PmsInsertDialog(QDialog):
         flags_row = QHBoxLayout()
         flags_row.setSpacing(14)
 
-        dep_amount = self._effective_deposit_amount()
-        if not self.request.is_optioned and dep_amount and dep_amount > 0:
+        if not self.request.is_optioned and self.request.payment_verified_amount and self.request.payment_verified_amount > 0:
             self.register_deposit_cb = QCheckBox(
-                self.tr("Inserisci Caparra (€ {amount:.2f})").format(amount=dep_amount)
+                self.tr("Inserisci Caparra (€ {amount:.2f})").format(
+                    amount=self.request.payment_verified_amount
+                )
             )
             self.register_deposit_cb.setToolTip(
                 self.tr(
                     "Modalità Assistita (predefinita): compila e verifica la maschera 'Nuovo deposito' "
-                    "senza premere 'Emetti documento'. In alternativa usa il pulsante Caparra in basso "
-                    "per scegliere Cassa, Metodo di pagamento e Tipo documento via API."
+                    "senza premere 'Emetti documento' per evitare emissioni fiscali involontarie."
                 )
             )
             self.register_deposit_cb.setChecked(bool(self.request.register_deposit))
@@ -610,14 +566,6 @@ class PmsInsertDialog(QDialog):
         root.addWidget(prog_group, stretch=1)
 
         btn_row = QHBoxLayout()
-        dep_amount = self._effective_deposit_amount()
-        if not self.request.is_optioned and dep_amount and dep_amount > 0:
-            self.open_deposit_btn = QPushButton(
-                self.tr("💶 Inserisci Caparra (€ {amount:.2f})...").format(amount=dep_amount)
-            )
-            self.open_deposit_btn.clicked.connect(self.open_deposit_dialog)
-            self._update_open_deposit_button_state()
-            btn_row.addWidget(self.open_deposit_btn)
         btn_row.addStretch()
 
         self.close_btn = QPushButton(self.tr("Annulla"))
@@ -703,162 +651,6 @@ class PmsInsertDialog(QDialog):
             f"📝 {self.tr('Note Alloggi per Camera (Soggiorno, Pulizia, Pasti)')}{status} {arrow}"
         )
 
-    def _effective_deposit_amount(self) -> Optional[float]:
-        """Restituisce l'importo caparra effettivo associato alla richiesta PMS (`_effective_deposit_amount`).
-
-        Returns:
-            Optional[float]: Importo positivo in Euro (verificato online o da Conferma) oppure `None`.
-        """
-        eff = getattr(self.request, "effective_deposit_amount", None)
-        if eff is not None and float(eff) > 0:
-            return float(eff)
-        if self.request.payment_verified_amount and float(self.request.payment_verified_amount) > 0:
-            return float(self.request.payment_verified_amount)
-        cap = getattr(self.request, "caparra_amount", None)
-        if cap and float(cap) > 0:
-            return float(cap)
-        return None
-
-    def _build_default_deposit_note(self, amount: float) -> str:
-        """Compone la nota predefinita da precompilare nel dialog di emissione caparra (`_build_default_deposit_note`).
-
-        Args:
-            amount (float): Importo della caparra in Euro.
-
-        Returns:
-            str: Nota descrittiva compatta con hash documento, eventuale circuito/link e importo.
-        """
-        parts: list[str] = []
-        if self.request.document_hash:
-            parts.append(f"Hash: #{self.request.document_hash}")
-        if self.request.payment_card_circuit:
-            parts.append(f"Circuito: {self.request.payment_card_circuit}")
-        if self.request.payment_link_url:
-            parts.append(f"Link: {self.request.payment_link_url}")
-        parts.append(f"Importo: € {amount:.2f}")
-        return " | ".join(parts)
-
-    def _update_open_deposit_button_state(self) -> None:
-        """Aggiorna stato abilitato, stile e tooltip del pulsante diretto Caparra PMS (`_update_open_deposit_button_state`)."""
-        btn = getattr(self, "open_deposit_btn", None)
-        if btn is None:
-            return
-        is_opt = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else bool(self.request.is_optioned)
-        can_open = bool((not is_opt) and self._resolved_pms_code and not self.is_running())
-        btn.setEnabled(can_open)
-        if can_open:
-            btn.setStyleSheet(
-                "QPushButton { background-color: #059669; color: #ffffff; font-weight: bold; "
-                "padding: 8px 16px; border-radius: 6px; } "
-                "QPushButton:hover { background-color: #047857; }"
-            )
-            btn.setToolTip(
-                self.tr(
-                    "Apre la maschera Caparra PMS per la prenotazione #{code} "
-                    "(scelta Cassa, Metodo di pagamento, Bozza o Emissione Fiscale)."
-                ).format(code=self._resolved_pms_code)
-            )
-        else:
-            btn.setStyleSheet(
-                "QPushButton { background-color: #e2e8f0; color: #64748b; font-weight: bold; "
-                "padding: 8px 16px; border-radius: 6px; }"
-            )
-            btn.setToolTip(
-                self.tr(
-                    "Inserisci prima la prenotazione confermata nel PMS: "
-                    "subito dopo potrai registrare la caparra direttamente da questa finestra."
-                )
-            )
-
-    def _on_deposit_completed(self, payload: dict[str, Any]) -> None:
-        """Registra nella finestra l'esito positivo della caparra emessa da `DepositEmitDialog` (`_on_deposit_completed`).
-
-        Args:
-            payload (dict[str, Any]): Risposta restituita da `POST /api/v1/pms/deposits/emit`.
-        """
-        self._deposit_completed_result = dict(payload or {})
-        doc_num = str(payload.get("document_number") or payload.get("deposit_document_id") or "").strip()
-        is_draft = bool(payload.get("draft", True))
-        amt = float(payload.get("amount") or self._effective_deposit_amount() or 0.0)
-        mode_lbl = self.tr("salvata in bozza") if is_draft else self.tr("emessa")
-        suffix = f" (Doc: {doc_num})" if doc_num else ""
-        msg = self.tr("✅ Caparra (€ {amount:.2f}) {mode} nel PMS{suffix}!").format(
-            amount=amt,
-            mode=mode_lbl,
-            suffix=suffix,
-        )
-        self._append_log(msg)
-        if hasattr(self, "current_step_lbl"):
-            self.current_step_lbl.setText(msg)
-            self.current_step_lbl.setStyleSheet("color: #15803d; font-weight: bold; font-size: 12px;")
-        btn = getattr(self, "open_deposit_btn", None)
-        if btn is not None:
-            btn.setText(self.tr("✅ Caparra Registrata (Riapri...)"))
-
-    def open_deposit_dialog(self) -> Optional[dict[str, Any]]:
-        """Apre il dialog 2-step `DepositEmitDialog` precompilato per la prenotazione corrente (`open_deposit_dialog`).
-
-        Returns:
-            Optional[dict[str, Any]]: Esito dell'operazione caparra se completata, altrimenti `None`.
-        """
-        dep_amount = self._effective_deposit_amount()
-        if not self._resolved_pms_code or not dep_amount or dep_amount <= 0:
-            QMessageBox.information(
-                self,
-                self.tr("Caparra PMS"),
-                self.tr(
-                    "Inserisci prima la prenotazione confermata nel PMS per ottenere il codice prenotazione "
-                    "su cui registrare la caparra."
-                ),
-            )
-            return None
-
-        default_note = self._build_default_deposit_note(dep_amount)
-        owned_client = None
-        try:
-            if self._deposit_dialog_factory is not None:
-                dlg = self._deposit_dialog_factory(
-                    reservation_code=self._resolved_pms_code,
-                    guest_name=self.request.pms_customer_full_name,
-                    expected_amount=dep_amount,
-                    payment_card_circuit=self.request.payment_card_circuit,
-                    default_note=default_note,
-                    auto_prepare=True,
-                    parent=self,
-                )
-            else:
-                from api_sdk.client import PaoloSoftApiClient
-
-                api_client = None
-                if not is_http_thin_client():
-                    from core.config import get_lan_api_token, get_service_endpoint
-
-                    owned_client = PaoloSoftApiClient(
-                        base_url=get_service_endpoint("pms"),
-                        api_token=get_lan_api_token() or "",
-                    )
-                    api_client = owned_client
-                dlg = create_pms_deposit_dialog(
-                    reservation_code=self._resolved_pms_code,
-                    guest_name=self.request.pms_customer_full_name,
-                    expected_amount=dep_amount,
-                    payment_card_circuit=self.request.payment_card_circuit,
-                    default_note=default_note,
-                    api_client=api_client,
-                    auto_prepare=True,
-                    parent=self,
-                )
-            if hasattr(dlg, "deposit_completed"):
-                dlg.deposit_completed.connect(self._on_deposit_completed)
-            dlg.exec()
-            return getattr(dlg, "emit_result", None) or self._deposit_completed_result
-        finally:
-            if owned_client is not None:
-                try:
-                    owned_client.close()
-                except Exception:
-                    pass
-
     def _compute_estimated_steps(self) -> int:
         """Calcola estimated passi (`_compute_estimated_steps`) di `PmsInsertDialog`.
 
@@ -877,12 +669,11 @@ class PmsInsertDialog(QDialog):
             if reg_dep_cb is not None
             else bool(self.request.register_deposit)
         )
-        dep_amount = self._effective_deposit_amount()
         has_dep = bool(
             not is_opt
             and reg_dep
-            and dep_amount
-            and dep_amount > 0
+            and self.request.payment_verified_amount
+            and self.request.payment_verified_amount > 0
         )
         return TOTAL_PMS_STEPS + (1 if has_rn else 0) + (1 if has_dep else 0)
 
@@ -944,7 +735,6 @@ class PmsInsertDialog(QDialog):
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         if auto_emit_cb is not None:
             auto_emit_cb.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        self._update_open_deposit_button_state()
 
         if hasattr(self, "status_indicator_combo"):
             target_status = "Opzionata" if is_opt else "Confermata"
@@ -1047,7 +837,7 @@ class PmsInsertDialog(QDialog):
         )
         auto_emit = bool(reg_dep and raw_auto_emit)
         if auto_emit:
-            eff_amount = float(self._effective_deposit_amount() or 0.0)
+            eff_amount = float(self.request.payment_verified_amount or 0.0)
             confirm_fiscal = QMessageBox.question(
                 self,
                 self.tr("Conferma Emissione Fiscale Caparra"),
@@ -1125,7 +915,7 @@ class PmsInsertDialog(QDialog):
             edits["cleaning"].setReadOnly(True)
             edits["meal"].setReadOnly(True)
         self.show_browser_cb.setEnabled(False)
-        for attr_name in ("auto_emit_deposit_cb", "register_deposit_cb", "convert_option_cb", "open_deposit_btn"):
+        for attr_name in ("auto_emit_deposit_cb", "register_deposit_cb", "convert_option_cb"):
             w = getattr(self, attr_name, None)
             if w is not None:
                 w.setEnabled(False)
@@ -1142,11 +932,10 @@ class PmsInsertDialog(QDialog):
             bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
             for r in active_request.rooms
         )
-        eff_dep_amt = active_request.effective_deposit_amount
         has_deposit = bool(
             active_request.register_deposit
-            and eff_dep_amt
-            and eff_dep_amt > 0
+            and active_request.payment_verified_amount
+            and active_request.payment_verified_amount > 0
         )
         total_steps = TOTAL_PMS_STEPS + (1 if has_room_notes else 0) + (1 if has_deposit else 0)
         self.step_log.clear()
@@ -1284,11 +1073,6 @@ class PmsInsertDialog(QDialog):
             self.status_indicator_combo.setEnabled(True)
 
         if result.success:
-            self._insertion_succeeded = True
-            extracted_code = _extract_pms_code_for_deposit(result.pms_reference)
-            if extracted_code:
-                self._resolved_pms_code = extracted_code
-
             self.progress_bar.setValue(self.progress_bar.maximum())
             self._set_progress_bar_color("#16a34a")
             self.current_step_lbl.setText(
@@ -1299,7 +1083,6 @@ class PmsInsertDialog(QDialog):
             for w in result.warnings:
                 self._append_log(f"⚠️ Avviso: {w}")
 
-            active_req = getattr(self, "_active_request", self.request)
             if self.request.document_id is not None and not is_http_thin_client() and not hasattr(self.pms_service, "as_pms_client"):
                 from core.db.engine import get_session
 
@@ -1309,7 +1092,7 @@ class PmsInsertDialog(QDialog):
                         session=session,
                         document_id=self.request.document_id,
                         result=result,
-                        request=active_req,
+                        request=getattr(self, "_active_request", self.request),
                     )
                 except Exception as db_exc:
                     session.rollback()
@@ -1319,28 +1102,6 @@ class PmsInsertDialog(QDialog):
 
             self.close_btn.setText(self.tr("Chiudi"))
             self.start_btn.setVisible(False)
-            self._update_open_deposit_button_state()
-
-            dep_amount = self._effective_deposit_amount()
-            already_emitted_inline = bool(
-                getattr(active_req, "register_deposit", False)
-                and getattr(active_req, "auto_confirm_deposit", False)
-            )
-            offer_direct_deposit = bool(
-                not is_opt_now
-                and dep_amount
-                and dep_amount > 0
-                and self._resolved_pms_code
-                and not already_emitted_inline
-                and getattr(self, "open_deposit_btn", None) is not None
-            )
-            if offer_direct_deposit:
-                self.current_step_lbl.setText(
-                    self.tr(
-                        "✅ Prenotazione #{code} inserita nel PMS! "
-                        "Premi '💶 Inserisci Caparra (€ {amount:.2f})...' qui sotto per registrare la caparra, oppure 'Chiudi'."
-                    ).format(code=self._resolved_pms_code, amount=dep_amount)
-                )
 
             warn_block = ""
             if result.warnings:
@@ -1350,10 +1111,8 @@ class PmsInsertDialog(QDialog):
                 self.tr("Prenotazione Inserita nel PMS"),
                 f"{result.message}{warn_block}",
             )
-            if not offer_direct_deposit:
-                self.accept()
+            self.accept()
         else:
-            self._update_open_deposit_button_state()
             self._set_progress_bar_color("#dc2626")
             self.current_step_lbl.setText(
                 self.tr("❌ Inserimento interrotto - consulta il registro qui sotto e riprova.")
@@ -1373,7 +1132,7 @@ class PmsInsertDialog(QDialog):
             )
 
     def reject(self) -> None:
-        """Esegue l'operazione di chiusura della finestra restituendo `Accepted` se la prenotazione è già stata salvata (`reject`) di `PmsInsertDialog`."""
+        """Esegue l'operazione di rifiuto (`reject`) di `PmsInsertDialog`."""
         if self.is_running():
             QMessageBox.information(
                 self,
@@ -1383,9 +1142,6 @@ class PmsInsertDialog(QDialog):
                     "Attendi il completamento dell'operazione prima di chiudere la finestra."
                 ),
             )
-            return
-        if self._insertion_succeeded:
-            super().accept()
             return
         super().reject()
 

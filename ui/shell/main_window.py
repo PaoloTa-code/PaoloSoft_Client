@@ -318,12 +318,6 @@ class MainWindow(QMainWindow):
         from features.housekeeping.ui.housekeeping_dialog import HousekeepingReportDialog
         HousekeepingReportDialog(parent=self).exec()
 
-    def open_deposit_dialog(self) -> None:
-        """Apre il dialogo operatore 2-step per caparre ed emissione documenti fiscali PMS (`open_deposit_dialog`)."""
-        from ui.pms.deposit_emit_dialog import DepositEmitDialog
-
-        DepositEmitDialog(auto_prepare=False, parent=self).exec()
-
     def open_server_connection_dialog(self) -> None:
         """Apre il dialogo di configurazione Server LAN e profili `.psconnect` (`open_server_connection_dialog`)."""
         from api_sdk.remote_catalogs import CatalogHttpCache

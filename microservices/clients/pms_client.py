@@ -9,12 +9,6 @@ from microservices.common.http_client import ServiceClientError
 from services.contracts.pms import (
     BasePmsClient,
     PmsCapabilities,
-    PmsDepositCashDeskOption,
-    PmsDepositEmitRequest,
-    PmsDepositEmitResult,
-    PmsDepositPaymentOption,
-    PmsDepositPrepareRequest,
-    PmsDepositPrepareResult,
     PmsInsertionResult,
     PmsOptionExpirationBatchResult,
     PmsOptionExpirationItemResult,
@@ -187,38 +181,6 @@ class HttpPmsClientAdapter(BasePmsClient):
             PmsCapabilities: Descrittore delle funzionalità supportate dal PMS configurato sul server.
         """
         return self._client.get_capabilities()
-
-    def prepare_deposit(
-        self,
-        request: PmsDepositPrepareRequest,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositPrepareResult:
-        """Delega al Server HTTP la preparazione caparra e il controllo duplicati (`prepare_deposit`) di `HttpPmsClientAdapter`.
-
-        Args:
-            request (PmsDepositPrepareRequest): Parametri della prenotazione e importo previsto.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale per aggiornamenti progressivi.
-
-        Returns:
-            PmsDepositPrepareResult: Dati completi per la conferma operatore in PaoloSoft.
-        """
-        return self._client.prepare_deposit(request, progress_cb=progress_cb)
-
-    def emit_deposit(
-        self,
-        request: PmsDepositEmitRequest,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositEmitResult:
-        """Delega al Server HTTP l'emissione della caparra o documento fiscale (`emit_deposit`) di `HttpPmsClientAdapter`.
-
-        Args:
-            request (PmsDepositEmitRequest): Dati confermati dell'emissione caparra/fiscale.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale per aggiornamenti progressivi.
-
-        Returns:
-            PmsDepositEmitResult: Esito dettagliato dell'operazione sul PMS.
-        """
-        return self._client.emit_deposit(request, progress_cb=progress_cb)
 
 
 class PmsServiceClient(BaseServiceClient):
@@ -407,7 +369,6 @@ class PmsServiceClient(BaseServiceClient):
                     "payment_link_url": request.payment_link_url,
                     "payment_verified_at": request.payment_verified_at,
                     "payment_gateway_name": request.payment_gateway_name,
-                    "caparra_amount": getattr(request, "caparra_amount", None),
                     "auto_confirm_deposit": request.auto_confirm_deposit,
                     "operator_confirmed_fiscal_emission": (
                         bool(operator_confirmed_fiscal_emission)
@@ -707,139 +668,5 @@ class PmsServiceClient(BaseServiceClient):
             supports_cruscotto=bool(res.get("supports_cruscotto", False)),
             supports_housekeeping=bool(res.get("supports_housekeeping", False)),
             supports_availability_scrape=bool(res.get("supports_availability_scrape", False)),
-            supports_direct_deposit_prepare=bool(res.get("supports_direct_deposit_prepare", False)),
-            supports_direct_deposit_emit=bool(res.get("supports_direct_deposit_emit", False)),
-            supported_fiscal_types=tuple(res.get("supported_fiscal_types") or ("NON_FISCAL",)),
-            requires_cash_desk=bool(res.get("requires_cash_desk", True)),
-            requires_payment_method=bool(res.get("requires_payment_method", True)),
             metadata=meta_tuple,
-        )
-
-    def prepare_deposit(
-        self,
-        request: PmsDepositPrepareRequest,
-        *,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositPrepareResult:
-        """Invoca `POST /api/v1/pms/deposits/prepare` preparando casse, pagamenti e controllo duplicati (`prepare_deposit`) di `PmsServiceClient`.
-
-        Args:
-            request (PmsDepositPrepareRequest): Richiesta di preparazione caparra/documento fiscale.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale di avanzamento HTTP.
-
-        Returns:
-            PmsDepositPrepareResult: Riepilogo pronto per la conferma operatore in PaoloSoft.
-        """
-        res = self._request_with_progress(
-            "POST",
-            "/api/v1/pms/deposits/prepare",
-            payload={
-                "reservation_id": request.reservation_id,
-                "reservation_code": request.reservation_code,
-                "expected_amount": request.expected_amount,
-                "payment_card_circuit": request.payment_card_circuit,
-                "currency": request.currency,
-            },
-            progress_cb=progress_cb,
-            default_total=3,
-        )
-        return PmsDepositPrepareResult(
-            ok=bool(res.get("ok")),
-            provider=str(res.get("provider") or "teamsystem"),
-            reservation_id=str(res.get("reservation_id") or ""),
-            reservation_code=str(res.get("reservation_code") or ""),
-            main_guest_name=str(res.get("main_guest_name") or ""),
-            customer_id=str(res.get("customer_id") or ""),
-            customer_name=str(res.get("customer_name") or ""),
-            amount=float(res["amount"]) if res.get("amount") is not None else None,
-            amount_cents=int(res["amount_cents"]) if res.get("amount_cents") is not None else None,
-            currency=str(res.get("currency") or "EUR"),
-            equivalent_exists=bool(res.get("equivalent_exists")),
-            existing_deposits=tuple(res.get("existing_deposits") or ()),
-            cash_desks=tuple(
-                PmsDepositCashDeskOption(
-                    cash_desk_id=str(d.get("cash_desk_id") or ""),
-                    code=str(d.get("code") or ""),
-                    name=str(d.get("name") or ""),
-                    hotel_date=d.get("hotel_date"),
-                    supported_fiscal_types=tuple(d.get("supported_fiscal_types") or ()),
-                )
-                for d in (res.get("cash_desks") or [])
-            ),
-            recommended_cash_desk_id=res.get("recommended_cash_desk_id"),
-            payment_methods=tuple(
-                PmsDepositPaymentOption(
-                    payment_id=str(p.get("payment_id") or ""),
-                    name=str(p.get("name") or ""),
-                    code=str(p.get("code") or ""),
-                    sign=p.get("sign"),
-                    is_recommended=bool(p.get("is_recommended")),
-                )
-                for p in (res.get("payment_methods") or [])
-            ),
-            recommended_payment_method_id=res.get("recommended_payment_method_id"),
-            supported_fiscal_types=tuple(res.get("supported_fiscal_types") or ("NON_FISCAL",)),
-            idempotency_key=str(res.get("idempotency_key") or ""),
-            warnings=tuple(res.get("warnings") or ()),
-            message=str(res.get("message") or ""),
-            error_code=res.get("error_code"),
-        )
-
-    def emit_deposit(
-        self,
-        request: PmsDepositEmitRequest,
-        *,
-        progress_cb: Optional[PmsProgressCallback] = None,
-    ) -> PmsDepositEmitResult:
-        """Invoca `POST /api/v1/pms/deposits/emit` per creare bozza o emettere documento fiscale sul Server (`emit_deposit`) di `PmsServiceClient`.
-
-        Args:
-            request (PmsDepositEmitRequest): Dati confermati per l'emissione del documento PMS.
-            progress_cb (Optional[PmsProgressCallback]): Callback opzionale di avanzamento HTTP.
-
-        Returns:
-            PmsDepositEmitResult: Risultato della creazione o emissione con numero documento.
-        """
-        res = self._request_with_progress(
-            "POST",
-            "/api/v1/pms/deposits/emit",
-            payload={
-                "amount": request.amount,
-                "reservation_id": request.reservation_id,
-                "reservation_code": request.reservation_code,
-                "currency": request.currency,
-                "fiscal_type": request.fiscal_type,
-                "draft": bool(request.draft),
-                "operator_confirmed_fiscal_emission": bool(request.operator_confirmed_fiscal_emission),
-                "idempotency_key": request.idempotency_key,
-                "cash_desk_id": request.cash_desk_id,
-                "customer_id": request.customer_id,
-                "payment_active_id": request.payment_active_id,
-                "payment_card_circuit": request.payment_card_circuit,
-                "note": request.note,
-                "vat_id": request.vat_id,
-                "scel_note": request.scel_note,
-                "send_receipt_by_mail": request.send_receipt_by_mail,
-                "allow_duplicate_override": bool(request.allow_duplicate_override),
-            },
-            progress_cb=progress_cb,
-            default_total=3,
-        )
-        return PmsDepositEmitResult(
-            ok=bool(res.get("ok")),
-            provider=str(res.get("provider") or "teamsystem"),
-            reservation_id=str(res.get("reservation_id") or ""),
-            reservation_code=str(res.get("reservation_code") or ""),
-            deposit_document_id=res.get("deposit_document_id"),
-            document_number=res.get("document_number"),
-            fiscal_type=str(res.get("fiscal_type") or "NON_FISCAL"),
-            draft=bool(res.get("draft", True)),
-            amount=float(res.get("amount") or 0.0),
-            currency=str(res.get("currency") or "EUR"),
-            idempotency_key=str(res.get("idempotency_key") or ""),
-            idempotent_replay=bool(res.get("idempotent_replay", False)),
-            duplicate_blocked=bool(res.get("duplicate_blocked", False)),
-            message=str(res.get("message") or ""),
-            error_code=res.get("error_code"),
-            warnings=tuple(res.get("warnings") or ()),
         )

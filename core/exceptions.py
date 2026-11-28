@@ -716,36 +716,6 @@ class TeamSystemDrawerExecutionError(PaoloSoftRuntimeError):
     )
 
 
-class PmsDepositUnsupportedError(PaoloSoftNotImplementedError):
-    """Il provider PMS selezionato non supporta la preparazione o l'emissione diretta di caparre e documenti fiscali tramite API (Codice errore: `PS-PMS-008`).
-
-    Attributes:
-        code (str): Codice identificativo univoco dell'errore o dell'entità.
-        description (str): Descrizione testuale completa.
-    """
-
-    code: str = "PS-PMS-008"
-    description: str = (
-        "Il provider PMS selezionato non supporta la preparazione o l'emissione diretta di caparre "
-        "e documenti fiscali tramite API."
-    )
-
-
-class PmsDepositExecutionError(PaoloSoftRuntimeError):
-    """Preparazione o emissione della caparra o documento fiscale sul PMS fallita per prenotazione mancante, cassa chiusa, vincolo fiscale o idempotenza (Codice errore: `PS-PMS-009`).
-
-    Attributes:
-        code (str): Codice identificativo univoco dell'errore o dell'entità.
-        description (str): Descrizione testuale completa.
-    """
-
-    code: str = "PS-PMS-009"
-    description: str = (
-        "Preparazione o emissione della caparra o documento fiscale sul PMS fallita per prenotazione mancante, "
-        "cassa chiusa, vincolo fiscale o blocco idempotenza."
-    )
-
-
 # ============================================================================
 # 6. Teya Business Payment Gateway
 # ============================================================================
@@ -1106,8 +1076,6 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     TeamSystemSecurityChallengeError,
     TeamSystemSsoLoginError,
     TeamSystemDrawerExecutionError,
-    PmsDepositUnsupportedError,
-    PmsDepositExecutionError,
     PaymentLinkValidationError,
     UnsupportedPaymentGatewayError,
     TeyaCredentialsError,

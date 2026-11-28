@@ -145,8 +145,6 @@ classDiagram
 | `PS-PMS-005` | `TeamSystemSecurityChallengeError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/session.py`, `services/teamsystem/client.py` | TeamSystem ID richiede una verifica di sicurezza interattiva (CAPTCHA, Cloudflare Turnstile o codice 2FA/OTP) non completabile in modalità headless non presidiata. |
 | `PS-PMS-006` | `TeamSystemSsoLoginError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/session.py` | Autenticazione SSO su TeamSystem ID fallita per credenziali rifiutate, chiusura imprevista della finestra/popup del browser o timeout nel caricamento della Dashboard PMS. |
 | `PS-PMS-007` | `TeamSystemDrawerExecutionError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/drawer.py`, `services/teamsystem/deposit.py` | Errore nell'automazione Layer 2 DOM del pannello prenotazione/caparra di TeamSystem PMS (camera/tariffa/metodo di pagamento non trovato, errore carrello o rifiuto del salvataggio). |
-| `PS-PMS-008` | `PmsDepositUnsupportedError` | `PaoloSoftNotImplementedError` (`NotImplementedError`) | `services/contracts/pms.py` | Il provider PMS selezionato non supporta la preparazione o l'emissione diretta di caparre e documenti fiscali tramite API. |
-| `PS-PMS-009` | `PmsDepositExecutionError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/contracts/pms.py`, `services/teamsystem/client.py`, `microservices/pms_service/routes.py` | Preparazione o emissione della caparra o documento fiscale sul PMS fallita per prenotazione mancante, cassa chiusa, vincolo fiscale o blocco idempotenza. |
 
 ---
 

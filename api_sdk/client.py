@@ -1360,13 +1360,13 @@ class _CoreSdkModule(_BaseSdkModule):
 
 
 class _PmsSdkModule(_BaseSdkModule):
-    """Modulo SDK per operazioni multi-PMS, caparre a 2 step ed estrazione occupazione (`_PmsSdkModule`)."""
+    """Modulo SDK per operazioni multi-PMS ed estrazione occupazione (`_PmsSdkModule`)."""
 
     def get_capabilities(self) -> dict[str, Any]:
         """Interroga il Server sul provider PMS attivo e relative capacità (`get_capabilities`).
 
         Returns:
-            dict[str, Any]: Dizionario con `provider_id`, `display_name`, flag caparre e emissione fiscale.
+            dict[str, Any]: Dizionario con `provider`, `display_name` e funzionalità supportate.
         """
         return self._http.request("GET", "/api/v1/pms/capabilities")
 
@@ -1402,28 +1402,6 @@ class _PmsSdkModule(_BaseSdkModule):
             "/api/v1/pms/session/verify",
             json={"headless": eff_headless, "unattended": eff_unattended},
         )
-
-    def prepare_deposit(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Esegue lo step 1 di preparazione caparra/documento fiscale sul PMS Server (`prepare_deposit`).
-
-        Args:
-            payload (dict[str, Any]): Richiesta con codice prenotazione/hash, cognome, date, importo.
-
-        Returns:
-            dict[str, Any]: Casse aperte, metodi pagamento, caparre esistenti e flag idempotenza.
-        """
-        return self._http.request("POST", "/api/v1/pms/deposits/prepare", json=payload)
-
-    def emit_deposit(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Esegue lo step 2 di salvataggio bozza o emissione documento su PMS Server (`emit_deposit`).
-
-        Args:
-            payload (dict[str, Any]): Payload completo con importo, cassa, tipo documento e conferma fiscale.
-
-        Returns:
-            dict[str, Any]: Esito emissione, eventuale progressivo documento PMS e replay flag.
-        """
-        return self._http.request("POST", "/api/v1/pms/deposits/emit", json=payload)
 
     def insert_reservation(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Invia al Server l'inserimento prenotazione o opzione su PMS (`insert_reservation`).

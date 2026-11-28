@@ -15,7 +15,6 @@ from core.i18n import get_ui_lang_code
 from core.ui_ports import (
     create_email_send_dialog,
     create_messaging_send_dialog,
-    create_pms_deposit_dialog,
     open_settings_section,
 )
 from core.paths import resource_path
@@ -382,7 +381,6 @@ class DashboardTab(QWidget):
         email_action.setIcon(QIcon(resource_path("assets/icons/email.svg")))
 
         pms_lbl: Optional[str] = None
-        dep_ctx: Optional[tuple[str, str, float]] = None
         status_items: list[tuple[int, str]] = []
         ui_lang = get_ui_lang_code()
         if self._is_remote_thin_client():
@@ -406,12 +404,6 @@ class DashboardTab(QWidget):
                             if has_pms
                             else self.tr("Inserisci Prenotazione in PMS...")
                         )
-                if d_type in ("C", "Q"):
-                    dep_ctx = (
-                        str(doc_row.get("ref_raw") or ""),
-                        str(doc_row.get("guest") or ""),
-                        float(doc_row.get("caparra_amount") or 0.0),
-                    )
             try:
                 status_items = [
                     (st.id, st.get_localized("name", ui_lang))
@@ -439,11 +431,6 @@ class DashboardTab(QWidget):
                             if getattr(doc_orm, "pms_inserted_at", None)
                             else self.tr("Inserisci Prenotazione in PMS...")
                         )
-                if doc_orm and doc_orm.document_type in ("C", "Q"):
-                    guest = doc_orm.request.guest if doc_orm.request else None
-                    g_name = f"{(guest.first_name if guest else '')} {(guest.last_name if guest else '')}".strip()
-                    dep_amt = float(doc_orm.caparra_amount or doc_orm.grand_total or 0.0)
-                    dep_ctx = (str(doc_orm.document_hash_id or ""), g_name, dep_amt)
 
                 all_statuses = session.query(DocStatus).all()
                 status_items = [
@@ -456,10 +443,6 @@ class DashboardTab(QWidget):
         if pms_lbl is not None:
             pms_action = menu.addAction(pms_lbl)
             pms_action.setIcon(QIcon(resource_path("assets/icons/save.svg")))
-
-        deposit_action = None
-        if dep_ctx is not None:
-            deposit_action = menu.addAction(self.tr("💰 Gestisci Caparra / Documento Fiscale PMS..."))
 
         status_menu = menu.addMenu(self.tr("Change Status"))
         status_actions = {
@@ -480,8 +463,6 @@ class DashboardTab(QWidget):
             self.send_email_from_dashboard(doc_id)
         elif pms_action is not None and action == pms_action:
             self.insert_into_pms_from_dashboard(doc_id)
-        elif deposit_action is not None and action == deposit_action and dep_ctx is not None:
-            self.open_deposit_dialog_for_document(*dep_ctx)
         elif action == delete_action:
             self.delete_document(doc_id)
         else:
@@ -489,23 +470,6 @@ class DashboardTab(QWidget):
                 if action == act:
                     self.change_status(doc_id, status_id)
                     break
-
-    def open_deposit_dialog_for_document(self, doc_hash: str, guest_name: str, amount: float) -> None:
-        """Apre il dialogo 2-step di caparra/documento fiscale precompilato per il documento selezionato (`open_deposit_dialog_for_document`).
-
-        Args:
-            doc_hash (str): Hash o riferimento prenotazione del documento.
-            guest_name (str): Nominativo ospite.
-            amount (float): Importo caparra suggerito in Euro.
-        """
-        dlg = create_pms_deposit_dialog(
-            reservation_code=doc_hash,
-            guest_name=guest_name,
-            expected_amount=amount,
-            default_note=f"Caparra rif. {doc_hash}" if doc_hash else "",
-            parent=self,
-        )
-        dlg.exec()
 
     def change_status(self, doc_id, status_id, session=None):
         """Esegue l'operazione di modifica stato (`change_status`) di `DashboardTab`.

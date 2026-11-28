@@ -19,7 +19,6 @@ class _UiPortsRegistry:
         messaging_send_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per messaggistica istantanea invio finestra di dialogo factory (`messaging_send_dialog_factory`).
         last_messaging_signature_id_getter (Optional[Callable[[], Optional[int]]]): Funzione callable o callback per ultimo messaggistica istantanea firma email ID getter (`last_messaging_signature_id_getter`).
         payment_link_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per pagamento link finestra di dialogo factory (`payment_link_dialog_factory`).
-        pms_deposit_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per dialog caparre/emissione fiscale PMS (`pms_deposit_dialog_factory`).
         teya_auth_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per WebView CAPTCHA Teya (`teya_auth_dialog_factory`).
     """
     background_task_factory: Optional[Callable[..., Any]] = None
@@ -30,7 +29,6 @@ class _UiPortsRegistry:
     messaging_send_dialog_factory: Optional[Callable[..., Any]] = None
     last_messaging_signature_id_getter: Optional[Callable[[], Optional[int]]] = None
     payment_link_dialog_factory: Optional[Callable[..., Any]] = None
-    pms_deposit_dialog_factory: Optional[Callable[..., Any]] = None
     teya_auth_dialog_factory: Optional[Callable[..., Any]] = None
 
 
@@ -47,7 +45,6 @@ def register_ui_ports(
     messaging_send_dialog_factory: Optional[Callable[..., Any]] = None,
     last_messaging_signature_id_getter: Optional[Callable[[], Optional[int]]] = None,
     payment_link_dialog_factory: Optional[Callable[..., Any]] = None,
-    pms_deposit_dialog_factory: Optional[Callable[..., Any]] = None,
     teya_auth_dialog_factory: Optional[Callable[..., Any]] = None,
 ) -> None:
     """Avvia, configura o prepara interfaccia utente (UI) porte applicative (`register_ui_ports`) (del nucleo infrastrutturale di PaoloSoft).
@@ -61,7 +58,6 @@ def register_ui_ports(
         messaging_send_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per messaggistica istantanea invio finestra di dialogo factory (`messaging_send_dialog_factory`).
         last_messaging_signature_id_getter (Optional[Callable[[], Optional[int]]]): Funzione callable o callback per ultimo messaggistica istantanea firma email ID getter (`last_messaging_signature_id_getter`).
         payment_link_dialog_factory (Optional[Callable[..., Any]]): Funzione callable o callback per pagamento link finestra di dialogo factory (`payment_link_dialog_factory`).
-        pms_deposit_dialog_factory (Optional[Callable[..., Any]]): Factory opzionale per apertura dialogo caparre ed emissione fiscale (`pms_deposit_dialog_factory`).
         teya_auth_dialog_factory (Optional[Callable[..., Any]]): Factory opzionale per apertura dialogo WebView CAPTCHA Teya (`teya_auth_dialog_factory`).
     """
     if background_task_factory is not None:
@@ -80,8 +76,6 @@ def register_ui_ports(
         _REGISTRY.last_messaging_signature_id_getter = last_messaging_signature_id_getter
     if payment_link_dialog_factory is not None:
         _REGISTRY.payment_link_dialog_factory = payment_link_dialog_factory
-    if pms_deposit_dialog_factory is not None:
-        _REGISTRY.pms_deposit_dialog_factory = pms_deposit_dialog_factory
     if teya_auth_dialog_factory is not None:
         _REGISTRY.teya_auth_dialog_factory = teya_auth_dialog_factory
 
@@ -220,20 +214,6 @@ def create_payment_link_dialog(*args: Any, dialog_cls: Optional[Callable[..., An
     if dialog_cls is not None:
         return dialog_cls(*args, **kwargs)
     factory = _require(_REGISTRY.payment_link_dialog_factory, "payment_link_dialog_factory")
-    return factory(*args, **kwargs)
-
-
-def create_pms_deposit_dialog(*args: Any, **kwargs: Any) -> Any:
-    """Costruisce il dialogo 2-step per caparre ed emissione documenti fiscali tramite UI port (`create_pms_deposit_dialog`).
-
-    Args:
-        *args (Any): Argomenti posizionali inoltrati alla factory del dialog.
-        **kwargs (Any): Argomenti nominali inoltrati alla factory del dialog.
-
-    Returns:
-        Any: Istanza di `DepositEmitDialog` registrata dagli adattatori UI.
-    """
-    factory = _require(_REGISTRY.pms_deposit_dialog_factory, "pms_deposit_dialog_factory")
     return factory(*args, **kwargs)
 
 

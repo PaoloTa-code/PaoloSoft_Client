@@ -105,10 +105,6 @@ class AppShellProtocol(Protocol):
         """
         ...
 
-    def open_deposit_dialog(self) -> None:
-        """Apre il dialogo nativo 2-step per caparre ed emissione documenti fiscali PMS (`open_deposit_dialog`)."""
-        ...
-
     def open_server_connection_dialog(self) -> None:
         """Apre il dialogo per configurazione profilo Server LAN e file `.psconnect` (`open_server_connection_dialog`)."""
         ...

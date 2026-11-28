@@ -613,7 +613,6 @@
   "HomeTab": {
     "Altri Moduli": "Other Modules",
     "Automazioni & Sistema": "Automations & System",
-    "Caparre & Fiscali PMS": "PMS Deposits & Fiscal",
     "Cataloghi, listini, email, firme, PMS e configurazione": "Catalogs, rate plans, email, signatures, PMS and settings",
     "Colazioni": "Breakfast",
     "Consulta, filtra, modifica, invia o esporta preventivi e conferme": "Browse, filter, edit, send or export quotes and confirmations",
@@ -626,7 +625,6 @@
     "Nessun modulo corrisponde alla ricerca inserita.": "No module matches your search query.",
     "Nuovo Documento": "New Document",
     "Pianifica task automatici, orari di invio e controlli": "Schedule automated tasks, send times and checks",
-    "Registra caparre ed emetti ricevute o fatture su TeamSystem": "Record deposits and issue receipts or invoices on TeamSystem",
     "Reparti & Operatività Hotel": "Hotel Departments & Operations",
     "Report giornaliero pasti, PDF per sala ed Excel settimanale": "Daily meal report, dining room PDF and weekly Excel",
     "Scheduling": "Scheduling",
