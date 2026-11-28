@@ -121,10 +121,11 @@ try {
 New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
 if (-not (Test-Path (Join-Path $ClientDir ".git"))) {
     Write-Host "[2/4] Clone GitHub ($RepoUrl @ $Branch) in $ClientDir..." -ForegroundColor Green
-    Invoke-Checked -Exe "git" -Args @("clone", "--branch", $Branch, "--single-branch", $RepoUrl, $ClientDir) -FailureMessage "git clone Client fallito"
+    Invoke-Checked -Exe "git" -Args @("clone", "--branch", $Branch, $RepoUrl, $ClientDir) -FailureMessage "git clone Client fallito"
 } else {
     Write-Host "[2/4] Aggiornamento Git Client in $ClientDir (origin/$Branch)..." -ForegroundColor Green
-    Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "fetch", "--prune", "origin", $Branch) -FailureMessage "git fetch Client fallito"
+    & git -C $ClientDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
+    Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "fetch", "--prune", "origin", "+refs/heads/${Branch}:refs/remotes/origin/${Branch}") -FailureMessage "git fetch Client fallito"
     Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "checkout", "-B", $Branch, "origin/$Branch") -FailureMessage "git checkout Client fallito"
     Invoke-Checked -Exe "git" -Args @("-C", $ClientDir, "reset", "--hard", "origin/$Branch") -FailureMessage "git reset Client fallito"
 }

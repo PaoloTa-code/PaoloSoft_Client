@@ -35,10 +35,12 @@ if (-not $DataDir -or -not $DataDir.Trim()) {
 if (-not $Branch -or -not $Branch.Trim()) {
     try {
         $detected = (& git -C $AppDir rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
-        if ($detected -and $detected -ne "HEAD") { $Branch = $detected } else { $Branch = "main" }
+        if ($detected -and $detected -ne "HEAD" -and $detected -ne "cleaning") { $Branch = $detected } else { $Branch = "main" }
     } catch {
         $Branch = "main"
     }
+} elseif ($Branch.Trim() -eq "cleaning") {
+    $Branch = "main"
 }
 
 $LogsDir = Join-Path $DataDir "logs"
@@ -91,7 +93,31 @@ $VenvPythonW = Join-Path $AppDir "venv\Scripts\pythonw.exe"
 $MainPy = Join-Path $AppDir "main.py"
 
 if (-not (Test-Path $VenvPython)) {
-    throw "Ambiente Python Client non trovato in '$VenvPython'."
+    Write-ClientLog "Virtualenv Client assente; creazione automatica in '$AppDir\venv'..."
+    $basePy = $null
+    foreach ($probe in @(
+        @{ Exe = "py"; Args = @("-3", "-c", "import sys; print(sys.executable)") },
+        @{ Exe = "python"; Args = @("-c", "import sys; print(sys.executable)") }
+    )) {
+        if (Get-Command $probe.Exe -ErrorAction SilentlyContinue) {
+            $out = (& $probe.Exe @($probe.Args) 2>$null | Select-Object -Last 1)
+            if ($LASTEXITCODE -eq 0 -and $out) {
+                $cand = $out.ToString().Trim()
+                if ($cand -and (Test-Path $cand) -and ($cand -notmatch "WindowsApps\\python")) {
+                    $basePy = $cand
+                    break
+                }
+            }
+        }
+    }
+    if (-not $basePy) {
+        throw "Python 3.12+ non trovato nel PATH. Installa Python x64 e riprova."
+    }
+    & $basePy -m venv (Join-Path $AppDir "venv")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Creazione virtualenv Client fallita."
+    }
+    & $VenvPython -m pip install --upgrade pip --quiet 2>$null | Out-Null
 }
 
 if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -100,12 +126,14 @@ if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command
         Write-ClientLog "Worktree modificata localmente; aggiornamento Git saltato in sicurezza." "WARN"
     } else {
         Write-ClientLog "Controllo aggiornamenti GitHub ($Branch)..."
-        & git -C $AppDir fetch --quiet origin $Branch
+        & git -C $AppDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
+        & git -C $AppDir fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}"
         if ($LASTEXITCODE -eq 0) {
             $localSha = (& git -C $AppDir rev-parse HEAD 2>$null | Out-String).Trim()
             $remoteSha = (& git -C $AppDir rev-parse "origin/$Branch" 2>$null | Out-String).Trim()
             if ($remoteSha -and $localSha -ne $remoteSha) {
                 Write-ClientLog "Scaricamento nuovi commit ($($remoteSha.Substring(0, 7)))..."
+                & git -C $AppDir checkout -B $Branch "origin/$Branch"
                 & git -C $AppDir pull --ff-only origin $Branch
                 if ($LASTEXITCODE -ne 0) {
                     throw "git pull --ff-only fallito sul Client."
