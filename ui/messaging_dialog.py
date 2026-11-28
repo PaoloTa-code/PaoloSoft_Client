@@ -49,6 +49,7 @@ class InstantMessagingSendDialog(QDialog):
         doc_reference: Parametro relativo a documento riferimento (`doc_reference`).
         _injected_signatures: Parametro relativo a injected firme email (`_injected_signatures`).
         attachment_path: Percorso sul filesystem per allegato percorso (`attachment_path`).
+        allow_multiple_recipients (bool): Se `True`, consente l'inserimento e l'invio sequenziale a più destinatari separati da virgola, punto e virgola o a capo.
         _programmatic_edit (bool): Parametro relativo a programmatic campo di modifica (`_programmatic_edit`).
         _has_manual_message_edits (bool): Parametro relativo a presenza di manuale messaggio edits (`_has_manual_message_edits`).
     """
@@ -66,6 +67,7 @@ class InstantMessagingSendDialog(QDialog):
         parent=None,
         signatures: Optional[List[OperatorSignature]] = None,
         attachment_path: Optional[str] = None,
+        allow_multiple_recipients: bool = False,
     ) -> None:
         """Inizializza una nuova istanza di `InstantMessagingSendDialog` configurando lo stato interno e le dipendenze.
 
@@ -78,6 +80,7 @@ class InstantMessagingSendDialog(QDialog):
             parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
             signatures (Optional[List[OperatorSignature]]): Parametro relativo a firme email (`signatures`).
             attachment_path (Optional[str]): Percorso sul filesystem per allegato percorso (`attachment_path`).
+            allow_multiple_recipients (bool): Se `True`, abilita l'invio multiplo sequenziale (2, 3 o più contatti separati da virgola o punto e virgola).
         """
         super().__init__(parent)
         self.provider = provider
@@ -88,6 +91,7 @@ class InstantMessagingSendDialog(QDialog):
         self.doc_reference = doc_reference
         self._injected_signatures = signatures
         self.attachment_path = os.path.abspath(attachment_path) if attachment_path else ""
+        self.allow_multiple_recipients = bool(allow_multiple_recipients)
         self._programmatic_edit: bool = False
         self._has_manual_message_edits: bool = False
 
@@ -171,12 +175,23 @@ class InstantMessagingSendDialog(QDialog):
         recipient_box_layout.setContentsMargins(14, 12, 14, 12)
         recipient_box_layout.setSpacing(6)
 
-        recipient_lbl = QLabel(f"<b>{self.provider.recipient_label}</b>")
+        rec_title = (
+            self.tr("<b>{label} (separati da virgola o punto e virgola — 1, 2, 3 o più contatti)</b>").format(
+                label=self.provider.recipient_label
+            )
+            if self.allow_multiple_recipients
+            else f"<b>{self.provider.recipient_label}</b>"
+        )
+        recipient_lbl = QLabel(rec_title)
         recipient_lbl.setStyleSheet("color: #1e293b; font-size: 12px; border: none; background: transparent; padding: 0;")
         recipient_box_layout.addWidget(recipient_lbl)
 
         self.recipient_input = QLineEdit(self.raw_recipient)
-        self.recipient_input.setPlaceholderText(self.provider.recipient_placeholder)
+        self.recipient_input.setPlaceholderText(
+            "+39 333 1111111, +39 334 2222222, +39 335 3333333"
+            if self.allow_multiple_recipients and getattr(self.provider, "provider_id", "") == "whatsapp"
+            else self.provider.recipient_placeholder
+        )
         self.recipient_input.setStyleSheet(
             "padding: 7px 10px; font-size: 13px; font-weight: bold; "
             "border: 1px solid #cbd5e1; border-radius: 6px; background-color: #ffffff;"
@@ -464,14 +479,45 @@ class InstantMessagingSendDialog(QDialog):
         self._set_message_text(updated_base)
         self._apply_selected_signature()
 
+    def _parse_recipients(self, raw: str) -> tuple[list[str], Optional[str]]:
+        """Analizza e valida uno o più destinatari secondo la modalità singola o multipla (`_parse_recipients`).
+
+        Args:
+            raw (str): Testo inserito nel campo destinatari.
+
+        Returns:
+            tuple[list[str], Optional[str]]: Coppia `(lista_normalizzati, eventuale_errore)`.
+        """
+        if not self.allow_multiple_recipients:
+            normalized, err = self.provider.validate_and_normalize_recipient(
+                raw, default_prefix=self.default_prefix
+            )
+            if err or not normalized:
+                return [], err or self.tr("Destinatario non valido")
+            return [normalized], None
+
+        parts = [p.strip() for p in re.split(r"[,;\n]+", raw or "") if p.strip()]
+        if not parts:
+            return [], self.tr("Inserire almeno un destinatario valido.")
+        seen: set[str] = set()
+        normalized_list: list[str] = []
+        for entry in parts:
+            norm, err = self.provider.validate_and_normalize_recipient(
+                entry, default_prefix=self.default_prefix
+            )
+            if err or not norm:
+                return [], f"{entry}: {err or self.tr('Destinatario non valido')}"
+            if norm not in seen:
+                seen.add(norm)
+                normalized_list.append(norm)
+        return normalized_list, None
+
     def _validate_recipient_live(self) -> None:
         """Verifica e valida destinatario in tempo reale (`_validate_recipient_live`) di `InstantMessagingSendDialog`.
         """
         raw = self.recipient_input.text()
-        normalized, err = self.provider.validate_and_normalize_recipient(
-            raw, default_prefix=self.default_prefix
-        )
-        if err or not normalized:
+        normalized_list, err = self._parse_recipients(raw)
+        if err or not normalized_list:
             self.recipient_status_lbl.setText(f"⚠️ {err or self.tr('Destinatario non valido')}")
             self.recipient_status_lbl.setStyleSheet(
                 "color: #dc2626; font-size: 11px; border: none; background: transparent; padding: 0;"
@@ -482,10 +528,18 @@ class InstantMessagingSendDialog(QDialog):
                 "padding: 10px 20px; border-radius: 6px; border: none;"
             )
         else:
-            display_str = self.provider.format_recipient_display(normalized)
-            self.recipient_status_lbl.setText(
-                self.tr("✅ Destinatario normalizzato: <b>{recipient}</b>").format(recipient=display_str)
-            )
+            if len(normalized_list) == 1:
+                display_str = self.provider.format_recipient_display(normalized_list[0])
+                self.recipient_status_lbl.setText(
+                    self.tr("✅ Destinatario normalizzato: <b>{recipient}</b>").format(recipient=display_str)
+                )
+            else:
+                formatted = ", ".join(self.provider.format_recipient_display(n) for n in normalized_list)
+                self.recipient_status_lbl.setText(
+                    self.tr("✅ {count} destinatari pronti: <b>{recipients}</b>").format(
+                        count=len(normalized_list), recipients=formatted
+                    )
+                )
             self.recipient_status_lbl.setStyleSheet(
                 "color: #16a34a; font-size: 11px; border: none; background: transparent; padding: 0;"
             )
@@ -499,10 +553,8 @@ class InstantMessagingSendDialog(QDialog):
         """Gestisce l'evento o il callback relativo a invio cliccato (`_on_send_clicked`) di `InstantMessagingSendDialog`.
         """
         raw = self.recipient_input.text()
-        normalized, err = self.provider.validate_and_normalize_recipient(
-            raw, default_prefix=self.default_prefix
-        )
-        if err or not normalized:
+        normalized_list, err = self._parse_recipients(raw)
+        if err or not normalized_list:
             QMessageBox.warning(
                 self,
                 self.tr("Destinatario Non Valido"),
@@ -540,6 +592,47 @@ class InstantMessagingSendDialog(QDialog):
         has_instance_override = (
             ("dispatch_file" in provider_dict) if has_attachment else ("dispatch" in provider_dict)
         )
+        wait_each = len(normalized_list) > 1
+
+        def _dispatch_single(target: str) -> Any:
+            """Invia il messaggio o allegato a un singolo destinatario normalizzato (`_dispatch_single`).
+
+            Args:
+                target (str): Recapito già normalizzato.
+
+            Returns:
+                Any: Risultato `DispatchResult`.
+            """
+            if not has_instance_override and type(self.provider).__module__.startswith("services.whatsapp"):
+                if has_attachment:
+                    return msg_client.send_file(
+                        target,
+                        self.attachment_path,
+                        caption=text,
+                        default_prefix=self.default_prefix,
+                        prefer_desktop=True,
+                        auto_send=auto_send,
+                        wait_for_completion=wait_each,
+                    )
+                return msg_client.send_text(
+                    target,
+                    text,
+                    provider_id=getattr(self.provider, "provider_id", "whatsapp"),
+                    default_prefix=self.default_prefix,
+                    prefer_desktop=True,
+                    auto_send=auto_send,
+                    strip_link_protocols=False,
+                    wait_for_completion=wait_each,
+                )
+            if has_attachment:
+                return self.provider.dispatch_file(
+                    target,
+                    self.attachment_path,
+                    caption_text=text,
+                    prefer_desktop=True,
+                    auto_send=auto_send,
+                )
+            return self.provider.dispatch(target, text, prefer_desktop=True, auto_send=auto_send)
 
         def _dispatch_task():
             """Invia o notifica task asincrono / schedulato (`_dispatch_task`) di `InstantMessagingSendDialog`.
@@ -547,34 +640,24 @@ class InstantMessagingSendDialog(QDialog):
             Returns:
                 Istanza di `Any` risultante dall'esecuzione.
             """
-            if not has_instance_override and type(self.provider).__module__.startswith("services.whatsapp"):
-                if has_attachment:
-                    return msg_client.send_file(
-                        normalized,
-                        self.attachment_path,
-                        caption=text,
-                        default_prefix=self.default_prefix,
-                        prefer_desktop=True,
-                        auto_send=auto_send,
-                    )
-                return msg_client.send_text(
-                    normalized,
-                    text,
-                    provider_id=getattr(self.provider, "provider_id", "whatsapp"),
-                    default_prefix=self.default_prefix,
-                    prefer_desktop=True,
-                    auto_send=auto_send,
-                    strip_link_protocols=False,
-                )
-            if has_attachment:
-                return self.provider.dispatch_file(
-                    normalized,
-                    self.attachment_path,
-                    caption_text=text,
-                    prefer_desktop=True,
-                    auto_send=auto_send,
-                )
-            return self.provider.dispatch(normalized, text, prefer_desktop=True, auto_send=auto_send)
+            if len(normalized_list) == 1:
+                return _dispatch_single(normalized_list[0])
+            errors: list[str] = []
+            last_res: Any = None
+            for target in normalized_list:
+                res = _dispatch_single(target)
+                last_res = res
+                if not getattr(res, "success", False):
+                    disp = self.provider.format_recipient_display(target)
+                    errors.append(f"{disp}: {getattr(res, 'error', None) or 'Invio fallito'}")
+            if not errors:
+                return last_res or DispatchResult(success=True, method_used="multi", target_uri="")
+            return DispatchResult(
+                success=False,
+                method_used=getattr(last_res, "method_used", "") if last_res else "",
+                target_uri="",
+                error="\n".join(errors),
+            )
 
         def _on_dispatch_done(result: Any) -> None:
             """Gestisce l'evento o il callback relativo a invio done (`_on_dispatch_done`) di `InstantMessagingSendDialog`.

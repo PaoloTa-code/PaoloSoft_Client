@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import date, timedelta
 from typing import Any, Optional
 
@@ -14,16 +15,19 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QTableWidget,
     QTabWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -78,7 +82,12 @@ from services.email import (
     compose_html_with_signature,
     strip_signature_from_html,
 )
-from services.whatsapp import WhatsAppProvider
+from microservices.clients.messaging_client import MessagingServiceClient
+from services.whatsapp import (
+    WhatsAppProvider,
+    format_phone_display,
+    parse_and_validate_whatsapp_recipients,
+)
 
 ReportDispatchStore = None
 
@@ -317,6 +326,339 @@ class BreakfastEmailSendDialog(QObject):
             Istanza di `Any` risultante dall'esecuzione.
         """
         return getattr(self._dialog, name)
+
+
+class BreakfastMultiChannelSendDialog(QDialog):
+    """Finestra di dialogo PyQt6 `BreakfastMultiChannelSendDialog` per inviare il Report Colazioni PDF contemporaneamente via Email e a 1, 2, 3 o più contatti WhatsApp.
+
+    Attributes:
+        _run_async (bool): Se `True`, esegue l'invio multicanale in thread secondario.
+        report (BreakfastDayReport): Report giornaliero delle colazioni (con eventuale forecast 7 giorni).
+        pdf_path (str): Percorso del file PDF allegato a entrambi i canali.
+        hotel_name (str): Nome della struttura alberghiera.
+        email_cb (QCheckBox): Casella di attivazione canale Email.
+        whatsapp_cb (QCheckBox): Casella di attivazione canale WhatsApp.
+        email_input (QLineEdit): Campo destinatari email (separati da virgola/punto e virgola).
+        whatsapp_input (QLineEdit): Campo destinatari WhatsApp (separati da virgola/punto e virgola, nessun limite).
+        wa_status_lbl (QLabel): Etichetta di validazione live dei contatti WhatsApp.
+        subject_input (QLineEdit): Campo oggetto email.
+        email_body_edit (QTextEdit): Corpo testo email.
+        whatsapp_body_edit (QTextEdit): Didascalia messaggio WhatsApp.
+        send_btn (QPushButton): Pulsante di invio multicanale.
+    """
+
+    _run_async: bool = True
+
+    def __init__(
+        self,
+        report: BreakfastDayReport,
+        pdf_path: str,
+        hotel_name: Optional[str] = None,
+        parent=None,
+        *,
+        adult_price: Optional[float] = None,
+        child_price: Optional[float] = None,
+        box_price: Optional[float] = None,
+        room_service_price: Optional[float] = None,
+    ) -> None:
+        """Inizializza la finestra di invio combinato Email + WhatsApp (`BreakfastMultiChannelSendDialog`).
+
+        Args:
+            report (BreakfastDayReport): Report giornaliero da inviare.
+            pdf_path (str): Percorso assoluto del PDF generato da allegare.
+            hotel_name (Optional[str]): Nome della struttura alberghiera.
+            parent: Widget genitore PyQt6 opzionale.
+            adult_price (Optional[float]): Tariffa colazione adulto per registrazione ledger.
+            child_price (Optional[float]): Tariffa colazione bambino per registrazione ledger.
+            box_price (Optional[float]): Tariffa Breakfast Box per registrazione ledger.
+            room_service_price (Optional[float]): Tariffa Room Service per registrazione ledger.
+        """
+        super().__init__(parent)
+        profile = get_property_profile()
+        resolved_hotel = hotel_name or profile.short_hotel_name
+        self.report = report
+        self.pdf_path = os.path.abspath(pdf_path) if pdf_path else ""
+        self.hotel_name = resolved_hotel
+        self._adult_price = adult_price
+        self._child_price = child_price
+        self._box_price = box_price
+        self._room_service_price = room_service_price
+        self._worker = None
+
+        self.setWindowTitle(self.tr("Invia Report Colazioni — Email + WhatsApp"))
+        self.resize(760, 680)
+
+        day_names = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+        w_name = day_names[report.service_date.weekday()]
+        default_subject = f"Report Colazioni per il giorno {w_name} {report.service_date.strftime('%d/%m/%Y')}"
+        same_day = report.service_date <= date.today()
+
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        info_lbl = QLabel(
+            self.tr(
+                "Invia il PDF delle colazioni (con Forecast 7 giorni) contemporaneamente via Email e a uno, due, tre o più contatti WhatsApp."
+            )
+        )
+        info_lbl.setWordWrap(True)
+        info_lbl.setStyleSheet("color: #334155; font-size: 12px;")
+        root.addWidget(info_lbl)
+
+        ch_group = QGroupBox(self.tr("Canali e Destinatari"))
+        ch_form = QFormLayout(ch_group)
+        ch_form.setSpacing(8)
+
+        ch_row = QHBoxLayout()
+        self.email_cb = QCheckBox(self.tr("✉️ Invia via Email (PDF allegato)"))
+        self.email_cb.setChecked(True)
+        self.whatsapp_cb = QCheckBox(self.tr("💬 Invia via WhatsApp (PDF allegato)"))
+        self.whatsapp_cb.setChecked(True)
+        ch_row.addWidget(self.email_cb)
+        ch_row.addWidget(self.whatsapp_cb)
+        ch_row.addStretch()
+        ch_form.addRow(self.tr("Canali Attivi:"), ch_row)
+
+        self.email_input = QLineEdit(get_breakfast_email_recipients())
+        self.email_input.setPlaceholderText(profile.restaurant_email_placeholder)
+        ch_form.addRow(self.tr("Destinatari Email:"), self.email_input)
+
+        self.whatsapp_input = QLineEdit(get_breakfast_whatsapp_recipients())
+        self.whatsapp_input.setPlaceholderText(
+            "+39 333 1111111, +39 334 2222222, +39 335 3333333 (separati da virgola — nessun limite)"
+        )
+        ch_form.addRow(self.tr("Destinatari WhatsApp:"), self.whatsapp_input)
+
+        self.wa_status_lbl = QLabel("")
+        self.wa_status_lbl.setWordWrap(True)
+        self.wa_status_lbl.setStyleSheet("font-size: 11px;")
+        ch_form.addRow("", self.wa_status_lbl)
+
+        self.subject_input = QLineEdit(default_subject)
+        ch_form.addRow(self.tr("Oggetto Email:"), self.subject_input)
+        root.addWidget(ch_group)
+
+        body_tabs = QTabWidget()
+        self.email_body_edit = QTextEdit()
+        self.email_body_edit.setPlainText(report.format_email_body(hotel_name=resolved_hotel))
+        body_tabs.addTab(self.email_body_edit, self.tr("✉️ Testo Email"))
+
+        self.whatsapp_body_edit = QTextEdit()
+        self.whatsapp_body_edit.setPlainText(
+            report.format_whatsapp_message(hotel_name=resolved_hotel, same_day_effective=same_day)
+        )
+        body_tabs.addTab(self.whatsapp_body_edit, self.tr("💬 Messaggio WhatsApp"))
+        root.addWidget(body_tabs, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton(self.tr("Annulla"))
+        cancel_btn.clicked.connect(self.reject)
+        self.send_btn = QPushButton(self.tr("🚀 Invia Email + WhatsApp"))
+        self.send_btn.setStyleSheet(
+            "background-color: #7c3aed; color: white; font-weight: bold; padding: 9px 18px; border-radius: 5px;"
+        )
+        self.send_btn.clicked.connect(self._on_send_clicked)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(self.send_btn)
+        root.addLayout(btn_row)
+
+        self.email_cb.stateChanged.connect(self._validate_live)
+        self.whatsapp_cb.stateChanged.connect(self._validate_live)
+        self.email_input.textChanged.connect(self._validate_live)
+        self.whatsapp_input.textChanged.connect(self._validate_live)
+        self._validate_live()
+
+    def _validate_live(self) -> None:
+        """Valida in tempo reale canali selezionati, indirizzi email e contatti WhatsApp multipli (`_validate_live`)."""
+        send_email = self.email_cb.isChecked()
+        send_wa = self.whatsapp_cb.isChecked()
+        self.email_input.setEnabled(send_email)
+        self.subject_input.setEnabled(send_email)
+        self.whatsapp_input.setEnabled(send_wa)
+
+        email_ok = True
+        if send_email:
+            email_parts = [p.strip() for p in re.split(r"[,;\n]+", self.email_input.text() or "") if p.strip()]
+            email_ok = bool(email_parts) and all("@" in p for p in email_parts)
+
+        wa_ok = True
+        if send_wa:
+            valid_wa, nums, err = parse_and_validate_whatsapp_recipients(
+                self.whatsapp_input.text(), default_prefix="39"
+            )
+            wa_ok = valid_wa and bool(nums)
+            if wa_ok:
+                disp = ", ".join(format_phone_display(n) for n in nums)
+                self.wa_status_lbl.setText(
+                    self.tr("✅ {count} contatti WhatsApp pronti: <b>{nums}</b>").format(
+                        count=len(nums), nums=disp
+                    )
+                )
+                self.wa_status_lbl.setStyleSheet("color: #16a34a; font-size: 11px;")
+            else:
+                self.wa_status_lbl.setText(f"⚠️ {err or self.tr('Inserisci almeno un numero WhatsApp valido.')}")
+                self.wa_status_lbl.setStyleSheet("color: #dc2626; font-size: 11px;")
+        else:
+            self.wa_status_lbl.setText("")
+
+        can_send = (send_email or send_wa) and email_ok and wa_ok
+        self.send_btn.setEnabled(can_send)
+        if send_email and send_wa:
+            self.send_btn.setText(self.tr("🚀 Invia Email + WhatsApp"))
+        elif send_email:
+            self.send_btn.setText(self.tr("✉️ Invia Solo Email"))
+        elif send_wa:
+            self.send_btn.setText(self.tr("💬 Invia Solo WhatsApp"))
+        else:
+            self.send_btn.setText(self.tr("Seleziona almeno un canale"))
+
+    def _on_send_clicked(self) -> None:
+        """Avvia l'invio combinato verso tutti i destinatari Email e WhatsApp configurati (`_on_send_clicked`)."""
+        send_email = self.email_cb.isChecked()
+        send_wa = self.whatsapp_cb.isChecked()
+        if not (send_email or send_wa):
+            return
+
+        email_raw = self.email_input.text().strip()
+        wa_raw = self.whatsapp_input.text().strip()
+        subject = self.subject_input.text().strip()
+        email_plain = self.email_body_edit.toPlainText().strip()
+        wa_caption = self.whatsapp_body_edit.toPlainText().strip()
+
+        wa_numbers: list[str] = []
+        if send_wa:
+            valid_wa, wa_numbers, wa_err = parse_and_validate_whatsapp_recipients(wa_raw, default_prefix="39")
+            if not valid_wa or not wa_numbers:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Destinatari WhatsApp Non Validi"),
+                    wa_err or self.tr("Verifica i numeri WhatsApp inseriti."),
+                )
+                return
+
+        self.send_btn.setEnabled(False)
+
+        def _work() -> dict[str, Any]:
+            """Esegue l'invio sincrono su Email e tutti i contatti WhatsApp (`_work`).
+
+            Returns:
+                dict[str, Any]: Esito dettagliato per ciascun canale.
+            """
+            email_ok = False
+            wa_sent: list[str] = []
+            errors: list[str] = []
+            attachments = [self.pdf_path] if (self.pdf_path and os.path.isfile(self.pdf_path)) else []
+
+            if send_email:
+                html_body = "<br/>".join(email_plain.splitlines())
+                ok_mail, mail_msg = get_email_service_client().send_email(
+                    recipient=email_raw,
+                    subject=subject,
+                    html_content=html_body,
+                    custom_plain_text=email_plain,
+                    attachments=attachments,
+                    default_sender_name=self.hotel_name,
+                )
+                if ok_mail:
+                    email_ok = True
+                else:
+                    errors.append(f"Email: {mail_msg or 'Invio fallito'}")
+
+            if send_wa:
+                msg_client = MessagingServiceClient()
+                for num in wa_numbers:
+                    res = msg_client.send_file(
+                        num,
+                        self.pdf_path,
+                        caption=wa_caption,
+                        default_prefix="39",
+                        prefer_desktop=True,
+                        auto_send=True,
+                        wait_for_completion=True,
+                    )
+                    if res.success:
+                        wa_sent.append(format_phone_display(num))
+                    else:
+                        errors.append(f"WhatsApp {format_phone_display(num)}: {res.error or 'Invio fallito'}")
+
+            return {
+                "email_ok": email_ok,
+                "email_recipients": email_raw if email_ok else "",
+                "wa_sent": wa_sent,
+                "errors": errors,
+            }
+
+        def _on_done(outcome: dict[str, Any]) -> None:
+            """Elabora l'esito dell'invio multicanale e aggiorna baseline/ledger (`_on_done`).
+
+            Args:
+                outcome (dict[str, Any]): Risultato restituito dal worker di invio.
+            """
+            self._worker = None
+            self.send_btn.setEnabled(True)
+            email_ok = bool(outcome.get("email_ok"))
+            wa_sent: list[str] = list(outcome.get("wa_sent") or [])
+            errors: list[str] = list(outcome.get("errors") or [])
+
+            summary_parts: list[str] = []
+            if email_ok:
+                summary_parts.append(f"Email: {outcome.get('email_recipients', '')}")
+            if wa_sent:
+                summary_parts.append(f"WhatsApp ({len(wa_sent)}): {', '.join(wa_sent)}")
+
+            if email_ok or wa_sent:
+                ch = "both" if (email_ok and wa_sent) else ("email" if email_ok else "whatsapp")
+                _persist_manual_breakfast_baseline_and_ledger(
+                    self.report,
+                    channel=ch,
+                    recipients=" | ".join(summary_parts),
+                    adult_price=self._adult_price,
+                    child_price=self._child_price,
+                    box_price=self._box_price,
+                    room_service_price=self._room_service_price,
+                )
+
+            if errors and not summary_parts:
+                QMessageBox.critical(
+                    self,
+                    self.tr("Errore Invio Multicanale"),
+                    "\n".join(errors),
+                )
+                return
+
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Invio Completato con Avvisi"),
+                    self.tr("Inviato a:\n{sent}\n\nAvvisi/Errori:\n{errs}").format(
+                        sent="\n".join(summary_parts),
+                        errs="\n".join(errors),
+                    ),
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    self.tr("Invio Completato"),
+                    self.tr("Report Colazioni inviato correttamente:\n{sent}").format(
+                        sent="\n".join(summary_parts)
+                    ),
+                )
+            self.accept()
+
+        if not self._run_async:
+            _on_done(_work())
+            return
+
+        worker = create_background_task(
+            _work,
+            error_fallback=lambda exc: {"email_ok": False, "wa_sent": [], "errors": [str(exc)]},
+            parent=self,
+        )
+        worker.result_ready.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
 
 
 class BreakfastReportDialog(QDialog):
@@ -562,8 +904,9 @@ class BreakfastReportDialog(QDialog):
             ("btn_weekly_summary", self.tr("📸 Riepilogo Settimanale"), "#0d9488", self.show_or_send_weekly_summary),
             ("btn_pdf", self.tr("📄 Anteprima / Salva PDF"), "#475569", self.export_pdf),
             ("btn_print", self.tr("🖨️ Stampa PDF (Principale)"), "#0369a1", self.print_pdf),
-            ("btn_email", self.tr("✉️ Invia Email con Allegato PDF..."), "#0284c7", self.open_email_dialog),
+            ("btn_email", self.tr("✉️ Invia Email (PDF)..."), "#0284c7", self.open_email_dialog),
             ("btn_whatsapp", self.tr("💬 Invia WhatsApp (PDF)..."), "#16a34a", self.open_whatsapp_dialog),
+            ("btn_send_all", self.tr("📤 Email + WhatsApp..."), "#7c3aed", self.open_multi_channel_dialog),
         )
         for attr, label, bg_hex, handler in button_specs:
             btn = QPushButton(label)
@@ -1511,6 +1854,7 @@ class BreakfastReportDialog(QDialog):
             doc_reference=f"Colazioni {rep.service_date:%d/%m/%Y}",
             parent=self,
             attachment_path=out_path,
+            allow_multiple_recipients=True,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             sent_to = (
@@ -1519,6 +1863,36 @@ class BreakfastReportDialog(QDialog):
                 else raw_recipient
             )
             self._record_baseline_and_ledger(rep, channel="whatsapp", recipients=sent_to)
+
+    def open_multi_channel_dialog(self) -> None:
+        """Apre il dialogo di invio combinato Email + WhatsApp multi-destinatario con PDF allegato (`open_multi_channel_dialog`)."""
+        rep = self._build_report_from_table()
+        hotel_name = get_hotel_name()
+        runner = BreakfastReportRunner(
+            excel_manager_cls=BreakfastWeeklyExcelManager,
+            pdf_generator_cls=BreakfastPdfGenerator,
+        )
+        ok, out_path = runner.generate_day_pdf(rep, hotel_name=hotel_name)
+        if not ok:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore PDF"),
+                self.tr("Impossibile generare il PDF per l'invio multicanale:\n{err}").format(err=out_path),
+            )
+            return
+
+        dialog = BreakfastMultiChannelSendDialog(
+            report=rep,
+            pdf_path=out_path,
+            hotel_name=hotel_name,
+            parent=self,
+            adult_price=self.adult_price,
+            child_price=self.child_price,
+            box_price=self.box_price,
+            room_service_price=self.room_service_price,
+        )
+        dialog._run_async = self._run_async
+        dialog.exec()
 
     def _set_action_buttons_enabled(self, enabled: bool) -> None:
         """Imposta e aggiorna action pulsanti abilitato (`_set_action_buttons_enabled`) di `BreakfastReportDialog`.
@@ -1533,6 +1907,7 @@ class BreakfastReportDialog(QDialog):
             "btn_print",
             "btn_email",
             "btn_whatsapp",
+            "btn_send_all",
             "btn_weekly_summary",
             "excel_btn",
             "pdf_btn",

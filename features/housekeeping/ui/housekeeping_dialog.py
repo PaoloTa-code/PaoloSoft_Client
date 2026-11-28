@@ -879,6 +879,7 @@ class HousekeepingReportDialog(QDialog):
             doc_reference=f"Governante {rep.report_date.strftime('%d/%m/%Y')}",
             parent=self,
             attachment_path=pdf_res,
+            allow_multiple_recipients=True,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             sent_to = dialog.recipient_input.text().strip() if hasattr(dialog, "recipient_input") else raw_recipient

@@ -402,10 +402,14 @@ def _build_delivery_override_group(owner: Any, ed_layout: QVBoxLayout) -> None:
     del_form.addRow(owner.tr("Override Email:"), owner.override_email_edit)
 
     owner.override_whatsapp_edit = QLineEdit()
+    owner.override_whatsapp_edit.setPlaceholderText(
+        "+39 333 1111111, +39 334 2222222, +39 335 3333333 (nessun limite)"
+    )
     owner.override_whatsapp_edit.setToolTip(
         owner.tr(
             "Lascia vuoto per inviare ai numeri WhatsApp predefiniti. "
-            "Inserisci uno o più numeri (es. +39 333 1234567) separati da virgola o punto e virgola solo per questo task."
+            "Inserisci 1, 2, 3 o più numeri (es. +39 333 1111111, +39 334 2222222, +39 335 3333333) "
+            "separati da virgola o punto e virgola solo per questo task."
         )
     )
     owner.override_whatsapp_edit.textChanged.connect(owner._update_cli_preview)

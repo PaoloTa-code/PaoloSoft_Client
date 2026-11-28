@@ -121,30 +121,42 @@ if (-not (Test-Path $VenvPython)) {
 }
 
 if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    $dirty = (& git -C $AppDir status --porcelain 2>$null | Out-String).Trim()
-    if ($dirty) {
-        Write-ClientLog "Worktree modificata localmente; aggiornamento Git saltato in sicurezza." "WARN"
-    } else {
-        Write-ClientLog "Controllo aggiornamenti GitHub ($Branch)..."
-        & git -C $AppDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
-        & git -C $AppDir fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}"
-        if ($LASTEXITCODE -eq 0) {
-            $localSha = (& git -C $AppDir rev-parse HEAD 2>$null | Out-String).Trim()
-            $remoteSha = (& git -C $AppDir rev-parse "origin/$Branch" 2>$null | Out-String).Trim()
-            if ($remoteSha -and $localSha -ne $remoteSha) {
-                Write-ClientLog "Scaricamento nuovi commit ($($remoteSha.Substring(0, 7)))..."
-                & git -C $AppDir checkout -B $Branch "origin/$Branch"
-                & git -C $AppDir pull --ff-only origin $Branch
+    Write-ClientLog "Controllo aggiornamenti GitHub ($Branch)..."
+    & git -C $AppDir config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*" 2>$null | Out-Null
+    $fetchOut = (& git -C $AppDir fetch --prune origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Write-ClientLog "Errore git fetch da origin/$Branch`: $fetchOut" "ERROR"
+        throw "Aggiornamento Client fallito (git fetch): $fetchOut"
+    }
+    $localSha = (& git -C $AppDir rev-parse HEAD 2>$null | Out-String).Trim()
+    $remoteSha = (& git -C $AppDir rev-parse "origin/$Branch" 2>$null | Out-String).Trim()
+    $dirty = (& git -C $AppDir status --porcelain --untracked-files=no 2>$null | Out-String).Trim()
+    if ($remoteSha -and ($localSha -ne $remoteSha -or $dirty)) {
+        Write-ClientLog "Aggiornamento Client al commit $($remoteSha.Substring(0, 7)) (config.json e venv preservati)..."
+        if (-not $dirty) {
+            & git -C $AppDir checkout -B $Branch --track "origin/$Branch" 2>$null | Out-Null
+            & git -C $AppDir pull --ff-only origin $Branch
+            if ($LASTEXITCODE -ne 0) {
+                Write-ClientLog "Fast-forward non applicabile; riallineamento pulito su origin/$Branch..." "WARN"
+                & git -C $AppDir reset --hard "origin/$Branch"
                 if ($LASTEXITCODE -ne 0) {
-                    throw "git pull --ff-only fallito sul Client."
+                    throw "git reset --hard origin/$Branch fallito sul Client."
                 }
-            } else {
-                Write-ClientLog "PaoloSoft Client e gia aggiornato."
             }
         } else {
-            Write-ClientLog "GitHub non raggiungibile al momento; avvio versione locale." "WARN"
+            Write-ClientLog "File tracciati modificati/CRLF rilevati; riallineamento pulito su origin/$Branch (config.json preservato)..." "WARN"
+            & git -C $AppDir checkout -B $Branch --track "origin/$Branch"
+            & git -C $AppDir reset --hard "origin/$Branch"
+            if ($LASTEXITCODE -ne 0) {
+                throw "git reset --hard origin/$Branch fallito sul Client."
+            }
         }
+    } else {
+        Write-ClientLog "PaoloSoft Client e gia aggiornato ($($localSha.Substring(0, 7)))."
     }
+} elseif (-not $SkipPull -and -not (Test-Path (Join-Path $AppDir ".git"))) {
+    Write-ClientLog "Cartella '$AppDir' non e' un repository Git (.git assente): impossibile aggiornare da GitHub." "ERROR"
+    throw "Repository Git (.git) mancante in '$AppDir'. Clona PaoloSoft_Client da GitHub."
 }
 
 Sync-RootClientLaunchers -CodeRoot $AppDir

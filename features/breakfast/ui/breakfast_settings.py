@@ -94,7 +94,12 @@ class SettingsBreakfastMixin:
         files_layout.addRow(self.tr("Destinatari Email Report:"), self.pms_breakfast_email_input)
 
         self.pms_breakfast_whatsapp_input = QLineEdit()
-        self.pms_breakfast_whatsapp_input.setPlaceholderText("+39 333 1234567 (separati da virgola se multipli)")
+        self.pms_breakfast_whatsapp_input.setPlaceholderText(
+            "+39 333 1111111, +39 334 2222222, +39 335 3333333 (separati da virgola — nessun limite)"
+        )
+        self.pms_breakfast_whatsapp_input.setToolTip(
+            self.tr("Inserisci uno, due, tre o più numeri WhatsApp separati da virgola o punto e virgola.")
+        )
         files_layout.addRow(self.tr("Destinatari WhatsApp Report:"), self.pms_breakfast_whatsapp_input)
 
         self.pms_breakfast_weekly_delivery_channel_combo = QComboBox()
@@ -114,7 +119,12 @@ class SettingsBreakfastMixin:
         )
 
         self.pms_breakfast_weekly_whatsapp_input = QLineEdit()
-        self.pms_breakfast_weekly_whatsapp_input.setPlaceholderText("+39 333 1234567 (separati da virgola se multipli)")
+        self.pms_breakfast_weekly_whatsapp_input.setPlaceholderText(
+            "+39 333 1111111, +39 334 2222222, +39 335 3333333 (separati da virgola — nessun limite)"
+        )
+        self.pms_breakfast_weekly_whatsapp_input.setToolTip(
+            self.tr("Inserisci uno, due, tre o più numeri WhatsApp separati da virgola o punto e virgola.")
+        )
         files_layout.addRow(
             self.tr("WhatsApp Chiusura Settimanale:"),
             self.pms_breakfast_weekly_whatsapp_input,
