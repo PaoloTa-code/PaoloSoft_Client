@@ -1,0 +1,728 @@
+"""Modulo `core/config.py` dedicato a configurazione (del nucleo infrastrutturale di PaoloSoft)."""
+from core.exceptions import ConfigurationFormatError
+import copy
+import json
+import logging
+import os
+import secrets
+import threading
+from typing import Any, Callable, Optional
+
+from core.fs_atomic import atomic_write_json
+from core.paths import app_dir, resolve_project_subpath
+
+logger = logging.getLogger(__name__)
+
+CONFIG_FILENAME = "config.json"
+LAN_API_TOKEN_HEADER = "X-PaoloSoft-Token"
+_CONFIG_LOCK = threading.RLock()
+_CONFIG_CACHE: Optional[tuple[str, int, int, dict[str, Any]]] = None
+
+MICROSERVICE_PORT_DEFAULTS: dict[str, int] = {
+    "core_api": 27400,
+    "pms": 27401,
+    "payments": 27402,
+    "email": 27403,
+    "messaging": 27404,
+    "document": 27405,
+}
+
+UNIFIED_SERVER_PORT: int = MICROSERVICE_PORT_DEFAULTS["core_api"]
+UNIFIED_SERVER_SERVICES: frozenset[str] = frozenset({"core_api", "pms", "payments", "email", "document"})
+
+DEFAULT_MICROSERVICE_ENDPOINTS: dict[str, str] = {
+    svc: f"http://127.0.0.1:{MICROSERVICE_PORT_DEFAULTS['messaging'] if svc == 'messaging' else UNIFIED_SERVER_PORT}"
+    for svc in MICROSERVICE_PORT_DEFAULTS
+}
+
+DEFAULT_MICROSERVICE_TIMEOUTS: dict[str, float] = {
+    "core_api": 300.0,
+    "pms": 150.0,
+    "payments": 120.0,
+    "email": 60.0,
+    "messaging": 60.0,
+    "document": 90.0,
+}
+
+
+def get_config_path() -> str:
+    """Recupera e restituisce configurazione percorso (`get_config_path`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    env_cfg = (os.environ.get("PAOLOSOFT_CONFIG_PATH") or "").strip()
+    if env_cfg:
+        return os.path.abspath(env_cfg)
+    return os.path.join(app_dir(), CONFIG_FILENAME)
+
+
+def invalidate_config_cache() -> None:
+    """Esegue l'operazione di invalidazione configurazione cache (`invalidate_config_cache`) (del nucleo infrastrutturale di PaoloSoft).
+    """
+    global _CONFIG_CACHE
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE = None
+
+
+def _update_config_cache(path: str, data: dict[str, Any]) -> None:
+    """Aggiorna e sincronizza configurazione cache (`_update_config_cache`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        path (str): Percorso del file o della directory sul filesystem.
+        data (dict[str, Any]): Dizionario o payload di dati strutturati.
+    """
+    global _CONFIG_CACHE
+    abs_p = os.path.abspath(path)
+    try:
+        st = os.stat(abs_p)
+        _CONFIG_CACHE = (abs_p, st.st_mtime_ns, st.st_size, copy.deepcopy(data))
+    except OSError:
+        _CONFIG_CACHE = None
+
+
+def _load_config_strict() -> dict[str, Any]:
+    """Carica e inizializza configurazione rigoroso (`_load_config_strict`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+
+    Raises:
+        ConfigurationFormatError: Se si verifica una condizione di errore gestita da `ConfigurationFormatError`.
+    """
+    path = get_config_path()
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8-sig") as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ConfigurationFormatError(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigurationFormatError(f"Invalid JSON object in {path}")
+    return data
+
+
+def load_config() -> dict:
+    """Carica e inizializza configurazione (`load_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        dict: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    global _CONFIG_CACHE
+    with _CONFIG_LOCK:
+        path = get_config_path()
+        abs_p = os.path.abspath(path)
+        try:
+            st = os.stat(abs_p)
+        except OSError:
+            _CONFIG_CACHE = None
+            return {}
+        if (
+            _CONFIG_CACHE is not None
+            and _CONFIG_CACHE[0] == abs_p
+            and _CONFIG_CACHE[1] == st.st_mtime_ns
+            and _CONFIG_CACHE[2] == st.st_size
+        ):
+            return copy.deepcopy(_CONFIG_CACHE[3])
+        try:
+            data = _load_config_strict()
+            _CONFIG_CACHE = (abs_p, st.st_mtime_ns, st.st_size, copy.deepcopy(data))
+            return data
+        except Exception as exc:
+            _CONFIG_CACHE = None
+            logger.warning("Could not read configuration file %s: %s", path, exc)
+            return {}
+
+
+def save_config(data: dict) -> None:
+    """Salva in modo persistente configurazione (`save_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        data (dict): Dizionario o payload di dati strutturati.
+    """
+    with _CONFIG_LOCK:
+        path = get_config_path()
+        try:
+            atomic_write_json(path, data, indent=2, ensure_ascii=False)
+            _update_config_cache(path, data)
+        except Exception as exc:
+            invalidate_config_cache()
+            logger.warning("Could not save configuration file %s: %s", path, exc)
+
+
+def _update_config(mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Aggiorna e sincronizza configurazione (`_update_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        mutator (Callable[[dict[str, Any]], None]): Parametro relativo a mutator (`mutator`).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    with _CONFIG_LOCK:
+        path = get_config_path()
+        cfg = _load_config_strict()
+        mutator(cfg)
+        atomic_write_json(path, cfg, indent=2, ensure_ascii=False)
+        _update_config_cache(path, cfg)
+        return cfg
+
+
+def get_lan_api_token() -> Optional[str]:
+    """Recupera e restituisce rete LAN API token (`get_lan_api_token`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    env_tok = (os.environ.get("PAOLOSOFT_API_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    cfg = load_config()
+    ms = cfg.get("microservices")
+    if isinstance(ms, dict):
+        raw = str(ms.get("api_token") or "").strip()
+        if raw:
+            return raw
+    top_level = str(cfg.get("lan_api_token") or "").strip()
+    return top_level or None
+
+
+def set_lan_api_token(token: Optional[str]) -> Optional[str]:
+    """Imposta e aggiorna rete LAN API token (`set_lan_api_token`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        token (Optional[str]): Token di accesso o autenticazione.
+
+    Returns:
+        Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    cleaned = (token or "").strip()
+
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        curr = cfg.get("microservices")
+        ms = dict(curr) if isinstance(curr, dict) else {}
+        if cleaned:
+            ms["api_token"] = cleaned
+        else:
+            ms.pop("api_token", None)
+        cfg["microservices"] = ms
+
+    _update_config(_mutate)
+    return cleaned or None
+
+
+def ensure_lan_api_token() -> str:
+    """Verifica e valida rete LAN API token (`ensure_lan_api_token`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    with _CONFIG_LOCK:
+        existing = get_lan_api_token()
+        if existing:
+            return existing
+        generated = secrets.token_urlsafe(32)
+        set_lan_api_token(generated)
+        return generated
+
+
+def normalize_database_target(path: str) -> str:
+    """Normalizza e trasforma database destinazione / target (`normalize_database_target`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        path (str): Percorso del file o della directory sul filesystem.
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    cleaned = path.strip()
+    lower = cleaned.lower()
+    if (
+        lower.startswith(("firebird://", "firebird+firebird://"))
+        or (":" in cleaned and not os.path.splitdrive(cleaned)[0])
+    ):
+        return cleaned
+    return os.path.normpath(cleaned)
+
+
+def get_configured_database_path() -> Optional[str]:
+    """Recupera e restituisce configurato database percorso (`get_configured_database_path`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    cfg = load_config()
+    path = cfg.get("database_path")
+    if path and isinstance(path, str) and path.strip():
+        return normalize_database_target(path)
+    return None
+
+
+def set_configured_database_path(path: Optional[str]) -> None:
+    """Imposta e aggiorna configurato database percorso (`set_configured_database_path`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        path (Optional[str]): Percorso del file o della directory sul filesystem.
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        if path and isinstance(path, str) and path.strip():
+            cfg["database_path"] = normalize_database_target(path)
+        else:
+            cfg["database_path"] = ""
+
+    _update_config(_mutate)
+
+
+def get_fallback_origin_database_path() -> Optional[str]:
+    """Recupera e restituisce fallback origine database percorso (`get_fallback_origin_database_path`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    cfg = load_config()
+    origin = cfg.get("fallback_origin_database_path")
+    if origin and isinstance(origin, str) and origin.strip():
+        return normalize_database_target(origin)
+    return None
+
+
+def set_fallback_origin_database_path(path: Optional[str]) -> None:
+    """Imposta e aggiorna fallback origine database percorso (`set_fallback_origin_database_path`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        path (Optional[str]): Percorso del file o della directory sul filesystem.
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        if path and isinstance(path, str) and path.strip():
+            cfg["fallback_origin_database_path"] = normalize_database_target(path)
+        else:
+            cfg.pop("fallback_origin_database_path", None)
+
+    _update_config(_mutate)
+
+
+def get_configured_ui_language() -> str:
+    """Recupera e restituisce configurato interfaccia utente (UI) lingua (`get_configured_ui_language`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    cfg = load_config()
+    lang = cfg.get("ui_language")
+    if lang and isinstance(lang, str) and lang.strip():
+        return lang.strip().lower()
+    return "it"
+
+
+def set_configured_ui_language(lang_code: str) -> None:
+    """Imposta e aggiorna configurato interfaccia utente (UI) lingua (`set_configured_ui_language`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        lang_code (str): Codice ISO della lingua (es. `'it'` o `'en'`).
+    """
+    cleaned = (lang_code or "it").strip().lower()
+
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        cfg["ui_language"] = cleaned
+
+    _update_config(_mutate)
+
+
+def get_microservices_config() -> dict[str, Any]:
+    """Recupera e restituisce microservizi configurazione (`get_microservices_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    cfg = load_config()
+    raw = cfg.get("microservices")
+    ms = dict(raw) if isinstance(raw, dict) else {}
+
+    mode = "http"
+    bind_host = str(
+        os.environ.get("PAOLOSOFT_BIND_HOST") or ms.get("bind_host") or "127.0.0.1"
+    ).strip() or "127.0.0.1"
+
+    raw_endpoints = ms.get("endpoints") if isinstance(ms.get("endpoints"), dict) else {}
+    eff_server_port = get_server_port()
+    eff_bridge_port = int(get_whatsapp_bridge_config().get("bridge_port") or MICROSERVICE_PORT_DEFAULTS["messaging"])
+    endpoints: dict[str, str] = {}
+    for svc, default_url in DEFAULT_MICROSERVICE_ENDPOINTS.items():
+        if svc in UNIFIED_SERVER_SERVICES:
+            dyn_default = f"http://127.0.0.1:{eff_server_port}"
+        elif svc == "messaging":
+            dyn_default = f"http://127.0.0.1:{eff_bridge_port}"
+        else:
+            dyn_default = default_url
+        env_key = f"PAOLOSOFT_{svc.upper()}_URL"
+        raw_url = os.environ.get(env_key) or raw_endpoints.get(svc) or dyn_default
+        endpoints[svc] = str(raw_url).strip().rstrip("/") or dyn_default
+
+    raw_service_modes = ms.get("service_modes") if isinstance(ms.get("service_modes"), dict) else {}
+    service_modes: dict[str, str] = {}
+    for svc in MICROSERVICE_PORT_DEFAULTS:
+        env_mode_key = f"PAOLOSOFT_{svc.upper()}_MODE"
+        if os.environ.get(env_mode_key):
+            service_modes[svc] = "http"
+        elif svc in raw_service_modes and str(raw_service_modes[svc]).strip():
+            service_modes[svc] = "http"
+
+    raw_timeouts = ms.get("timeouts") if isinstance(ms.get("timeouts"), dict) else {}
+    timeouts: dict[str, float] = {}
+    for svc, default_to in DEFAULT_MICROSERVICE_TIMEOUTS.items():
+        try:
+            timeouts[svc] = max(1.0, float(raw_timeouts.get(svc, default_to)))
+        except (TypeError, ValueError):
+            timeouts[svc] = default_to
+
+    return {
+        "mode": mode,
+        "bind_host": bind_host,
+        "endpoints": endpoints,
+        "service_modes": service_modes,
+        "timeouts": timeouts,
+    }
+
+
+def save_microservices_config(patch: dict[str, Any]) -> dict[str, Any]:
+    """Salva in modo persistente microservizi configurazione (`save_microservices_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        patch (dict[str, Any]): Parametro relativo a aggiornamento parziale (`patch`).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        curr = cfg.get("microservices")
+        ms = dict(curr) if isinstance(curr, dict) else {}
+
+        ms["mode"] = "http"
+        if "bind_host" in patch:
+            ms["bind_host"] = str(patch["bind_host"] or "127.0.0.1").strip() or "127.0.0.1"
+        if "api_token" in patch:
+            tok = str(patch["api_token"] or "").strip()
+            if tok:
+                ms["api_token"] = tok
+            else:
+                ms.pop("api_token", None)
+        if "endpoints" in patch and isinstance(patch["endpoints"], dict):
+            ep = dict(ms.get("endpoints") or {})
+            for svc, url in patch["endpoints"].items():
+                if svc in MICROSERVICE_PORT_DEFAULTS and str(url or "").strip():
+                    ep[svc] = str(url).strip().rstrip("/")
+            ms["endpoints"] = ep
+        if "service_modes" in patch and isinstance(patch["service_modes"], dict):
+            sm = dict(ms.get("service_modes") or {})
+            for svc, mode_val in patch["service_modes"].items():
+                if svc not in MICROSERVICE_PORT_DEFAULTS:
+                    continue
+                cleaned = str(mode_val or "").strip().lower()
+                if cleaned == "http":
+                    sm[svc] = "http"
+                else:
+                    sm.pop(svc, None)
+            ms["service_modes"] = sm
+        if "timeouts" in patch and isinstance(patch["timeouts"], dict):
+            to = dict(ms.get("timeouts") or {})
+            for svc, sec in patch["timeouts"].items():
+                if svc in MICROSERVICE_PORT_DEFAULTS:
+                    try:
+                        to[svc] = max(1.0, float(sec))
+                    except (TypeError, ValueError):
+                        pass
+            ms["timeouts"] = to
+
+        cfg["microservices"] = ms
+
+    _update_config(_mutate)
+    return get_microservices_config()
+
+
+def get_service_endpoint(service_key: str) -> str:
+    """Recupera e restituisce servizio endpoint HTTP (`get_service_endpoint`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        service_key (str): Chiave identificativa del microservizio (es. `'core_api'`, `'pms'`, `'payments'`, `'email'`, `'document'`, `'messaging'`).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    ms = get_microservices_config()
+    svc = (service_key or "").strip().lower()
+    return ms["endpoints"].get(svc, DEFAULT_MICROSERVICE_ENDPOINTS.get(svc, "http://127.0.0.1:27400"))
+
+
+def set_service_endpoint(service_key: str, url: str) -> None:
+    """Imposta e aggiorna servizio endpoint HTTP (`set_service_endpoint`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        service_key (str): Chiave identificativa del microservizio (es. `'core_api'`, `'pms'`, `'payments'`, `'email'`, `'document'`, `'messaging'`).
+        url (str): Parametro relativo a URL (`url`).
+    """
+    svc = (service_key or "").strip().lower()
+    if svc not in MICROSERVICE_PORT_DEFAULTS:
+        return
+    save_microservices_config({"endpoints": {svc: url}})
+
+
+def get_service_bind_host() -> str:
+    """Recupera e restituisce servizio ascolto host (`get_service_bind_host`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    return get_microservices_config()["bind_host"]
+
+
+def set_service_bind_host(host: str) -> None:
+    """Imposta e aggiorna servizio ascolto host (`set_service_bind_host`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        host (str): Parametro relativo a host (`host`).
+    """
+    save_microservices_config({"bind_host": host})
+
+
+def get_service_timeout_seconds(service_key: str = "") -> float:
+    """Recupera e restituisce servizio timeout secondi (`get_service_timeout_seconds`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        service_key (str): Chiave identificativa del microservizio (es. `'core_api'`, `'pms'`, `'payments'`, `'email'`, `'document'`, `'messaging'`).
+
+    Returns:
+        float: Valore numerico o monetario calcolato.
+    """
+    ms = get_microservices_config()
+    svc = (service_key or "").strip().lower()
+    return ms["timeouts"].get(svc, 60.0)
+
+
+def get_scheduler_engine_enabled() -> bool:
+    """Recupera e restituisce scheduler motore abilitato (`get_scheduler_engine_enabled`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+    """
+    cfg = load_config()
+    explicit = cfg.get("scheduler_engine_enabled")
+    if isinstance(explicit, bool):
+        return explicit
+    ep = get_service_endpoint("core_api")
+    return is_local_service_url(ep)
+
+
+def set_scheduler_engine_enabled(enabled: Optional[bool]) -> None:
+    """Imposta e aggiorna scheduler motore abilitato (`set_scheduler_engine_enabled`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        enabled (Optional[bool]): Parametro relativo a abilitato (`enabled`).
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        if enabled is None:
+            cfg.pop("scheduler_engine_enabled", None)
+        else:
+            cfg["scheduler_engine_enabled"] = bool(enabled)
+
+    _update_config(_mutate)
+
+
+def is_local_service_url(url: str) -> bool:
+    """Verifica la condizione relativa a locale servizio URL (`is_local_service_url`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        url (str): Parametro relativo a URL (`url`).
+
+    Returns:
+        bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+    """
+    from urllib.parse import urlparse
+
+    raw = (url or "").strip()
+    if not raw:
+        return True
+    parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+    host = (parsed.hostname or "").strip().lower()
+    return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "")
+
+
+def get_tray_notifications_config() -> dict[str, Any]:
+    """Recupera e restituisce System Tray notifiche configurazione (`get_tray_notifications_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    cfg = load_config()
+    raw = cfg.get("notifications")
+    notif = dict(raw) if isinstance(raw, dict) else {}
+    enabled = notif.get("tray_enabled")
+    tray_enabled = True if enabled is None else bool(enabled)
+    try:
+        poll_seconds = max(5, min(int(notif.get("tray_poll_seconds", 30)), 3600))
+    except (TypeError, ValueError):
+        poll_seconds = 30
+    notify_on_success = bool(notif.get("notify_on_success", False))
+    return {
+        "tray_enabled": tray_enabled,
+        "tray_poll_seconds": poll_seconds,
+        "notify_on_success": notify_on_success,
+    }
+
+
+def save_tray_notifications_config(
+    *,
+    tray_enabled: Optional[bool] = None,
+    tray_poll_seconds: Optional[int] = None,
+    notify_on_success: Optional[bool] = None,
+) -> dict[str, Any]:
+    """Salva in modo persistente System Tray notifiche configurazione (`save_tray_notifications_config`) (del nucleo infrastrutturale di PaoloSoft).
+
+    Args:
+        tray_enabled (Optional[bool]): Parametro relativo a System Tray abilitato (`tray_enabled`).
+        tray_poll_seconds (Optional[int]): Parametro relativo a System Tray interrogazione periodica secondi (`tray_poll_seconds`).
+        notify_on_success (Optional[bool]): Parametro relativo a notifica su success (`notify_on_success`).
+
+    Returns:
+        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Esegue l'operazione di mutazione (`_mutate`) (del nucleo infrastrutturale di PaoloSoft).
+
+        Args:
+            cfg (dict[str, Any]): Parametro relativo a configurazione (`cfg`).
+        """
+        curr = cfg.get("notifications")
+        notif = dict(curr) if isinstance(curr, dict) else {}
+        if tray_enabled is not None:
+            notif["tray_enabled"] = bool(tray_enabled)
+        if tray_poll_seconds is not None:
+            try:
+                notif["tray_poll_seconds"] = max(5, min(int(tray_poll_seconds), 3600))
+            except (TypeError, ValueError):
+                pass
+        if notify_on_success is not None:
+            notif["notify_on_success"] = bool(notify_on_success)
+        cfg["notifications"] = notif
+
+    _update_config(_mutate)
+    return get_tray_notifications_config()
+
+
+def get_server_port() -> int:
+    """Restituisce la porta TCP configurata per il Server API Unificato (`get_server_port`).
+
+    Returns:
+        int: Numero di porta TCP valida (default `27400`).
+    """
+    env_port = (os.environ.get("PAOLOSOFT_SERVER_PORT") or "").strip()
+    if env_port:
+        try:
+            port_val = int(env_port)
+            if 1 <= port_val <= 65535:
+                return port_val
+        except ValueError:
+            pass
+    cfg = load_config()
+    ms = cfg.get("microservices")
+    raw_port = ms.get("server_port") if isinstance(ms, dict) else None
+    if raw_port is None:
+        raw_port = cfg.get("server_port")
+    try:
+        parsed = int(raw_port)
+        if 1 <= parsed <= 65535:
+            return parsed
+    except (TypeError, ValueError):
+        pass
+    return UNIFIED_SERVER_PORT
+
+
+_PATH_KEY_DEFAULTS: dict[str, str] = {
+    "data_dir": "data",
+    "backup_dir": "backup",
+    "archive_dir": "archive",
+    "logs_dir": "logs",
+}
+
+
+def get_configured_path(path_key: str, default_relative: str = "") -> str:
+    """Restituisce un percorso operativo dalla sezione `paths` di `config.json` (`get_configured_path`).
+
+    Args:
+        path_key (str): Nome della chiave in `paths` (`backup_dir`, `archive_dir`, `logs_dir`, `data_dir`).
+        default_relative (str): Sottopercorso relativo usato se la chiave non è valorizzata.
+
+    Returns:
+        str: Percorso risolto su filesystem locale o condivisione di rete.
+    """
+    cfg = load_config()
+    paths_sec = cfg.get("paths")
+    raw_val = paths_sec.get(path_key) if isinstance(paths_sec, dict) else None
+    effective_default = default_relative or _PATH_KEY_DEFAULTS.get(path_key, path_key)
+    return resolve_project_subpath(raw_val, effective_default)
+
+
+def get_whatsapp_bridge_config() -> dict[str, Any]:
+    """Restituisce le impostazioni di avvio del WhatsApp Desktop Bridge dal `config.json` Server (`get_whatsapp_bridge_config`).
+
+    Returns:
+        dict[str, Any]: Dizionario con `bridge_enabled`, `bridge_host`, `bridge_port` e `mode`.
+    """
+    cfg = load_config()
+    raw = cfg.get("whatsapp")
+    wa = dict(raw) if isinstance(raw, dict) else {}
+    enabled = True if wa.get("bridge_enabled") is None else bool(wa.get("bridge_enabled"))
+    host = str(wa.get("bridge_host") or "127.0.0.1").strip() or "127.0.0.1"
+    try:
+        port = int(wa.get("bridge_port") or MICROSERVICE_PORT_DEFAULTS["messaging"])
+        if not (1 <= port <= 65535):
+            port = MICROSERVICE_PORT_DEFAULTS["messaging"]
+    except (TypeError, ValueError):
+        port = MICROSERVICE_PORT_DEFAULTS["messaging"]
+    mode = str(wa.get("mode") or "desktop_bridge").strip().lower() or "desktop_bridge"
+    return {
+        "bridge_enabled": enabled,
+        "bridge_host": host,
+        "bridge_port": port,
+        "mode": mode,
+    }
+
+
+def get_server_auto_update_enabled() -> bool:
+    """Indica se il Server portabile deve verificare aggiornamenti GitHub all'avvio del batch (`get_server_auto_update_enabled`).
+
+    Returns:
+        bool: `True` se `auto_update` è abilitato in `config.json`.
+    """
+    cfg = load_config()
+    return bool(cfg.get("auto_update", False))

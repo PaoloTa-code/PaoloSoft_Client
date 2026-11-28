@@ -1,0 +1,144 @@
+﻿<#
+.SYNOPSIS
+    PaoloSoft Client — Aggiornamento automatico da GitHub e verifica dipendenze leggere.
+
+.DESCRIPTION
+    Esegue sul Client (sorgenti Python puri senza diritti amministrativi):
+      1. Verifica pulizia worktree in %LOCALAPPDATA%\PaoloSoft\Client.
+      2. Esegue git fetch origin <Branch> e pull --ff-only se presenti nuovi commit.
+      3. Esegue `pip install -r requirements.txt` solo se cambia l'hash SHA256.
+      4. Opzionalmente avvia il Client PyQt6 con Splash Screen (`-LaunchAfter`).
+#>
+
+[CmdletBinding()]
+param(
+    [string]$Branch = "",
+    [string]$AppDir = "",
+    [string]$DataDir = "",
+    [switch]$SkipPull,
+    [switch]$LaunchAfter
+)
+
+$ErrorActionPreference = "Stop"
+
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {
+}
+
+if (-not $AppDir -or -not $AppDir.Trim()) {
+    $AppDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+}
+if (-not $DataDir -or -not $DataDir.Trim()) {
+    $DataDir = $AppDir
+}
+if (-not $Branch -or -not $Branch.Trim()) {
+    try {
+        $detected = (& git -C $AppDir rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+        if ($detected -and $detected -ne "HEAD") { $Branch = $detected } else { $Branch = "main" }
+    } catch {
+        $Branch = "main"
+    }
+}
+
+$LogsDir = Join-Path $DataDir "logs"
+New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+$LogFile = Join-Path $LogsDir "update_client.log"
+
+function Write-ClientLog {
+    param([string]$Message, [string]$Level = "INFO")
+    $ts = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    $line = "[$ts] [$Level] $Message"
+    Add-Content -Path $LogFile -Value $line -Encoding UTF8
+    Write-Host $line
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Content
+    )
+    $absPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($absPath, $Content, $utf8NoBom)
+}
+
+function Sync-RootClientLaunchers {
+    param([string]$CodeRoot)
+    foreach ($batName in @("Avvia-Client.bat", "Aggiorna-Client.bat")) {
+        $srcBat = Join-Path $CodeRoot "deploy\client\$batName"
+        $dstBat = Join-Path $CodeRoot $batName
+        if ((Test-Path $srcBat) -and (Test-Path $dstBat)) {
+            $srcHash = (Get-FileHash -Path $srcBat -Algorithm SHA256).Hash
+            $dstHash = (Get-FileHash -Path $dstBat -Algorithm SHA256).Hash
+            if ($srcHash -ne $dstHash) {
+                Copy-Item -Path $srcBat -Destination $dstBat -Force
+                Write-ClientLog "Aggiornato launcher root '$batName' da deploy\client."
+            }
+        }
+    }
+}
+
+$env:PAOLOSOFT_CLIENT_DATA_DIR = $DataDir
+$env:PAOLOSOFT_FORCE_HTTP_CLIENT = "1"
+$localClientCfg = Join-Path $AppDir "config.json"
+if (Test-Path $localClientCfg) {
+    $env:PAOLOSOFT_CLIENT_CONFIG_PATH = $localClientCfg
+}
+
+$VenvPython = Join-Path $AppDir "venv\Scripts\python.exe"
+$VenvPythonW = Join-Path $AppDir "venv\Scripts\pythonw.exe"
+$MainPy = Join-Path $AppDir "main.py"
+
+if (-not (Test-Path $VenvPython)) {
+    throw "Ambiente Python Client non trovato in '$VenvPython'."
+}
+
+if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $dirty = (& git -C $AppDir status --porcelain 2>$null | Out-String).Trim()
+    if ($dirty) {
+        Write-ClientLog "Worktree modificata localmente; aggiornamento Git saltato in sicurezza." "WARN"
+    } else {
+        Write-ClientLog "Controllo aggiornamenti GitHub ($Branch)..."
+        & git -C $AppDir fetch --quiet origin $Branch
+        if ($LASTEXITCODE -eq 0) {
+            $localSha = (& git -C $AppDir rev-parse HEAD 2>$null | Out-String).Trim()
+            $remoteSha = (& git -C $AppDir rev-parse "origin/$Branch" 2>$null | Out-String).Trim()
+            if ($remoteSha -and $localSha -ne $remoteSha) {
+                Write-ClientLog "Scaricamento nuovi commit ($($remoteSha.Substring(0, 7)))..."
+                & git -C $AppDir pull --ff-only origin $Branch
+                if ($LASTEXITCODE -ne 0) {
+                    throw "git pull --ff-only fallito sul Client."
+                }
+            } else {
+                Write-ClientLog "PaoloSoft Client e gia aggiornato."
+            }
+        } else {
+            Write-ClientLog "GitHub non raggiungibile al momento; avvio versione locale." "WARN"
+        }
+    }
+}
+
+Sync-RootClientLaunchers -CodeRoot $AppDir
+
+$ReqPath = Join-Path $AppDir "requirements-client.txt"
+if (-not (Test-Path $ReqPath)) {
+    $ReqPath = Join-Path $AppDir "requirements.txt"
+}
+if (Test-Path $ReqPath) {
+    $newHash = (Get-FileHash -Path $ReqPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stampFile = Join-Path $DataDir ".deps_hash"
+    $oldHash = if (Test-Path $stampFile) { (Get-Content -Path $stampFile -Raw -Encoding UTF8).Trim().ToLowerInvariant() } else { "" }
+    if ($newHash -ne $oldHash) {
+        Write-ClientLog "Aggiornamento pacchetti PyQt6/httpx da requirements.txt..."
+        & $VenvPython -m pip install -q -r $ReqPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "pip install Client fallito."
+        }
+        Write-Utf8NoBom -Path $stampFile -Content $newHash
+    }
+}
+
+if ($LaunchAfter -and (Test-Path $VenvPythonW) -and (Test-Path $MainPy)) {
+    Start-Process -FilePath $VenvPythonW -ArgumentList @("`"$MainPy`"") -WorkingDirectory $AppDir -PassThru | Out-Null
+}

@@ -1,0 +1,7 @@
+# Dipendenze Python di runtime per PaoloSoft Client (`PaoloTa-code/paolosoft-client`)
+# Thin Client Desktop PyQt6 + QWebEngineView 100% HTTP (ZERO DB/Firebird/Playwright/FastAPI).
+PyQt6==6.7.1
+PyQt6-WebEngine==6.7.0
+httpx>=0.27.0
+pydantic>=2.9.0
+lxml>=5.0.0

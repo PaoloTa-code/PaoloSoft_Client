@@ -1,0 +1,510 @@
+"""Adattatori pure-Python tra dominio Preventivi/Conferme e DTO HTTP Server (`features.quotes.remote_mapper`)."""
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from typing import Any, Optional
+
+from api_sdk.remote_catalogs import CatalogHttpCache, RemoteSystemSettingsDto
+from features.quotes.domain.document import Document
+from features.quotes.domain.enums import DiscountType, DocumentKind, PricingLogic, RateType
+from features.quotes.domain.interfaces import ConfigurationRepository
+from features.quotes.domain.line_items import (
+    AbstractSupplement,
+    MeetingRoomLineItem,
+    RoomLineItem,
+    SectionLineItem,
+)
+from features.quotes.domain.value_objects import (
+    Discount,
+    EndingSnapshot,
+    GuestName,
+    Language,
+    OfferValidity,
+    PartyComposition,
+    PaymentTermsSnapshot,
+    RatePlanSnapshot,
+    StayPeriod,
+)
+
+
+class RemoteConfigurationRepository(ConfigurationRepository):
+    """Adattatore `ConfigurationRepository` pure-Python basato su `/api/v1/settings/system` (`RemoteConfigurationRepository`).
+
+    Attributes:
+        _settings_dto (Optional[RemoteSystemSettingsDto]): Cache locale per l'istanza corrente.
+    """
+
+    def __init__(self, settings_dto: Optional[RemoteSystemSettingsDto] = None) -> None:
+        """Inizializza il repository configurazione remoto (`__init__`).
+
+        Args:
+            settings_dto (Optional[RemoteSystemSettingsDto]): DTO impostazioni precaricato opzionale.
+        """
+        self._settings_dto = settings_dto
+
+    def _get_settings(self) -> RemoteSystemSettingsDto:
+        """Restituisce il DTO impostazioni aggiornato dalla cache HTTP (`_get_settings`).
+
+        Returns:
+            RemoteSystemSettingsDto: Impostazioni globali dal Server.
+        """
+        if self._settings_dto is None:
+            self._settings_dto = CatalogHttpCache.get_system_settings()
+        return self._settings_dto
+
+    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        """Recupera un'impostazione di configurazione scalare o localizzata (`get_setting`).
+
+        Args:
+            key (str): Chiave impostazione (es. `'hotel_name'` o `'intro_text:IT'`).
+            default (Optional[str]): Valore predefinito se assente.
+
+        Returns:
+            Optional[str]: Valore risolto o `default`.
+        """
+        settings = self._get_settings()
+        if ":" in key:
+            field_name, lang_code = key.split(":", 1)
+            val = settings.get_localized(field_name, lang_code)
+            return val if val else default
+        if key in settings.raw or hasattr(settings, key):
+            val = getattr(settings, key)
+            return val if val is not None else default
+        return default
+
+
+def _parse_iso_date(raw: Any) -> Optional[date]:
+    """Converte stringa ISO `'YYYY-MM-DD'` in `date` (`_parse_iso_date`).
+
+    Args:
+        raw (Any): Valore da convertire.
+
+    Returns:
+        Optional[date]: Istanza `date` oppure `None`.
+    """
+    if isinstance(raw, date) and not isinstance(raw, datetime):
+        return raw
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return date.fromisoformat(raw.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_iso_time(raw: Any) -> Optional[time]:
+    """Converte stringa `'HH:MM[:SS]'` in `time` (`_parse_iso_time`).
+
+    Args:
+        raw (Any): Valore da convertire.
+
+    Returns:
+        Optional[time]: Istanza `time` oppure `None`.
+    """
+    if isinstance(raw, time):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return time.fromisoformat(raw.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def document_to_api_payload(doc: Document) -> dict[str, Any]:
+    """Serializza un `Document` di dominio nel payload JSON atteso da Server `/api/v1/quotes` (`document_to_api_payload`).
+
+    Args:
+        doc (Document): Entità di dominio preventivo o conferma.
+
+    Returns:
+        dict[str, Any]: Dizionario completo JSON-serializzabile.
+    """
+    return {
+        "id": doc.id,
+        "kind": doc.kind.value,
+        "hash_id": doc.hash_id or "",
+        "progressive_number": int(doc.progressive_number or 0),
+        "status_id": doc.status_id,
+        "language": doc.language.code if isinstance(doc.language, Language) else str(doc.language or "IT"),
+        "guest_name": {
+            "first_name": doc.guest_name.first_name,
+            "last_name": doc.guest_name.last_name,
+            "phone": doc.guest_name.phone,
+            "email": doc.guest_name.email,
+        },
+        "stay_period": {
+            "check_in": doc.stay_period.check_in.isoformat(),
+            "check_out": doc.stay_period.check_out.isoformat(),
+            "nights": doc.stay_period.nights,
+        },
+        "party_composition": {
+            "adults": doc.party_composition.adults,
+            "children": doc.party_composition.children,
+            "infants": doc.party_composition.infants,
+        },
+        "discount": {
+            "kind": doc.discount.kind.value,
+            "amount": float(doc.discount.amount or 0.0),
+            "reason": doc.discount.reason or "",
+        },
+        "rate_plan": {
+            "rate_plan_id": doc.rate_plan.rate_plan_id,
+            "name": doc.rate_plan.name,
+            "conditions": doc.rate_plan.conditions,
+        },
+        "payment_terms": {
+            "payment_method_id": doc.payment_terms.payment_method_id,
+            "instructions": doc.payment_terms.instructions,
+        },
+        "ending": {
+            "ending_id": doc.ending.ending_id,
+            "text": doc.ending.text,
+        },
+        "validity": (
+            {
+                "expiration_date": doc.validity.expiration_date.isoformat() if doc.validity.expiration_date else None,
+                "expiration_time": doc.validity.expiration_time.isoformat() if doc.validity.expiration_time else None,
+            }
+            if doc.validity is not None
+            else None
+        ),
+        "is_group": bool(doc.is_group),
+        "is_multi_option": bool(doc.is_multi_option),
+        "source_quote_hash": doc.source_quote_hash,
+        "caparra_amount": float(doc.caparra_amount or 0.0),
+        "guest_notes": doc.guest_notes or "",
+        "payment_link_url": doc.payment_link_url,
+        "payment_link_amount": doc.payment_link_amount,
+        "payment_link_reference": doc.payment_link_reference,
+        "dispatch_channel": doc.dispatch_channel,
+        "custom_preview_html": doc.custom_preview_html,
+        "rooms": [
+            {
+                "room_type_id": r.room_type_id,
+                "board_basis_id": r.board_basis_id,
+                "quantity": int(r.quantity),
+                "unit_price": float(r.unit_price),
+                "rate_type": r.rate_type.value,
+                "snapshot_room_name": r.snapshot_room_name,
+                "snapshot_room_description": r.snapshot_room_description,
+                "snapshot_board_name": r.snapshot_board_name,
+                "snapshot_board_description": r.snapshot_board_description,
+                "occupancy": {
+                    "adults": r.occupancy.adults,
+                    "children": r.occupancy.children,
+                    "infants": r.occupancy.infants,
+                },
+                "custom_stay": (
+                    {
+                        "check_in": r.custom_stay.check_in.isoformat(),
+                        "check_out": r.custom_stay.check_out.isoformat(),
+                    }
+                    if r.custom_stay is not None
+                    else None
+                ),
+                "rate_plan_id": r.rate_plan_id,
+                "snapshot_rate_plan_name": r.snapshot_rate_plan_name,
+                "snapshot_rate_plan_conditions": r.snapshot_rate_plan_conditions,
+                "stay_note": r.stay_note,
+                "cleaning_note": r.cleaning_note,
+                "meal_note": r.meal_note,
+            }
+            for r in doc.rooms
+        ],
+        "meetings": [
+            {
+                "meeting_room_id": m.meeting_room_id,
+                "quantity": int(m.quantity),
+                "net_rate": float(m.net_rate),
+                "vat_percentage": float(m.vat_percentage),
+                "snapshot_meeting_room_name": m.snapshot_meeting_room_name,
+                "duration_slot": m.duration_slot,
+                "layout": m.layout,
+                "occupancy_details": m.occupancy_details,
+                "meeting_date": m.meeting_date.isoformat() if m.meeting_date else None,
+                "snapshot_meeting_room_description": m.snapshot_meeting_room_description,
+                "max_occupancy": int(m.max_occupancy or 0),
+            }
+            for m in doc.meetings
+        ],
+        "supplements": [
+            {
+                "supplement_id": s.supplement_id,
+                "quantity": int(s.quantity),
+                "default_price": float(s.default_price),
+                "pricing_logic": s.pricing_logic.value,
+                "snapshot_supplement_name": s.snapshot_supplement_name,
+                "snapshot_supplement_description": s.snapshot_supplement_description,
+            }
+            for s in doc.supplements
+        ],
+        "sections": [
+            {
+                "section_id": sec.section_id,
+                "display_order": int(sec.display_order),
+                "snapshot_title": sec.snapshot_title,
+                "snapshot_content": sec.snapshot_content,
+                "internal_name": sec.internal_name,
+            }
+            for sec in doc.sections
+        ],
+    }
+
+
+def api_payload_to_document(payload: dict[str, Any]) -> Document:
+    """Ricostruisce l'entità di dominio `Document` dal JSON restituito da `GET /api/v1/quotes/{id}` (`api_payload_to_document`).
+
+    Args:
+        payload (dict[str, Any]): Dizionario documento JSON dal Server.
+
+    Returns:
+        Document: Istanza di dominio completa.
+    """
+    kind = DocumentKind(str(payload.get("kind") or "Q").strip().upper())
+    g_raw = payload.get("guest_name") or {}
+    stay_raw = payload.get("stay_period") or {}
+    ci = _parse_iso_date(stay_raw.get("check_in")) or date.today()
+    co = _parse_iso_date(stay_raw.get("check_out")) or date.fromordinal(ci.toordinal() + 1)
+    if co <= ci:
+        co = date.fromordinal(ci.toordinal() + 1)
+    party_raw = payload.get("party_composition") or {}
+    disc_raw = payload.get("discount") or {}
+    rp_raw = payload.get("rate_plan") or {}
+    pt_raw = payload.get("payment_terms") or {}
+    end_raw = payload.get("ending") or {}
+    val_raw = payload.get("validity")
+    validity = None
+    if isinstance(val_raw, dict) and (val_raw.get("expiration_date") or val_raw.get("expiration_time")):
+        validity = OfferValidity(
+            expiration_date=_parse_iso_date(val_raw.get("expiration_date")),
+            expiration_time=_parse_iso_time(val_raw.get("expiration_time")),
+        )
+
+    rooms: list[RoomLineItem] = []
+    for rr in payload.get("rooms") or []:
+        occ = rr.get("occupancy") or {}
+        cs_raw = rr.get("custom_stay")
+        cs_period = None
+        if isinstance(cs_raw, dict):
+            r_ci = _parse_iso_date(cs_raw.get("check_in"))
+            r_co = _parse_iso_date(cs_raw.get("check_out"))
+            if r_ci and r_co and r_co > r_ci:
+                cs_period = StayPeriod(r_ci, r_co)
+        rooms.append(
+            RoomLineItem(
+                room_type_id=rr.get("room_type_id"),
+                board_basis_id=rr.get("board_basis_id"),
+                quantity=max(1, int(rr.get("quantity") or 1)),
+                unit_price=max(0.0, float(rr.get("unit_price") or 0.0)),
+                rate_type=RateType(str(rr.get("rate_type") or "PER_STAY")),
+                snapshot_room_name=str(rr.get("snapshot_room_name") or ""),
+                snapshot_room_description=str(rr.get("snapshot_room_description") or ""),
+                snapshot_board_name=str(rr.get("snapshot_board_name") or ""),
+                snapshot_board_description=str(rr.get("snapshot_board_description") or ""),
+                occupancy=PartyComposition(
+                    adults=int(occ.get("adults", 2)),
+                    children=int(occ.get("children", 0)),
+                    infants=int(occ.get("infants", 0)),
+                ),
+                custom_stay=cs_period,
+                rate_plan_id=rr.get("rate_plan_id"),
+                snapshot_rate_plan_name=str(rr.get("snapshot_rate_plan_name") or ""),
+                snapshot_rate_plan_conditions=str(rr.get("snapshot_rate_plan_conditions") or ""),
+                stay_note=str(rr.get("stay_note") or ""),
+                cleaning_note=str(rr.get("cleaning_note") or ""),
+                meal_note=str(rr.get("meal_note") or ""),
+            )
+        )
+
+    meetings: list[MeetingRoomLineItem] = [
+        MeetingRoomLineItem(
+            meeting_room_id=mr.get("meeting_room_id"),
+            quantity=max(1, int(mr.get("quantity") or 1)),
+            net_rate=max(0.0, float(mr.get("net_rate") or 0.0)),
+            vat_percentage=max(0.0, float(mr.get("vat_percentage", 22.0))),
+            snapshot_meeting_room_name=str(mr.get("snapshot_meeting_room_name") or ""),
+            duration_slot=str(mr.get("duration_slot") or ""),
+            layout=str(mr.get("layout") or ""),
+            occupancy_details=str(mr.get("occupancy_details") or ""),
+            meeting_date=_parse_iso_date(mr.get("meeting_date")),
+            snapshot_meeting_room_description=str(mr.get("snapshot_meeting_room_description") or ""),
+            max_occupancy=max(0, int(mr.get("max_occupancy") or 0)),
+        )
+        for mr in payload.get("meetings") or []
+    ]
+
+    supplements = [
+        AbstractSupplement.create(
+            supplement_id=sr.get("supplement_id"),
+            quantity=max(1, int(sr.get("quantity") or 1)),
+            default_price=max(0.0, float(sr.get("default_price") or 0.0)),
+            pricing_logic=PricingLogic(str(sr.get("pricing_logic") or "PER_STAY")),
+            snapshot_supplement_name=str(sr.get("snapshot_supplement_name") or ""),
+            snapshot_supplement_description=str(sr.get("snapshot_supplement_description") or ""),
+        )
+        for sr in payload.get("supplements") or []
+    ]
+
+    sections = [
+        SectionLineItem(
+            section_id=int(sec.get("section_id") or 0),
+            display_order=int(sec["display_order"]) if sec.get("display_order") is not None else idx,
+            snapshot_title=str(sec.get("snapshot_title") or ""),
+            snapshot_content=str(sec.get("snapshot_content") or ""),
+            internal_name=str(sec.get("internal_name") or ""),
+        )
+        for idx, sec in enumerate(payload.get("sections") or [])
+    ]
+
+    return Document(
+        id=payload.get("id"),
+        kind=kind,
+        hash_id=str(payload.get("hash_id") or ""),
+        progressive_number=int(payload.get("progressive_number") or 0),
+        status_id=payload.get("status_id"),
+        language=Language(str(payload.get("language") or "IT").strip().upper()),
+        guest_name=GuestName(
+            first_name=str(g_raw.get("first_name") or "Ospite"),
+            last_name=str(g_raw.get("last_name") or "-"),
+            phone=str(g_raw.get("phone") or ""),
+            email=str(g_raw.get("email") or ""),
+        ),
+        stay_period=StayPeriod(ci, co),
+        party_composition=PartyComposition(
+            adults=int(party_raw.get("adults", 2)),
+            children=int(party_raw.get("children", 0)),
+            infants=int(party_raw.get("infants", 0)),
+        ),
+        rooms=rooms,
+        meetings=meetings,
+        supplements=supplements,
+        sections=sections,
+        discount=Discount(
+            kind=DiscountType(str(disc_raw.get("kind") or DiscountType.NONE.value)),
+            amount=float(disc_raw.get("amount") or 0.0),
+            reason=str(disc_raw.get("reason") or ""),
+        ),
+        rate_plan=RatePlanSnapshot(
+            rate_plan_id=rp_raw.get("rate_plan_id"),
+            name=str(rp_raw.get("name") or ""),
+            conditions=str(rp_raw.get("conditions") or ""),
+        ),
+        payment_terms=PaymentTermsSnapshot(
+            payment_method_id=pt_raw.get("payment_method_id"),
+            instructions=str(pt_raw.get("instructions") or ""),
+        ),
+        ending=EndingSnapshot(
+            ending_id=end_raw.get("ending_id"),
+            text=str(end_raw.get("text") or ""),
+        ),
+        validity=validity,
+        is_group=bool(payload.get("is_group", False)),
+        is_multi_option=bool(payload.get("is_multi_option", False)),
+        source_quote_hash=payload.get("source_quote_hash"),
+        caparra_amount=max(0.0, float(payload.get("caparra_amount") or 0.0)),
+        guest_notes=str(payload.get("guest_notes") or ""),
+        payment_link_url=payload.get("payment_link_url"),
+        payment_link_amount=payload.get("payment_link_amount"),
+        payment_link_reference=payload.get("payment_link_reference"),
+        dispatch_channel=payload.get("dispatch_channel"),
+        custom_preview_html=payload.get("custom_preview_html"),
+    )
+
+
+def build_thin_client_pms_reservation_request(
+    doc_payload: dict[str, Any],
+    *,
+    settings: Optional[Any] = None,
+    payment_status_summary: Optional[str] = None,
+    sdk: Optional[Any] = None,
+) -> Any:
+    """Costruisce `PmsReservationRequest` completo sul Thin Client includendo cataloghi, verifica Teya e conversione opzione (`build_thin_client_pms_reservation_request`).
+
+    Args:
+        doc_payload (dict[str, Any]): Payload JSON del documento restituito da `GET /api/v1/quotes/{id}`.
+        settings (Optional[Any]): Eventuale `RemoteSystemSettingsDto` già caricato.
+        payment_status_summary (Optional[str]): Eventuale riepilogo testuale stato incasso dalla UI.
+        sdk (Optional[Any]): Eventuale istanza `PaoloSoftApiClient` aperta da riutilizzare.
+
+    Returns:
+        Any: Istanza `PmsReservationRequest` pronta per `PmsInsertDialog` e `/api/v1/pms/reservations`.
+    """
+    from api_sdk.client import PaoloSoftApiClient
+    from features.quotes.domain.pms import (
+        build_pms_reservation_request_from_domain,
+        extract_pms_numeric_code,
+    )
+    from services.contracts.payments import get_payment_gateway_display_name, get_payment_verification
+
+    saved_doc = api_payload_to_document(doc_payload)
+    sys_settings = settings if settings is not None else CatalogHttpCache.get_system_settings()
+    catalog_items_by_type: dict[str, dict[int, Any]] = {}
+    for cat_key in ("room_types", "board_bases", "rate_plans"):
+        items = CatalogHttpCache.get_items(cat_key)
+        catalog_items_by_type[cat_key] = {int(i.id): i for i in items if getattr(i, "id", None) is not None}
+
+    verification_record = get_payment_verification(
+        document_hash=saved_doc.hash_id or None,
+        payment_url=saved_doc.payment_link_url or None,
+    )
+
+    existing_pms_code: Optional[str] = None
+    convert_existing = False
+    if saved_doc.kind == DocumentKind.CONFIRMATION and saved_doc.source_quote_hash:
+        own_sdk = sdk is None
+        client = sdk if sdk is not None else PaoloSoftApiClient.from_active_config()
+        try:
+            try:
+                src_quote = client.core.get_quote_by_hash(saved_doc.source_quote_hash)
+                if isinstance(src_quote, dict) and src_quote.get("pms_inserted_at"):
+                    matched = extract_pms_numeric_code(src_quote.get("pms_insertion_notes"))
+                    if matched:
+                        existing_pms_code = matched
+                        convert_existing = True
+            except Exception:
+                pass
+            if not existing_pms_code:
+                try:
+                    opts = client.core.list_option_expirations(only_expired=False)
+                    for opt in opts:
+                        if isinstance(opt, dict) and opt.get("document_hash") == saved_doc.source_quote_hash:
+                            code = str(opt.get("pms_code") or "").strip()
+                            if code:
+                                existing_pms_code = code
+                                convert_existing = True
+                                break
+                except Exception:
+                    pass
+        finally:
+            if own_sdk:
+                client.close()
+
+    gw_provider = getattr(sys_settings, "payment_gateway_provider", None) or "teya"
+    gw_name = get_payment_gateway_display_name(gw_provider)
+    return build_pms_reservation_request_from_domain(
+        saved_doc,
+        catalog_items_by_type=catalog_items_by_type,
+        reservation_note_template=getattr(sys_settings, "pms_reservation_note_template", None) or "",
+        quote_note_template=getattr(sys_settings, "pms_quote_note_template", None) or "",
+        option_release_note_template=getattr(sys_settings, "pms_option_release_note_template", None) or "",
+        stay_note_template=getattr(sys_settings, "pms_stay_note_template", None) or "",
+        cleaning_note_template=getattr(sys_settings, "pms_cleaning_note_template", None) or "",
+        meal_note_template=getattr(sys_settings, "pms_meal_note_template", None) or "",
+        payment_gateway_name=gw_name,
+        verification_record=verification_record,
+        payment_status_summary=payment_status_summary,
+        is_group=bool(saved_doc.is_group),
+        existing_pms_code=existing_pms_code,
+        convert_existing_option=convert_existing,
+    )
+
+
+__all__ = [
+    "RemoteConfigurationRepository",
+    "api_payload_to_document",
+    "build_thin_client_pms_reservation_request",
+    "document_to_api_payload",
+]

@@ -1,0 +1,9 @@
+{
+  "server_url": "http://127.0.0.1:27400",
+  "api_token": "",
+  "profile_name": "Server Principale",
+  "hotel_name": "",
+  "auto_update": true,
+  "ui_language": "it",
+  "verify_tls": true
+}

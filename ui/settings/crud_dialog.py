@@ -1,0 +1,435 @@
+"""Modulo `ui/settings/crud_dialog.py` dedicato a catalogo CRUD finestra di dialogo (del pannello Impostazioni dell'interfaccia PyQt6)."""
+from __future__ import annotations
+from core.exceptions import CrudValidationError
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QDialog,
+    QVBoxLayout,
+    QWidget,
+    QFormLayout,
+    QLineEdit,
+    QMessageBox,
+    QTabWidget,
+    QDialogButtonBox,
+    QTextEdit,
+    QComboBox,
+    QCheckBox,
+    QSpinBox,
+    QDoubleSpinBox,
+    QGroupBox,
+)
+from api_sdk.remote_catalogs import (
+    extract_item_translations,
+    is_supported_language_model,
+    is_translatable_item,
+    is_translatable_model,
+)
+from .common import _get_supported_languages
+from .registry import SettingsPageRegistry
+
+
+class CrudDialog(QDialog):
+    """Finestra di dialogo modale PyQt6 `CrudDialog` per la gestione di catalogo CRUD finestra di dialogo (del pannello Impostazioni dell'interfaccia PyQt6).
+
+    Attributes:
+        LABEL_OVERRIDES: Parametro relativo a etichetta sovrascritture (`LABEL_OVERRIDES`).
+        MULTILINE_FIELDS: Parametro relativo a multiline campi (`MULTILINE_FIELDS`).
+        model_class: Parametro relativo a modello classe (`model_class`).
+        columns: Parametro relativo a colonne (`columns`).
+        item: Elemento singolo della collezione in elaborazione.
+        _crud_hook: Parametro relativo a catalogo CRUD hook (`_crud_hook`).
+        layout: Parametro relativo a allestimento / layout (`layout`).
+        inputs (dict[str, QWidget]): Parametro relativo a campi di input (`inputs`).
+        translation_inputs (dict[tuple[str, str], QWidget]): Parametro relativo a traduzione campi di input (`translation_inputs`).
+        buttons: Parametro relativo a pulsanti (`buttons`).
+        common_group: Parametro relativo a comune gruppo (`common_group`).
+        trans_group: Parametro relativo a trans gruppo (`trans_group`).
+    """
+    LABEL_OVERRIDES = {
+        "is_default": "Lingua Predefinita (Default Language)",
+        "is_default_quote": "Stato Predefinito Preventivo (Default Quote Status)",
+        "is_default_confirmation": "Stato Predefinito Conferma (Default Confirm Status)",
+        "is_default_on": "Attivo di default per Preventivi (Quote)",
+        "is_default_group": "Attivo di default per Preventivi Gruppi (Group Quote)",
+        "is_default_confirmation_sec": "Attivo di default per Conferme (Confirm)",
+        "is_default_group_confirmation": "Attivo di default per Conferme Gruppi (Group Confirm)",
+        "document_type": "Tipo Documento (Q/C):",
+        "sort_order": "Numero Ordine (Sort Order):",
+        "code": "Codice Lingua (es. IT, EN, DE, FR):",
+        "internal_name": "Nome Identificativo Sezione:",
+        "default_price": "Prezzo Predefinito (€):",
+        "default_net_rate": "Tariffa Netta Predefinita (€):",
+        "max_occupancy": "Occupazione Massima (pax):",
+        "pricing_logic": "Logica Prezzo:",
+        "name": "Nome / Name:",
+        "title": "Titolo Sezione / Section Title:",
+        "description": "Descrizione / Features:",
+        "conditions_text": "Condizioni / Conditions:",
+        "instructions_text": "Istruzioni di Pagamento (Preventivo / Quote):",
+        "confirmation_text": "Istruzioni di Pagamento (Conferma / Confirm):",
+        "content_text": "Testo Contenuto / Content Text:",
+        "text": "Testo di Chiusura / Closing Text:",
+    }
+
+    MULTILINE_FIELDS = {
+        "description",
+        "conditions_text",
+        "instructions_text",
+        "confirmation_text",
+        "content_text",
+        "text",
+    }
+
+    def __init__(self, model_class, columns, item=None, parent=None):
+        """Inizializza una nuova istanza di `CrudDialog` configurando lo stato interno e le dipendenze.
+
+        Args:
+            model_class: Parametro relativo a modello classe (`model_class`).
+            columns: Parametro relativo a colonne (`columns`).
+            item: Elemento singolo della collezione in elaborazione.
+            parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
+        """
+        super().__init__(parent)
+        self.model_class = model_class
+        self.columns = columns
+        self.item = item
+        self._crud_hook = SettingsPageRegistry.get_crud_hook(model_class)
+        self.setWindowTitle(f"{'Modifica / Edit' if item else 'Aggiungi / Add'} {model_class.__name__}")
+        self.setMinimumWidth(620)
+
+        self.layout = QVBoxLayout()
+        self.layout.setSpacing(12)
+        self.layout.setContentsMargins(16, 16, 16, 16)
+        self.inputs: dict[str, QWidget] = {}
+        self.translation_inputs: dict[tuple[str, str], QWidget] = {}
+
+        is_translatable = is_translatable_model(model_class)
+        translatable_set = (
+            set(getattr(model_class, "TRANSLATABLE_FIELDS", ())) if is_translatable else set()
+        )
+
+        common_cols = []
+        translatable_cols = []
+        for col in self.columns:
+            if col == "id":
+                continue
+            base_col = col.split(":", 1)[0] if ":" in col else col
+            if is_translatable and base_col in translatable_set:
+                if base_col not in translatable_cols:
+                    translatable_cols.append(base_col)
+            else:
+                if base_col not in common_cols:
+                    common_cols.append(base_col)
+        if is_translatable:
+            for tf in model_class.TRANSLATABLE_FIELDS:
+                if tf not in translatable_cols:
+                    translatable_cols.append(tf)
+
+        def create_common_input(col: str) -> QWidget:
+            """Costruisce e restituisce comune input (`create_common_input`) di `CrudDialog`.
+
+            Args:
+                col (str): Parametro relativo a colonna (`col`).
+
+            Returns:
+                QWidget: Istanza di `QWidget` risultante dall'esecuzione.
+            """
+            if col in (
+                "is_default",
+                "is_default_quote",
+                "is_default_confirmation",
+                "is_default_on",
+                "is_default_group",
+                "is_default_group_confirmation",
+            ):
+                inp = QCheckBox()
+                if item:
+                    inp.setChecked(bool(getattr(item, col, False)))
+            elif col == "document_type":
+                inp = QComboBox()
+                inp.addItem("Preventivo / Quote (Q)", "Q")
+                inp.addItem("Conferma / Confirmation (C)", "C")
+                if item:
+                    val = getattr(item, col, None)
+                    if val is not None:
+                        idx = inp.findData(val)
+                        if idx < 0:
+                            idx = inp.findText(str(val))
+                        if idx >= 0:
+                            inp.setCurrentIndex(idx)
+            elif "logic" in col or "type" in col:
+                inp = QComboBox()
+                if "logic" in col:
+                    inp.addItems(["PER_DAY", "PER_NIGHT", "PER_STAY", "PER_PERSON", "PER_UNIT"])
+                if item:
+                    val = getattr(item, col, None)
+                    if val is not None:
+                        idx = inp.findText(val.name if hasattr(val, "name") else str(val))
+                        if idx >= 0:
+                            inp.setCurrentIndex(idx)
+            elif "order" in col or "occupancy" in col:
+                inp = QSpinBox()
+                inp.setMaximum(9999)
+                if item:
+                    val = getattr(item, col, 0)
+                    inp.setValue(int(val) if val is not None else 0)
+            elif "price" in col or "amount" in col or "rate" in col:
+                inp = QDoubleSpinBox()
+                inp.setMaximum(1000000.0)
+                inp.setDecimals(2)
+                inp.setSuffix(" €")
+                inp.setText = lambda t, w=inp: w.setValue(float(t) if t else 0.0)
+                if item:
+                    val = getattr(item, col, 0.0)
+                    inp.setValue(float(val) if val is not None else 0.0)
+            else:
+                inp = QLineEdit()
+                if item and hasattr(item, col):
+                    val = getattr(item, col)
+                    if val is not None:
+                        inp.setText(str(val))
+                    if (
+                        self._crud_hook
+                        and col in self._crud_hook.protected_readonly_fields
+                    ):
+                        protected_vals, tip = self._crud_hook.protected_readonly_fields[col]
+                        if val in protected_vals:
+                            inp.setReadOnly(True)
+                            inp.setToolTip(self.tr(tip))
+                    elif (
+                        col == "code"
+                        and is_supported_language_model(model_class)
+                        and str(val or "").strip().upper() == "IT"
+                    ):
+                        inp.setReadOnly(True)
+                        inp.setToolTip(
+                            self.tr("Il codice lingua di sistema 'IT' è protetto e non modificabile.")
+                        )
+            return inp
+
+        def create_translatable_input(field_name: str, lang_code: str) -> QWidget:
+            """Costruisce e restituisce traducibile input (`create_translatable_input`) di `CrudDialog`.
+
+            Args:
+                field_name (str): Stringa o testo per campo nome (`field_name`).
+                lang_code (str): Codice ISO della lingua (es. `'it'` o `'en'`).
+
+            Returns:
+                QWidget: Istanza di `QWidget` risultante dall'esecuzione.
+            """
+            raw_val = (
+                item.get_raw_localized(field_name, lang_code)
+                if item and is_translatable_item(item)
+                else ""
+            )
+            if field_name in self.MULTILINE_FIELDS:
+                inp = QTextEdit()
+                inp.setMinimumHeight(90 if field_name == "description" else 140)
+                inp.setPlainText(raw_val)
+            else:
+                inp = QLineEdit()
+                inp.setText(raw_val)
+            return inp
+
+        if common_cols:
+            self.common_group = QGroupBox(self.tr("Parametri & Opzioni Operative"))
+            self.common_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
+            common_form = QFormLayout(self.common_group)
+            common_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+            common_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            common_form.setHorizontalSpacing(16)
+            common_form.setVerticalSpacing(8)
+            for col in common_cols:
+                inp = create_common_input(col)
+                self.inputs[col] = inp
+                row_label = self.LABEL_OVERRIDES.get(col, col.replace("_", " ").title() + ":")
+                if self._crud_hook and col in self._crud_hook.label_overrides:
+                    override_key = self._crud_hook.label_overrides[col]
+                    row_label = self.LABEL_OVERRIDES.get(override_key, row_label)
+                common_form.addRow(row_label, inp)
+            self.layout.addWidget(self.common_group)
+
+        if translatable_cols:
+            self.trans_group = QGroupBox(self.tr("Testi & Traduzioni (Localizzazione)"))
+            self.trans_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
+            trans_layout = QVBoxLayout(self.trans_group)
+            trans_layout.setContentsMargins(10, 12, 10, 10)
+
+            self.lang_tabs = QTabWidget()
+            for lang_code, lang_name in _get_supported_languages():
+                lang_widget = QWidget()
+                lang_form = QFormLayout()
+                lang_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+                lang_form.setFormAlignment(
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+                )
+                lang_form.setHorizontalSpacing(16)
+                lang_form.setVerticalSpacing(8)
+                for field_name in translatable_cols:
+                    inp = create_translatable_input(field_name, lang_code)
+                    self.translation_inputs[(field_name, lang_code)] = inp
+                    self.inputs[f"{field_name}:{lang_code}"] = inp
+                    if lang_code == "IT" and field_name not in self.inputs:
+                        self.inputs[field_name] = inp
+                    row_label = self.LABEL_OVERRIDES.get(
+                        field_name, field_name.replace("_", " ").title() + ":"
+                    )
+                    lang_form.addRow(row_label, inp)
+                lang_widget.setLayout(lang_form)
+                self.lang_tabs.addTab(lang_widget, f"{lang_name} ({lang_code})")
+            trans_layout.addWidget(self.lang_tabs)
+            self.layout.addWidget(self.trans_group)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.validate_and_accept)
+        self.buttons.rejected.connect(self.reject)
+
+        self.layout.addWidget(self.buttons)
+        self.setLayout(self.layout)
+
+    def validate_and_accept(self):
+        """Verifica e valida e accept (`validate_and_accept`) di `CrudDialog`.
+
+        Raises:
+            CrudValidationError: Se si verifica una condizione di errore gestita da `CrudValidationError`.
+        """
+        name_inp = self.inputs.get("name:IT") or self.inputs.get("name")
+        if isinstance(name_inp, QLineEdit):
+            name_val = name_inp.text().strip()
+            if not name_val:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Validation Error"),
+                    self.tr("The 'Name' field is required and cannot be empty."),
+                )
+                name_inp.setFocus()
+                return
+
+        if "internal_name" in self.inputs:
+            int_val = self.inputs["internal_name"].text().strip()
+            if not int_val:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Validation Error"),
+                    self.tr("The 'Section Name' field is required and cannot be empty."),
+                )
+                self.inputs["internal_name"].setFocus()
+                return
+
+        if is_supported_language_model(self.model_class):
+            code_inp = self.inputs.get("code")
+            if isinstance(code_inp, QLineEdit):
+                code_val = code_inp.text().strip().upper()
+                if not (code_val.isalpha() and code_val.isascii() and 2 <= len(code_val) <= 5):
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Validation Error"),
+                        self.tr("Il codice lingua deve contenere da 2 a 5 lettere ASCII (es. IT, EN, DE, FR)."),
+                    )
+                    code_inp.setFocus()
+                    return
+            is_def_inp = self.inputs.get("is_default")
+            if (
+                self.item is not None
+                and bool(getattr(self.item, "is_default", False))
+                and isinstance(is_def_inp, QCheckBox)
+                and not is_def_inp.isChecked()
+            ):
+                QMessageBox.warning(
+                    self,
+                    self.tr("Validation Error"),
+                    self.tr(
+                        "Deve esistere sempre una lingua predefinita.\n"
+                        "Imposta un'altra lingua come predefinita per sostituirla."
+                    ),
+                )
+                is_def_inp.setChecked(True)
+                return
+
+        for col, inp in self.inputs.items():
+            if isinstance(inp, QLineEdit) and ("price" in col or "amount" in col or "rate" in col):
+                raw = inp.text().strip().replace(",", ".")
+                if raw:
+                    try:
+                        val = float(raw)
+                        if val < 0:
+                            raise CrudValidationError("Negative numbers not allowed.")
+                    except ValueError:
+                        label = self.LABEL_OVERRIDES.get(col, col)
+                        QMessageBox.warning(
+                            self,
+                            self.tr("Invalid Input"),
+                            self.tr(
+                                "The field '{field}' must be a valid non-negative number.\nProvided: '{val}'"
+                            ).format(field=label, val=inp.text()),
+                        )
+                        inp.setFocus()
+                        inp.selectAll()
+                        return
+
+        self.accept()
+
+    def get_data(self):
+        """Recupera e restituisce dati (`get_data`) di `CrudDialog`.
+
+        Returns:
+            Istanza di `Any` risultante dall'esecuzione.
+        """
+        data = {}
+        trans_widget_ids = {id(w) for w in self.translation_inputs.values()}
+        for col, inp in self.inputs.items():
+            if id(inp) in trans_widget_ids:
+                continue
+            if isinstance(inp, QCheckBox):
+                data[col] = inp.isChecked()
+            elif isinstance(inp, QComboBox):
+                enum_cls = self._crud_hook.enum_fields.get(col) if self._crud_hook else None
+                if enum_cls is not None:
+                    data[col] = enum_cls[inp.currentText()]
+                elif col == "document_type":
+                    data[col] = inp.currentData() or inp.currentText()
+                else:
+                    data[col] = inp.currentData() or inp.currentText()
+            elif isinstance(inp, QTextEdit):
+                data[col] = inp.toPlainText()
+            elif isinstance(inp, (QSpinBox, QDoubleSpinBox)):
+                data[col] = inp.value()
+            else:
+                val = inp.text().strip()
+                if col == "code":
+                    val = val.upper()
+                if "price" in col or "amount" in col or "rate" in col:
+                    try:
+                        data[col] = float(val.replace(",", ".")) if val else 0.0
+                    except ValueError:
+                        data[col] = 0.0
+                elif "occupancy" in col:
+                    try:
+                        data[col] = int(val) if val else 0
+                    except ValueError:
+                        data[col] = 0
+                else:
+                    data[col] = val
+
+        if self.translation_inputs:
+            translations: dict[str, dict[str, str]] = {}
+            if self.item and is_translatable_item(self.item):
+                translations = extract_item_translations(self.item)
+            for (field_name, lang_code), inp in self.translation_inputs.items():
+                if isinstance(inp, QTextEdit):
+                    txt_val = inp.toPlainText()
+                elif isinstance(inp, QLineEdit):
+                    txt_val = inp.text().strip()
+                else:
+                    txt_val = ""
+                bucket = translations.get(field_name)
+                if not isinstance(bucket, dict):
+                    bucket = {}
+                bucket[lang_code] = txt_val
+                translations[field_name] = bucket
+            data["translations"] = translations
+
+        return data

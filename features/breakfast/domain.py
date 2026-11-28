@@ -1,0 +1,1121 @@
+"""Modulo `features/breakfast/domain.py` dedicato a dominio (del modulo Report Colazioni)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+import hashlib
+import json
+import re
+from typing import Any, List, Optional
+
+
+
+def normalize_breakfast_room_key(room_number: Any) -> str:
+    """Normalizza e trasforma colazioni camera chiave (`normalize_breakfast_room_key`) (del modulo Report Colazioni).
+
+    Args:
+        room_number (Any): Parametro relativo a camera numero (`room_number`).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    s = str(room_number or "").strip()
+    if not s:
+        return ""
+    if s.isdigit():
+        return str(int(s))
+    if re.fullmatch(r"\d+\.0+", s):
+        return str(int(float(s)))
+    return s.upper()
+
+
+def compute_breakfast_weekly_fingerprint(sunday_date: date, stats: dict[str, Any]) -> str:
+    """Calcola colazioni settimanale fingerprint (`compute_breakfast_weekly_fingerprint`) (del modulo Report Colazioni).
+
+    Args:
+        sunday_date (date): Data della domenica di chiusura della settimana colazioni.
+        stats (dict[str, Any]): Parametro relativo a statistiche (`stats`).
+
+    Returns:
+        str: Stringa formattata o percorso risultante dall'elaborazione.
+    """
+    payload = {
+        "sunday_date": sunday_date.isoformat(),
+        "week_total_pax": int((stats or {}).get("week_total_pax") or 0),
+        "week_total_cost": round(float((stats or {}).get("week_total_cost") or 0.0), 2),
+        "days": (stats or {}).get("days") or (stats or {}).get("daily_totals") or {},
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def compute_guest_age(birth_date: Optional[date], target_date: Optional[date] = None) -> Optional[int]:
+    """Calcola ospite età (`compute_guest_age`) (del modulo Report Colazioni).
+
+    Args:
+        birth_date (Optional[date]): Data o timestamp di riferimento per birth data (`birth_date`).
+        target_date (Optional[date]): Data o timestamp di riferimento per destinazione / target data (`target_date`).
+
+    Returns:
+        Optional[int]: Valore numerico o monetario calcolato.
+    """
+    if not birth_date:
+        return None
+    ref = target_date or date.today()
+    if birth_date > ref:
+        return 0
+    years = ref.year - birth_date.year
+    if (ref.month, ref.day) < (birth_date.month, birth_date.day):
+        years -= 1
+    return max(0, years)
+
+
+@dataclass
+class BreakfastGuestItem:
+    """Classe `BreakfastGuestItem` che rappresenta e gestisce colazioni ospite elemento (del modulo Report Colazioni).
+
+    Attributes:
+        name (str): Parametro relativo a nome (`name`).
+        birth_date (Optional[date]): Data o timestamp di riferimento per birth data (`birth_date`).
+        age (Optional[int]): Parametro relativo a età (`age`).
+        category (str): Parametro relativo a categoria (`category`).
+    """
+
+    name: str
+    birth_date: Optional[date] = None
+    age: Optional[int] = None
+    category: str = "ADULT"  # "ADULT", "CHILD", "INFANT"
+
+
+@dataclass
+class BreakfastRoomItem:
+    """Classe `BreakfastRoomItem` che rappresenta e gestisce colazioni camera elemento (del modulo Report Colazioni).
+
+    Attributes:
+        room_number (str): Parametro relativo a camera numero (`room_number`).
+        reservation_id (str): ID interno GraphQL della prenotazione su TeamSystem Hospitality PMS.
+        reservation_code (str): Stringa o testo per prenotazione codice (`reservation_code`).
+        booker_name (str): Stringa o testo per booker nome (`booker_name`).
+        guest_names (str): Parametro relativo a ospite nomi (`guest_names`).
+        board_name (str): Stringa o testo per trattamento nome (`board_name`).
+        has_breakfast_included (bool): Flag booleano di controllo per presenza di colazioni included (`has_breakfast_included`).
+        check_in_date (Optional[date]): Data o timestamp di riferimento per verifica in data (`check_in_date`).
+        check_out_date (Optional[date]): Data o timestamp di riferimento per verifica output data (`check_out_date`).
+        is_in_house (bool): Flag booleano di controllo per verifica in house (`is_in_house`).
+        adults_normal (int): Parametro relativo a adulti ordinario (`adults_normal`).
+        children_normal (int): Parametro relativo a bambini ordinario (`children_normal`).
+    """
+
+    room_number: str
+    reservation_id: str
+    reservation_code: str
+    booker_name: str
+    guest_names: str
+    board_name: str
+    has_breakfast_included: bool
+    check_in_date: Optional[date] = None
+    check_out_date: Optional[date] = None
+    is_in_house: bool = True  # True if already checked in, False if arriving today (pending check-in)
+
+    # Editable breakfast quantities
+    adults_normal: int = 0
+    children_normal: int = 0
+    box_count: int = 0
+    free_count: int = 0
+    infants_count: int = 0  # Informative only (<= 3 years old, 0€, excluded from paying pax)
+    room_service: bool = False  # Service supplement (requires active breakfast; never standalone on Room Only)
+    room_service_price_override: Optional[float] = None  # Per-room custom R.S. fee (None = report/default tariff)
+
+    # Actual room occupants (for PDF Pax column display, e.g. Room Only 2A)
+    room_pax_adults: int = 0
+    room_pax_children: int = 0
+
+    # Additional metadata / notes
+    meal_note: str = ""
+    guests: List[BreakfastGuestItem] = field(default_factory=list)
+    has_checked_out_early: bool = False  # True if guest checked out before 05:00 (e.g. kept for BOX)
+
+    @property
+    def total_pax_breakfast(self) -> int:
+        """Esegue l'operazione di totale ospiti (pax) colazioni (`total_pax_breakfast`) di `BreakfastRoomItem`.
+
+        Returns:
+            int: Valore numerico o monetario calcolato.
+        """
+        return self.adults_normal + self.children_normal + self.box_count + self.free_count
+
+    @property
+    def has_active_breakfast(self) -> bool:
+        """Verifica la condizione relativa a attivo colazioni (`has_active_breakfast`) di `BreakfastRoomItem`.
+
+        Returns:
+            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+        """
+        return self.total_pax_breakfast > 0
+
+    @property
+    def has_active_room_service(self) -> bool:
+        """Verifica la condizione relativa a attivo camera servizio (`has_active_room_service`) di `BreakfastRoomItem`.
+
+        Returns:
+            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+        """
+        return bool(self.room_service and self.has_active_breakfast)
+
+    def effective_room_service_cost(self, room_service_price: float = 20.0) -> float:
+        """Esegue l'operazione di effettivo camera servizio cost (`effective_room_service_cost`) di `BreakfastRoomItem`.
+
+        Args:
+            room_service_price (float): Tariffa unitaria applicata per il supplemento Room Service.
+
+        Returns:
+            float: Valore numerico o monetario calcolato.
+        """
+        if not self.has_active_room_service:
+            return 0.0
+        unit = (
+            self.room_service_price_override
+            if self.room_service_price_override is not None
+            else room_service_price
+        )
+        return round(max(0.0, float(unit)), 2)
+
+    def breakfast_only_cost(
+        self,
+        adult_price: float = 12.0,
+        child_price: float = 6.0,
+        box_price: float = 6.0,
+    ) -> float:
+        """Esegue l'operazione di colazioni esclusivamente cost (`breakfast_only_cost`) di `BreakfastRoomItem`.
+
+        Args:
+            adult_price (float): Tariffa giornaliera colazione applicata per ciascun ospite adulto.
+            child_price (float): Tariffa giornaliera colazione applicata per ciascun bambino.
+            box_price (float): Tariffa unitaria applicata per ciascun Breakfast Box (cestino colazione).
+
+        Returns:
+            float: Valore numerico o monetario calcolato.
+        """
+        cost = (
+            float(self.adults_normal) * float(adult_price)
+            + float(self.children_normal) * float(child_price)
+            + float(self.box_count) * float(box_price)
+        )
+        return round(cost, 2)
+
+    def breakfast_allocation_label(self) -> str:
+        """Esegue l'operazione di colazioni allocazione etichetta (`breakfast_allocation_label`) di `BreakfastRoomItem`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        parts: list[str] = []
+        if self.adults_normal > 0:
+            parts.append(f"{self.adults_normal}A")
+        if self.children_normal > 0:
+            parts.append(f"{self.children_normal}B")
+        if self.box_count > 0:
+            parts.append(f"{self.box_count} BOX")
+        if self.free_count > 0:
+            parts.append(f"{self.free_count} Free")
+        if self.has_active_room_service:
+            parts.append("R.S.")
+        return "+".join(parts) if parts else "0"
+
+    def total_cost(
+        self,
+        adult_price: float = 12.0,
+        child_price: float = 6.0,
+        box_price: float = 6.0,
+        room_service_price: float = 20.0,
+    ) -> float:
+        """Esegue l'operazione di totale cost (`total_cost`) di `BreakfastRoomItem`.
+
+        Args:
+            adult_price (float): Tariffa giornaliera colazione applicata per ciascun ospite adulto.
+            child_price (float): Tariffa giornaliera colazione applicata per ciascun bambino.
+            box_price (float): Tariffa unitaria applicata per ciascun Breakfast Box (cestino colazione).
+            room_service_price (float): Tariffa unitaria applicata per il supplemento Room Service.
+
+        Returns:
+            float: Valore numerico o monetario calcolato.
+        """
+        cost = self.breakfast_only_cost(adult_price, child_price, box_price) + self.effective_room_service_cost(
+            room_service_price
+        )
+        return round(cost, 2)
+
+    def colazione_display_str(self) -> str:
+        """Esegue l'operazione di colazione visualizzazione stringa (`colazione_display_str`) di `BreakfastRoomItem`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        normal_pax = self.adults_normal + self.children_normal + self.free_count
+        parts = []
+        if normal_pax > 0:
+            parts.append(f"SI ({normal_pax})")
+        if self.box_count > 0:
+            parts.append(f"BOX ({self.box_count})")
+        if self.has_active_room_service:
+            parts.append("R.S.")
+        return " ".join(parts)
+
+    def pax_display_str(self) -> str:
+        """Esegue l'operazione di ospiti (pax) visualizzazione stringa (`pax_display_str`) di `BreakfastRoomItem`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        guest_c = len([g for g in self.guests if g.category == "CHILD"]) if self.guests else 0
+        bfast_c = self.children_normal
+        c_count = max(self.room_pax_children, guest_c, bfast_c)
+
+        guest_a = len([g for g in self.guests if g.category == "ADULT"]) if self.guests else 0
+        # box_count may cover both adults and children in the room; avoid double-counting children as extra adults
+        bfast_a = max(self.adults_normal + self.free_count, self.total_pax_breakfast - c_count)
+        tot_a = max(self.room_pax_adults, guest_a, bfast_a)
+        if tot_a <= 0:
+            tot_a = 1
+
+        child_ages = [str(g.age) for g in self.guests if g.age is not None and 3 < g.age < 10]
+
+        parts = []
+        if tot_a > 0:
+            parts.append(f"{tot_a}A")
+        if c_count > 0:
+            age_s = f" ({','.join(child_ages)})" if child_ages else ""
+            parts.append(f"{c_count}B{age_s}")
+
+        return " ".join(parts) if parts else "1A"
+
+
+@dataclass
+class BreakfastDiffRoomEntry:
+    """Classe `BreakfastDiffRoomEntry` che rappresenta e gestisce colazioni differenze camera voce (del modulo Report Colazioni).
+
+    Attributes:
+        room_key (str): Parametro relativo a camera chiave (`room_key`).
+        room_number (str): Parametro relativo a camera numero (`room_number`).
+        booker_name (str): Stringa o testo per booker nome (`booker_name`).
+        guest_names (str): Parametro relativo a ospite nomi (`guest_names`).
+        board_name (str): Stringa o testo per trattamento nome (`board_name`).
+        adults_normal (int): Parametro relativo a adulti ordinario (`adults_normal`).
+        children_normal (int): Parametro relativo a bambini ordinario (`children_normal`).
+        box_count (int): Valore numerico o indice per Breakfast Box conteggio (`box_count`).
+        free_count (int): Valore numerico o indice per gratuito conteggio (`free_count`).
+        room_service (bool): Parametro relativo a camera servizio (`room_service`).
+        total_pax (int): Parametro relativo a totale ospiti (pax) (`total_pax`).
+        colazione (str): Parametro relativo a colazione (`colazione`).
+    """
+
+    room_key: str
+    room_number: str
+    booker_name: str = ""
+    guest_names: str = ""
+    board_name: str = ""
+    adults_normal: int = 0
+    children_normal: int = 0
+    box_count: int = 0
+    free_count: int = 0
+    room_service: bool = False
+    total_pax: int = 0
+    colazione: str = ""
+    pax_label: str = ""
+    meal_note: str = ""
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Esegue l'operazione di a dizionario (`to_dict`) di `BreakfastDiffRoomEntry`.
+
+        Returns:
+            dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+        """
+        return {
+            "room_key": self.room_key,
+            "room_number": self.room_number,
+            "booker_name": self.booker_name,
+            "guest_names": self.guest_names,
+            "board_name": self.board_name,
+            "adults_normal": int(self.adults_normal),
+            "children_normal": int(self.children_normal),
+            "box_count": int(self.box_count),
+            "free_count": int(self.free_count),
+            "room_service": bool(self.room_service),
+            "total_pax": int(self.total_pax),
+            "colazione": self.colazione,
+            "pax_label": self.pax_label,
+            "meal_note": self.meal_note,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BreakfastDiffRoomEntry":
+        """Esegue l'operazione di da dizionario (`from_dict`) di `BreakfastDiffRoomEntry`.
+
+        Args:
+            data (dict[str, Any]): Dizionario o payload di dati strutturati.
+
+        Returns:
+            'BreakfastDiffRoomEntry': Istanza di `'BreakfastDiffRoomEntry'` risultante dall'esecuzione.
+        """
+        a = int(data.get("adults_normal") or 0)
+        c = int(data.get("children_normal") or 0)
+        b = int(data.get("box_count") or 0)
+        f = int(data.get("free_count") or 0)
+        rs = bool(data.get("room_service", False))
+        tot = int(data.get("total_pax") if data.get("total_pax") is not None else (a + c + b + f))
+        rm_num = str(data.get("room_number") or "").strip()
+        rm_key = str(data.get("room_key") or normalize_breakfast_room_key(rm_num))
+        pax_lbl = str(data.get("pax_label") or "").strip()
+        if not pax_lbl:
+            parts: list[str] = []
+            if a > 0:
+                parts.append(f"{a}A")
+            if c > 0:
+                parts.append(f"{c}B")
+            if b > 0:
+                parts.append(f"{b} BOX")
+            if f > 0:
+                parts.append(f"{f} Free")
+            if rs and tot > 0:
+                parts.append("R.S.")
+            pax_lbl = "+".join(parts) if parts else str(tot)
+        return cls(
+            room_key=rm_key,
+            room_number=rm_num,
+            booker_name=str(data.get("booker_name") or "").strip(),
+            guest_names=str(data.get("guest_names") or "").strip(),
+            board_name=str(data.get("board_name") or "").strip(),
+            adults_normal=a,
+            children_normal=c,
+            box_count=b,
+            free_count=f,
+            room_service=rs,
+            total_pax=tot,
+            colazione=str(data.get("colazione") or "").strip(),
+            pax_label=pax_lbl,
+            meal_note=str(data.get("meal_note") or "").strip(),
+            reason=str(data.get("reason") or "").strip(),
+        )
+
+
+@dataclass
+class BreakfastRoomChange:
+    """Classe `BreakfastRoomChange` che rappresenta e gestisce colazioni camera modifica (del modulo Report Colazioni).
+
+    Attributes:
+        room_key (str): Parametro relativo a camera chiave (`room_key`).
+        room_number (str): Parametro relativo a camera numero (`room_number`).
+        before (BreakfastDiffRoomEntry): Parametro relativo a prima di (`before`).
+        after (BreakfastDiffRoomEntry): Parametro relativo a after (`after`).
+        changes_summary (str): Parametro relativo a modifiche riepilogo (`changes_summary`).
+    """
+
+    room_key: str
+    room_number: str
+    before: BreakfastDiffRoomEntry
+    after: BreakfastDiffRoomEntry
+    changes_summary: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Esegue l'operazione di a dizionario (`to_dict`) di `BreakfastRoomChange`.
+
+        Returns:
+            dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+        """
+        return {
+            "room_key": self.room_key,
+            "room_number": self.room_number,
+            "before": self.before.to_dict(),
+            "after": self.after.to_dict(),
+            "changes_summary": self.changes_summary,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BreakfastRoomChange":
+        """Esegue l'operazione di da dizionario (`from_dict`) di `BreakfastRoomChange`.
+
+        Args:
+            data (dict[str, Any]): Dizionario o payload di dati strutturati.
+
+        Returns:
+            'BreakfastRoomChange': Istanza di `'BreakfastRoomChange'` risultante dall'esecuzione.
+        """
+        before = BreakfastDiffRoomEntry.from_dict(data.get("before") or {})
+        after = BreakfastDiffRoomEntry.from_dict(data.get("after") or {})
+        rm_num = str(data.get("room_number") or after.room_number or before.room_number).strip()
+        rm_key = str(data.get("room_key") or normalize_breakfast_room_key(rm_num))
+        return cls(
+            room_key=rm_key,
+            room_number=rm_num,
+            before=before,
+            after=after,
+            changes_summary=str(data.get("changes_summary") or "").strip(),
+        )
+
+
+@dataclass
+class BreakfastReportDiff:
+    """Classe `BreakfastReportDiff` che rappresenta e gestisce colazioni report differenze (del modulo Report Colazioni).
+
+    Attributes:
+        service_date (str): Data effettiva di fruizione del servizio (colazione o governante).
+        has_baseline (bool): Flag booleano di controllo per presenza di baseline (`has_baseline`).
+        baseline_sent_at (Optional[str]): Data o timestamp di riferimento per baseline Posta Inviata at (`baseline_sent_at`).
+        baseline_channel (Optional[str]): Parametro relativo a baseline canale (`baseline_channel`).
+        previous_rooms_count (int): Valore numerico o indice per precedente camere conteggio (`previous_rooms_count`).
+        previous_total_pax (int): Parametro relativo a precedente totale ospiti (pax) (`previous_total_pax`).
+        current_rooms_count (int): Valore numerico o indice per corrente camere conteggio (`current_rooms_count`).
+        current_total_pax (int): Parametro relativo a corrente totale ospiti (pax) (`current_total_pax`).
+        added_rooms (List[BreakfastDiffRoomEntry]): Parametro relativo a added camere (`added_rooms`).
+        removed_rooms (List[BreakfastDiffRoomEntry]): Parametro relativo a rimosso camere (`removed_rooms`).
+        modified_rooms (List[BreakfastRoomChange]): Parametro relativo a modificato camere (`modified_rooms`).
+    """
+
+    service_date: str
+    has_baseline: bool = False
+    baseline_sent_at: Optional[str] = None
+    baseline_channel: Optional[str] = None
+    previous_rooms_count: int = 0
+    previous_total_pax: int = 0
+    current_rooms_count: int = 0
+    current_total_pax: int = 0
+    added_rooms: List[BreakfastDiffRoomEntry] = field(default_factory=list)
+    removed_rooms: List[BreakfastDiffRoomEntry] = field(default_factory=list)
+    modified_rooms: List[BreakfastRoomChange] = field(default_factory=list)
+
+    @property
+    def has_changes(self) -> bool:
+        """Verifica la condizione relativa a modifiche (`has_changes`) di `BreakfastReportDiff`.
+
+        Returns:
+            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+        """
+        return bool(self.added_rooms or self.removed_rooms or self.modified_rooms)
+
+    @property
+    def delta_rooms(self) -> int:
+        """Esegue l'operazione di delta camere (`delta_rooms`) di `BreakfastReportDiff`.
+
+        Returns:
+            int: Valore numerico o monetario calcolato.
+        """
+        return int(self.current_rooms_count) - int(self.previous_rooms_count)
+
+    @property
+    def delta_pax(self) -> int:
+        """Esegue l'operazione di delta ospiti (pax) (`delta_pax`) di `BreakfastReportDiff`.
+
+        Returns:
+            int: Valore numerico o monetario calcolato.
+        """
+        return int(self.current_total_pax) - int(self.previous_total_pax)
+
+    @property
+    def added_room_keys(self) -> set[str]:
+        """Esegue l'operazione di added camera chiavi (`added_room_keys`) di `BreakfastReportDiff`.
+
+        Returns:
+            set[str]: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        return {r.room_key for r in self.added_rooms if r.room_key}
+
+    @property
+    def modified_room_keys(self) -> set[str]:
+        """Esegue l'operazione di modificato camera chiavi (`modified_room_keys`) di `BreakfastReportDiff`.
+
+        Returns:
+            set[str]: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        return {c.room_key for c in self.modified_rooms if c.room_key}
+
+    def format_baseline_time(self) -> str:
+        """Formatta e genera l'output per baseline orario (`format_baseline_time`) di `BreakfastReportDiff`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        raw = str(self.baseline_sent_at or "").strip()
+        if not raw:
+            return "precedente"
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return dt.strftime("%d/%m %H:%M")
+        except Exception:
+            return raw.replace("T", " ")[:16]
+
+    def format_added_rooms_inline(self) -> str:
+        """Formatta e genera l'output per added camere in linea (`format_added_rooms_inline`) di `BreakfastReportDiff`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        if not self.added_rooms:
+            return "Nessuna"
+        parts: list[str] = []
+        for r in self.added_rooms:
+            guest = f" - {r.booker_name}" if r.booker_name else ""
+            parts.append(f"#{r.room_number} ({r.pax_label}{guest})")
+        return ", ".join(parts)
+
+    def format_removed_rooms_inline(self) -> str:
+        """Formatta e genera l'output per rimosso camere in linea (`format_removed_rooms_inline`) di `BreakfastReportDiff`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        if not self.removed_rooms:
+            return "Nessuna"
+        parts: list[str] = []
+        for r in self.removed_rooms:
+            reason = f" — {r.reason}" if r.reason else ""
+            parts.append(f"#{r.room_number} ({r.pax_label}{reason})")
+        return ", ".join(parts)
+
+    def format_modified_rooms_inline(self) -> str:
+        """Formatta e genera l'output per modificato camere in linea (`format_modified_rooms_inline`) di `BreakfastReportDiff`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        if not self.modified_rooms:
+            return "Nessuna"
+        return ", ".join(f"#{c.room_number} ({c.changes_summary})" for c in self.modified_rooms)
+
+    def format_summary_text(self) -> str:
+        """Formatta e genera l'output per riepilogo testo (`format_summary_text`) di `BreakfastReportDiff`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        if not self.has_changes:
+            return "Nessuna variazione rilevata rispetto al report precedente."
+        lines: list[str] = []
+        if self.added_rooms:
+            add_pax = sum(r.total_pax for r in self.added_rooms)
+            lines.append(f"• CAMERE AGGIUNTE (+{len(self.added_rooms)} camere, +{add_pax} pax):")
+            for r in self.added_rooms:
+                who = r.guest_names or r.booker_name
+                who_txt = f" — {who}" if who else ""
+                note_txt = f" [Nota: {r.meal_note}]" if r.meal_note else ""
+                lines.append(f"  + Camera #{r.room_number}: {r.pax_label} ({r.total_pax} pax){who_txt}{note_txt}")
+        if self.modified_rooms:
+            lines.append(f"• CAMERE MODIFICATE ({len(self.modified_rooms)}):")
+            for c in self.modified_rooms:
+                lines.append(f"  ~ Camera #{c.room_number}: {c.changes_summary}")
+        if self.removed_rooms:
+            rem_pax = sum(r.total_pax for r in self.removed_rooms)
+            lines.append(f"• CAMERE RIMOSSE / ESCLUSE (-{len(self.removed_rooms)} camere, -{rem_pax} pax):")
+            for r in self.removed_rooms:
+                reason_txt = f" — {r.reason}" if r.reason else ""
+                lines.append(f"  - Camera #{r.room_number}: {r.pax_label} ({r.total_pax} pax){reason_txt}")
+        return "\n".join(lines)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Esegue l'operazione di a dizionario (`to_dict`) di `BreakfastReportDiff`.
+
+        Returns:
+            dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+        """
+        return {
+            "service_date": self.service_date,
+            "has_baseline": bool(self.has_baseline),
+            "baseline_sent_at": self.baseline_sent_at,
+            "baseline_channel": self.baseline_channel,
+            "previous_rooms_count": int(self.previous_rooms_count),
+            "previous_total_pax": int(self.previous_total_pax),
+            "current_rooms_count": int(self.current_rooms_count),
+            "current_total_pax": int(self.current_total_pax),
+            "added_rooms": [r.to_dict() for r in self.added_rooms],
+            "removed_rooms": [r.to_dict() for r in self.removed_rooms],
+            "modified_rooms": [c.to_dict() for c in self.modified_rooms],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[dict[str, Any]]) -> Optional["BreakfastReportDiff"]:
+        """Esegue l'operazione di da dizionario (`from_dict`) di `BreakfastReportDiff`.
+
+        Args:
+            data (Optional[dict[str, Any]]): Dizionario o payload di dati strutturati.
+
+        Returns:
+            Optional['BreakfastReportDiff']: Istanza di `Optional['BreakfastReportDiff']` risultante dall'esecuzione.
+        """
+        if not data or not isinstance(data, dict):
+            return None
+        return cls(
+            service_date=str(data.get("service_date") or ""),
+            has_baseline=bool(data.get("has_baseline", False)),
+            baseline_sent_at=data.get("baseline_sent_at"),
+            baseline_channel=data.get("baseline_channel"),
+            previous_rooms_count=int(data.get("previous_rooms_count") or 0),
+            previous_total_pax=int(data.get("previous_total_pax") or 0),
+            current_rooms_count=int(data.get("current_rooms_count") or 0),
+            current_total_pax=int(data.get("current_total_pax") or 0),
+            added_rooms=[BreakfastDiffRoomEntry.from_dict(x) for x in (data.get("added_rooms") or [])],
+            removed_rooms=[BreakfastDiffRoomEntry.from_dict(x) for x in (data.get("removed_rooms") or [])],
+            modified_rooms=[BreakfastRoomChange.from_dict(x) for x in (data.get("modified_rooms") or [])],
+        )
+
+
+def _room_sort_key(room_number: str) -> tuple[int, str]:
+    """Esegue l'operazione di camera ordinamento chiave (`_room_sort_key`) (del modulo Report Colazioni).
+
+    Args:
+        room_number (str): Parametro relativo a camera numero (`room_number`).
+
+    Returns:
+        tuple[int, str]: Collezione degli elementi estratti o elaborati.
+    """
+    digits = re.sub(r"\D", "", str(room_number or ""))
+    return (int(digits) if digits else 99999, str(room_number or ""))
+
+
+def compute_breakfast_diff(
+    previous_snapshot: Optional[dict[str, Any]],
+    current_report: "BreakfastDayReport",
+    *,
+    baseline_sent_at: Optional[str] = None,
+    baseline_channel: Optional[str] = None,
+) -> BreakfastReportDiff:
+    """Calcola colazioni differenze (`compute_breakfast_diff`) (del modulo Report Colazioni).
+
+    Args:
+        previous_snapshot (Optional[dict[str, Any]]): Parametro relativo a precedente snapshot (`previous_snapshot`).
+        current_report ('BreakfastDayReport'): Parametro relativo a corrente report (`current_report`).
+        baseline_sent_at (Optional[str]): Data o timestamp di riferimento per baseline Posta Inviata at (`baseline_sent_at`).
+        baseline_channel (Optional[str]): Parametro relativo a baseline canale (`baseline_channel`).
+
+    Returns:
+        BreakfastReportDiff: Istanza di `BreakfastReportDiff` risultante dall'esecuzione.
+    """
+    cur_snapshot = current_report.to_dispatch_snapshot()
+    cur_entries = [BreakfastDiffRoomEntry.from_dict(x) for x in cur_snapshot.get("rooms") or []]
+    cur_rooms_count = len(cur_entries)
+    cur_total_pax = sum(r.total_pax for r in cur_entries)
+
+    if not previous_snapshot or not isinstance(previous_snapshot, dict):
+        return BreakfastReportDiff(
+            service_date=current_report.service_date.isoformat(),
+            has_baseline=False,
+            baseline_sent_at=baseline_sent_at,
+            baseline_channel=baseline_channel,
+            previous_rooms_count=0,
+            previous_total_pax=0,
+            current_rooms_count=cur_rooms_count,
+            current_total_pax=cur_total_pax,
+            added_rooms=[],
+            removed_rooms=[],
+            modified_rooms=[],
+        )
+
+    prev_entries = [BreakfastDiffRoomEntry.from_dict(x) for x in previous_snapshot.get("rooms") or []]
+    prev_by_key: dict[str, BreakfastDiffRoomEntry] = {}
+    for entry in prev_entries:
+        k = entry.room_key or normalize_breakfast_room_key(entry.room_number)
+        if k:
+            prev_by_key[k] = entry
+
+    cur_by_key: dict[str, BreakfastDiffRoomEntry] = {}
+    for entry in cur_entries:
+        k = entry.room_key or normalize_breakfast_room_key(entry.room_number)
+        if k:
+            cur_by_key[k] = entry
+
+    noshow_keys = {normalize_breakfast_room_key(r.room_number) for r in current_report.excluded_noshow_rooms}
+    early_co_keys = {normalize_breakfast_room_key(r.room_number) for r in current_report.excluded_early_checkout_rooms}
+    room_only_keys = {normalize_breakfast_room_key(r.room_number) for r in current_report.rooms_room_only}
+
+    partial_metadata = bool(previous_snapshot.get("partial_metadata", False))
+
+    added: list[BreakfastDiffRoomEntry] = []
+    removed: list[BreakfastDiffRoomEntry] = []
+    modified: list[BreakfastRoomChange] = []
+
+    for k, cur_e in cur_by_key.items():
+        if k not in prev_by_key:
+            added.append(cur_e)
+        else:
+            prev_e = prev_by_key[k]
+            diffs: list[str] = []
+            if partial_metadata:
+                prev_counts = (
+                    prev_e.adults_normal + prev_e.free_count,
+                    prev_e.children_normal,
+                    prev_e.box_count,
+                    bool(prev_e.room_service),
+                )
+                cur_counts = (
+                    cur_e.adults_normal + cur_e.free_count,
+                    cur_e.children_normal,
+                    cur_e.box_count,
+                    bool(cur_e.room_service),
+                )
+                if prev_counts != cur_counts:
+                    diffs.append(f"{prev_e.pax_label} → {cur_e.pax_label}")
+            else:
+                if (
+                    prev_e.adults_normal != cur_e.adults_normal
+                    or prev_e.children_normal != cur_e.children_normal
+                    or prev_e.box_count != cur_e.box_count
+                    or prev_e.free_count != cur_e.free_count
+                    or bool(prev_e.room_service) != bool(cur_e.room_service)
+                ):
+                    diffs.append(f"{prev_e.pax_label} → {cur_e.pax_label}")
+                if prev_e.board_name.lower() != cur_e.board_name.lower():
+                    diffs.append(f"trattamento: {prev_e.board_name or '-'} → {cur_e.board_name or '-'}")
+                if prev_e.meal_note != cur_e.meal_note:
+                    diffs.append(f"nota: {prev_e.meal_note or '-'} → {cur_e.meal_note or '-'}")
+            if diffs:
+                modified.append(
+                    BreakfastRoomChange(
+                        room_key=k,
+                        room_number=cur_e.room_number,
+                        before=prev_e,
+                        after=cur_e,
+                        changes_summary="; ".join(diffs),
+                    )
+                )
+
+    for k, prev_e in prev_by_key.items():
+        if k not in cur_by_key:
+            if k in noshow_keys:
+                reason = "no-show / check-in non effettuato"
+            elif k in early_co_keys:
+                reason = "partenza anticipata (check-out)"
+            elif k in room_only_keys:
+                reason = "passata a Room Only"
+            else:
+                reason = "cancellata / rimossa"
+            removed.append(
+                BreakfastDiffRoomEntry(
+                    **{**prev_e.to_dict(), "reason": reason},
+                )
+            )
+
+    added.sort(key=lambda r: _room_sort_key(r.room_number))
+    removed.sort(key=lambda r: _room_sort_key(r.room_number))
+    modified.sort(key=lambda c: _room_sort_key(c.room_number))
+
+    return BreakfastReportDiff(
+        service_date=current_report.service_date.isoformat(),
+        has_baseline=True,
+        baseline_sent_at=baseline_sent_at,
+        baseline_channel=baseline_channel,
+        previous_rooms_count=len(prev_entries),
+        previous_total_pax=sum(r.total_pax for r in prev_entries),
+        current_rooms_count=cur_rooms_count,
+        current_total_pax=cur_total_pax,
+        added_rooms=added,
+        removed_rooms=removed,
+        modified_rooms=modified,
+    )
+
+
+@dataclass
+class BreakfastDayReport:
+    """Classe `BreakfastDayReport` che rappresenta e gestisce colazioni giorno report (del modulo Report Colazioni).
+
+    Attributes:
+        query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.
+        service_date (date): Data effettiva di fruizione del servizio (colazione o governante).
+        rooms (List[BreakfastRoomItem]): Parametro relativo a camere (`rooms`).
+        next_day_rooms (Optional[List[BreakfastRoomItem]]): Parametro relativo a successivo giorno camere (`next_day_rooms`).
+        excluded_noshow_rooms (List[BreakfastRoomItem]): Parametro relativo a esclusi No-Show camere (`excluded_noshow_rooms`).
+        excluded_early_checkout_rooms (List[BreakfastRoomItem]): Parametro relativo a esclusi anticipato check-out camere (`excluded_early_checkout_rooms`).
+    """
+
+    query_date: date       # Target date queried in PMS (OGGI, e.g. 09/11/2026)
+    service_date: date     # Breakfast service date (DOMANI, e.g. 10/11/2026)
+    rooms: List[BreakfastRoomItem] = field(default_factory=list)
+    next_day_rooms: Optional[List[BreakfastRoomItem]] = None
+    excluded_noshow_rooms: List[BreakfastRoomItem] = field(default_factory=list)
+    excluded_early_checkout_rooms: List[BreakfastRoomItem] = field(default_factory=list)
+
+    @property
+    def next_service_date(self) -> date:
+        """Esegue l'operazione di successivo servizio data (`next_service_date`) di `BreakfastDayReport`.
+
+        Returns:
+            date: Istanza di `date` risultante dall'esecuzione.
+        """
+        return self.service_date + timedelta(days=1)
+
+    def get_next_day_rooms(self) -> List[BreakfastRoomItem]:
+        """Recupera e restituisce successivo giorno camere (`get_next_day_rooms`) di `BreakfastDayReport`.
+
+        Returns:
+            List[BreakfastRoomItem]: Collezione degli elementi estratti o elaborati.
+        """
+        if self.next_day_rooms is not None:
+            return list(self.next_day_rooms)
+        return [
+            r
+            for r in self.rooms
+            if r.check_out_date is None or r.check_out_date > self.service_date
+        ]
+
+    @property
+    def rooms_with_breakfast(self) -> List[BreakfastRoomItem]:
+        """Esegue l'operazione di camere con colazioni (`rooms_with_breakfast`) di `BreakfastDayReport`.
+
+        Returns:
+            List[BreakfastRoomItem]: Collezione degli elementi estratti o elaborati.
+        """
+        return [r for r in self.rooms if r.has_active_breakfast]
+
+    @property
+    def rooms_room_only(self) -> List[BreakfastRoomItem]:
+        """Esegue l'operazione di camere camera esclusivamente (`rooms_room_only`) di `BreakfastDayReport`.
+
+        Returns:
+            List[BreakfastRoomItem]: Collezione degli elementi estratti o elaborati.
+        """
+        return [r for r in self.rooms if not r.has_active_breakfast]
+
+    @property
+    def total_pax_breakfast(self) -> int:
+        """Esegue l'operazione di totale ospiti (pax) colazioni (`total_pax_breakfast`) di `BreakfastDayReport`.
+
+        Returns:
+            int: Valore numerico o monetario calcolato.
+        """
+        return sum(r.total_pax_breakfast for r in self.rooms)
+
+    @property
+    def total_pax_no_breakfast(self) -> int:
+        """Esegue l'operazione di totale ospiti (pax) nessun colazioni (`total_pax_no_breakfast`) di `BreakfastDayReport`.
+
+        Returns:
+            int: Valore numerico o monetario calcolato.
+        """
+        return sum(
+            len(r.guests) if r.guests else 1
+            for r in self.rooms
+            if not r.has_active_breakfast
+        )
+
+    @property
+    def rooms_with_room_service(self) -> List[BreakfastRoomItem]:
+        """Esegue l'operazione di camere con camera servizio (`rooms_with_room_service`) di `BreakfastDayReport`.
+
+        Returns:
+            List[BreakfastRoomItem]: Collezione degli elementi estratti o elaborati.
+        """
+        return [r for r in self.rooms if r.has_active_room_service]
+
+    def total_cost(
+        self,
+        adult_price: float = 12.0,
+        child_price: float = 6.0,
+        box_price: float = 6.0,
+        room_service_price: float = 20.0,
+    ) -> float:
+        """Esegue l'operazione di totale cost (`total_cost`) di `BreakfastDayReport`.
+
+        Args:
+            adult_price (float): Tariffa giornaliera colazione applicata per ciascun ospite adulto.
+            child_price (float): Tariffa giornaliera colazione applicata per ciascun bambino.
+            box_price (float): Tariffa unitaria applicata per ciascun Breakfast Box (cestino colazione).
+            room_service_price (float): Tariffa unitaria applicata per il supplemento Room Service.
+
+        Returns:
+            float: Valore numerico o monetario calcolato.
+        """
+        return round(
+            sum(
+                r.total_cost(adult_price, child_price, box_price, room_service_price)
+                for r in self.rooms
+            ),
+            2,
+        )
+
+    @property
+    def pending_checkin_rooms(self) -> List[str]:
+        """Esegue l'operazione di in attesa check-in camere (`pending_checkin_rooms`) di `BreakfastDayReport`.
+
+        Returns:
+            List[str]: Collezione degli elementi estratti o elaborati.
+        """
+        return sorted(
+            [r.room_number for r in self.rooms if (not r.is_in_house and not r.has_checked_out_early)],
+            key=lambda x: (len(x), x),
+        )
+
+    def to_dispatch_snapshot(self) -> dict[str, Any]:
+        """Esegue l'operazione di a invio snapshot (`to_dispatch_snapshot`) di `BreakfastDayReport`.
+
+        Returns:
+            dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+        """
+        bf_rooms = sorted(
+            self.rooms_with_breakfast,
+            key=lambda r: (
+                normalize_breakfast_room_key(r.room_number),
+                str(r.reservation_code or "").strip(),
+                str(r.reservation_id or "").strip(),
+            ),
+        )
+        entries: list[dict[str, Any]] = []
+        for r in bf_rooms:
+            entries.append(
+                {
+                    "room_key": normalize_breakfast_room_key(r.room_number),
+                    "room_number": str(r.room_number or "").strip(),
+                    "booker_name": " ".join(str(r.booker_name or "").split()),
+                    "guest_names": " ".join(str(r.guest_names or "").split()),
+                    "board_name": " ".join(str(r.board_name or "").split()),
+                    "adults_normal": int(r.adults_normal),
+                    "children_normal": int(r.children_normal),
+                    "box_count": int(r.box_count),
+                    "free_count": int(r.free_count),
+                    "room_service": bool(r.has_active_room_service),
+                    "total_pax": int(r.total_pax_breakfast),
+                    "colazione": r.colazione_display_str(),
+                    "pax_label": r.breakfast_allocation_label(),
+                    "meal_note": " ".join(str(r.meal_note or "").split()),
+                }
+            )
+        return {
+            "version": 1,
+            "service_date": self.service_date.isoformat(),
+            "total_rooms": len(entries),
+            "total_pax": sum(int(e["total_pax"]) for e in entries),
+            "rooms": entries,
+        }
+
+    def to_dispatch_snapshot_json(self) -> str:
+        """Esegue l'operazione di a invio snapshot JSON (`to_dispatch_snapshot_json`) di `BreakfastDayReport`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        return json.dumps(self.to_dispatch_snapshot(), sort_keys=True, ensure_ascii=False)
+
+    def service_content_fingerprint(self) -> str:
+        """Esegue l'operazione di servizio contenuto fingerprint (`service_content_fingerprint`) di `BreakfastDayReport`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        bf_rooms = sorted(
+            self.rooms_with_breakfast,
+            key=lambda r: (
+                normalize_breakfast_room_key(r.room_number),
+                str(r.room_number or "").strip(),
+            ),
+        )
+        room_entries = [
+            {
+                "room_key": normalize_breakfast_room_key(r.room_number),
+                "board": " ".join(str(r.board_name or "").split()).lower(),
+                "adults": int(r.adults_normal),
+                "children": int(r.children_normal),
+                "box": int(r.box_count),
+                "free": int(r.free_count),
+                "room_service": bool(r.has_active_room_service),
+                "note": " ".join(str(r.meal_note or "").split()),
+            }
+            for r in bf_rooms
+        ]
+        payload = {
+            "service_date": self.service_date.isoformat(),
+            "rooms": room_entries,
+        }
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def content_fingerprint(self) -> str:
+        """Esegue l'operazione di contenuto fingerprint (`content_fingerprint`) di `BreakfastDayReport`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        return self.service_content_fingerprint()
+
+    def format_excluded_rooms_note(self) -> str:
+        """Formatta e genera l'output per esclusi camere nota (`format_excluded_rooms_note`) di `BreakfastDayReport`.
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        from features.breakfast.message_formatter import format_excluded_rooms_note
+
+        return format_excluded_rooms_note(self)
+
+    def format_update_email_body(
+        self,
+        diff: BreakfastReportDiff,
+        *,
+        hotel_name: Optional[str] = None,
+        template: Optional[str] = None,
+        sent_at: Optional[datetime] = None,
+    ) -> str:
+        """Formatta e genera l'output per aggiornamento email corpo (`format_update_email_body`) di `BreakfastDayReport`.
+
+        Args:
+            diff (BreakfastReportDiff): Oggetto contenente le differenze rilevate rispetto alla versione precedente del report.
+            hotel_name (Optional[str]): Denominazione della struttura alberghiera.
+            template (Optional[str]): Parametro relativo a modello (template) (`template`).
+            sent_at (Optional[datetime]): Data o timestamp di riferimento per Posta Inviata at (`sent_at`).
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        from features.breakfast.message_formatter import format_update_email_body
+
+        return format_update_email_body(
+            self,
+            diff,
+            hotel_name=hotel_name,
+            template=template,
+            sent_at=sent_at,
+        )
+
+    def format_whatsapp_message(
+        self,
+        diff: Optional[BreakfastReportDiff] = None,
+        *,
+        hotel_name: Optional[str] = None,
+        same_day_effective: bool = False,
+        sent_at: Optional[datetime] = None,
+    ) -> str:
+        """Formatta e genera l'output per whatsapp messaggio (`format_whatsapp_message`) di `BreakfastDayReport`.
+
+        Args:
+            diff (Optional[BreakfastReportDiff]): Oggetto contenente le differenze rilevate rispetto alla versione precedente del report.
+            hotel_name (Optional[str]): Denominazione della struttura alberghiera.
+            same_day_effective (bool): Parametro relativo a medesimo giorno effettivo (`same_day_effective`).
+            sent_at (Optional[datetime]): Data o timestamp di riferimento per Posta Inviata at (`sent_at`).
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        from features.breakfast.message_formatter import format_whatsapp_message
+
+        return format_whatsapp_message(
+            self,
+            diff,
+            hotel_name=hotel_name,
+            same_day_effective=same_day_effective,
+            sent_at=sent_at,
+        )
+
+    def format_email_body(
+        self,
+        hotel_name: Optional[str] = None,
+        template: Optional[str] = None,
+    ) -> str:
+        """Formatta e genera l'output per email corpo (`format_email_body`) di `BreakfastDayReport`.
+
+        Args:
+            hotel_name (Optional[str]): Denominazione della struttura alberghiera.
+            template (Optional[str]): Parametro relativo a modello (template) (`template`).
+
+        Returns:
+            str: Stringa formattata o percorso risultante dall'elaborazione.
+        """
+        from features.breakfast.message_formatter import format_email_body
+
+        return format_email_body(self, hotel_name=hotel_name, template=template)

@@ -1,0 +1,194 @@
+/* Global Settings */
+QWidget {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+    color: #333333;
+    background-color: #F8F9FA;
+}
+
+/* Headings */
+QLabel[class="heading"] {
+    font-size: 16px;
+    font-weight: bold;
+    color: #2C3E50;
+    margin-top: 15px;
+    margin-bottom: 5px;
+    border-bottom: 2px solid #E9ECEF;
+}
+
+/* Buttons */
+QPushButton {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background-color: #E9ECEF;
+}
+QPushButton:pressed {
+    background-color: #DEE2E6;
+}
+
+/* Primary Button Action */
+QPushButton#primaryAction {
+    background-color: #4CAF50;
+    color: white;
+    border: none;
+    font-weight: bold;
+}
+QPushButton#primaryAction:hover {
+    background-color: #45a049;
+}
+
+/* Inputs */
+QLineEdit, QComboBox {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 4px 8px;
+    max-width: 250px;
+}
+
+QSpinBox, QDoubleSpinBox {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 2px 4px;
+    max-width: 250px;
+}
+
+QDateEdit, QDateTimeEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 2px 4px;
+    max-width: 130px;
+}
+
+QTimeEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 2px 4px;
+    max-width: 85px;
+}
+
+QDateEdit QLineEdit, QTimeEdit QLineEdit, QDateTimeEdit QLineEdit, QSpinBox QLineEdit, QDoubleSpinBox QLineEdit {
+    padding: 0px 2px;
+    margin: 0px;
+    background: transparent;
+    border: none;
+}
+
+QTextEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus, QDateEdit:focus, QTimeEdit:focus {
+    border: 1px solid #4CAF50;
+}
+
+/* Order buttons */
+QPushButton.orderBtn, QPushButton[class="orderBtn"] {
+    background-color: #FFFFFF;
+    color: #2C3E50;
+    border: 1px solid #CED4DA;
+    border-radius: 3px;
+    padding: 0px;
+    font-size: 11px;
+    font-weight: bold;
+    min-width: 24px;
+    max-width: 26px;
+    min-height: 22px;
+    max-height: 24px;
+}
+QPushButton.orderBtn:hover, QPushButton[class="orderBtn"]:hover {
+    background-color: #E9ECEF;
+}
+QPushButton.orderBtn:pressed, QPushButton[class="orderBtn"]:pressed {
+    background-color: #DEE2E6;
+}
+
+
+/* Tables */
+QTableWidget {
+    background-color: #FFFFFF;
+    border: 1px solid #CED4DA;
+    gridline-color: #E9ECEF;
+}
+QHeaderView::section {
+    background-color: #F8F9FA;
+    padding: 4px;
+    border: 1px solid #CED4DA;
+    font-weight: bold;
+}
+
+/* Tabs */
+QTabWidget::pane {
+    border: 1px solid #CED4DA;
+    background-color: #FFFFFF;
+    border-radius: 4px;
+}
+QTabBar::tab {
+    background-color: #E9ECEF;
+    border: 1px solid #CED4DA;
+    padding: 8px 16px;
+    margin-right: 2px;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+}
+QTabBar::tab:selected {
+    background-color: #FFFFFF;
+    border-bottom-color: #FFFFFF;
+    font-weight: bold;
+}
+
+
+/* Group Boxes */
+#inner_left_widget QGroupBox {
+    max-width: 370px;
+}
+
+
+/* Menu Bar and Dropdowns */
+QMenuBar {
+    background-color: #F8F9FA;
+    border-bottom: 1px solid #E2E8F0;
+    font-size: 13px;
+    padding: 2px 4px;
+}
+QMenuBar::item {
+    background: transparent;
+    padding: 6px 12px;
+    border-radius: 4px;
+}
+QMenuBar::item:selected {
+    background-color: #E2E8F0;
+    color: #0F172A;
+}
+QMenuBar::item:pressed {
+    background-color: #CBD5E1;
+}
+QMenu {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 6px 24px 6px 12px;
+    border-radius: 4px;
+}
+QMenu::item:selected {
+    background-color: #0284C7;
+    color: #FFFFFF;
+}
+QMenu::separator {
+    height: 1px;
+    background-color: #E2E8F0;
+    margin: 4px 6px;
+}

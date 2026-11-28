@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paolosoft-client"
+version = "6.0.0"
+description = "PaoloSoft Desktop Thin Client PyQt6 100% HTTP (:27400)"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "PyQt6==6.7.1",
+    "PyQt6-WebEngine==6.7.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.9.0",
+    "lxml>=5.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+exclude = [".git", ".venv", "venv", "__pycache__"]

@@ -1,0 +1,92 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[codz]
+*$py.class
+*.so
+*.pyd
+
+# Distribution / packaging / PyInstaller
+build/
+dist/
+build_seed/
+*.spec
+*.egg-info/
+.installed.cfg
+*.egg
+wheels/
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Unit test / coverage / linter caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# SQLite & Firebird databases, temporary journal/WAL files & local archives
+*.db
+*.fdb
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-shm
+*.db-wal
+seed/*.db
+archive/
+database_vecchi/
+
+# Logs
+*.log
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS & Office temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*.docx
+~$*.xlsx
+*.bak*
+backup/
+config.json
+data/
+*.png
+
+# Credentials, tokens & session states
+credenziali_teamsystem*
+*pms_session*
+*teya_session*
+*teamsystem_token*
+*teya_token*
+*token.json
+
+# Scratch and temporary directories
+scratch/
+temp/
+vendor/firebird/firebird.log
+.db_schema.lock
+*.lock
+Situazione_Governante_*.pdf
+microservices_pids.json
+tray_agent.pid
+logs/
+.req_hash
+.deps_hash
+*.psconnect
+*.fbk
+client_staging_config.json
+client_production_config.json
