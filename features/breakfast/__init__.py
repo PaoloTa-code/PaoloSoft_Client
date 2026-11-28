@@ -54,16 +54,17 @@ from features.breakfast.domain import (
     normalize_breakfast_room_key,
 )
 def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di un modulo DB opzionale (`_has_module_spec`).
+    """Verifica in sicurezza la presenza di un modulo DB opzionale escludendo namespace residui (`_has_module_spec`).
 
     Args:
         module_name (str): Nome del modulo da controllare.
 
     Returns:
-        bool: `True` se disponibile nel runtime corrente.
+        bool: `True` se disponibile come modulo reale nel runtime corrente.
     """
     try:
-        return importlib.util.find_spec(module_name) is not None
+        spec = importlib.util.find_spec(module_name)
+        return spec is not None and bool(getattr(spec, "origin", None))
     except (ImportError, ModuleNotFoundError, ValueError):
         return False
 

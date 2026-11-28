@@ -34,16 +34,17 @@ from .scheduler_editor_panel import build_scheduler_widget_ui
 logger = logging.getLogger(__name__)
 
 def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di `services.scheduler` (`_has_module_spec`).
+    """Verifica in sicurezza la presenza di `services.scheduler` escludendo cartelle vuote/namespace (`_has_module_spec`).
 
     Args:
         module_name (str): Nome del modulo da verificare.
 
     Returns:
-        bool: `True` se disponibile nel runtime corrente.
+        bool: `True` se disponibile come modulo reale (non namespace package residuo) nel runtime corrente.
     """
     try:
-        return importlib.util.find_spec(module_name) is not None
+        spec = importlib.util.find_spec(module_name)
+        return spec is not None and bool(getattr(spec, "origin", None))
     except (ImportError, ModuleNotFoundError, ValueError):
         return False
 
@@ -141,13 +142,15 @@ def _get_scheduler_pkg() -> Any:
     """Carica in modo lazy `services.scheduler` quando disponibile sulla workstation Server (`_get_scheduler_pkg`).
 
     Returns:
-        Any: Modulo `services.scheduler` se presente, altrimenti `None`.
+        Any: Modulo `services.scheduler` completo se presente, altrimenti `None`.
     """
     if not _HAS_SCHEDULER:
         return None
     try:
         import services.scheduler as _pkg
 
+        if not hasattr(_pkg, "normalize_delivery_channel") or not hasattr(_pkg, "load_saved_task_specs"):
+            return None
         return _pkg
     except ImportError:
         return None
@@ -165,8 +168,9 @@ def _normalize_channel(value: Any, *, allow_none: bool = False, allow_empty: boo
         str: Codice canale normalizzato.
     """
     pkg = _get_scheduler_pkg()
-    if pkg is not None:
-        return pkg.normalize_delivery_channel(value, allow_none=allow_none, allow_empty=allow_empty)
+    norm_fn = getattr(pkg, "normalize_delivery_channel", None) if pkg is not None else None
+    if callable(norm_fn):
+        return norm_fn(value, allow_none=allow_none, allow_empty=allow_empty)
     raw = str(value or "").strip().lower()
     if not raw and allow_empty:
         return ""

@@ -43,16 +43,17 @@ from microservices.clients import CoreApiClient, MessagingServiceClient
 from ui.shell.async_runner import BackgroundTask, TaskManager, stop_background_task
 
 def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di moduli scheduler locali (`_has_module_spec`).
+    """Verifica in sicurezza la presenza di moduli scheduler locali escludendo namespace residui (`_has_module_spec`).
 
     Args:
         module_name (str): Nome del modulo da controllare.
 
     Returns:
-        bool: `True` se disponibile.
+        bool: `True` se disponibile come modulo reale.
     """
     try:
-        return importlib.util.find_spec(module_name) is not None
+        spec = importlib.util.find_spec(module_name)
+        return spec is not None and bool(getattr(spec, "origin", None))
     except (ImportError, ModuleNotFoundError, ValueError):
         return False
 
@@ -78,13 +79,15 @@ def _get_scheduler_module() -> Any:
     """Importa in modo lazy `services.scheduler` solo se installato (`_get_scheduler_module`).
 
     Returns:
-        Any: Modulo `services.scheduler` oppure `None` su Thin Client puro.
+        Any: Modulo `services.scheduler` completo oppure `None` su Thin Client puro.
     """
     if not _HAS_LOCAL_SCHEDULER:
         return None
     try:
         import services.scheduler as _sched
 
+        if not hasattr(_sched, "query_microservices_autostart_status"):
+            return None
         return _sched
     except ImportError:
         return None
