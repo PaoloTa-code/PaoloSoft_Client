@@ -810,7 +810,7 @@ class PmsServiceClient(BaseServiceClient):
             res = self._request_with_progress(
                 "POST",
                 "/api/v1/pms/bills/charges",
-                json_body=payload,
+                payload=payload,
                 progress_cb=progress_cb,
                 default_total=len(charges) + 2,
             )
