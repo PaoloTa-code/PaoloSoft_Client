@@ -534,6 +534,10 @@ def get_scheduler_engine_enabled() -> bool:
     explicit = cfg.get("scheduler_engine_enabled")
     if isinstance(explicit, bool):
         return explicit
+    ms = cfg.get("microservices") if isinstance(cfg.get("microservices"), dict) else {}
+    bind_host = str(ms.get("bind_host") or "").strip().lower()
+    if bind_host in ("0.0.0.0", "::"):
+        return True
     ep = get_service_endpoint("core_api")
     return is_local_service_url(ep)
 

@@ -65,13 +65,21 @@ def _build_header_and_banner(owner: Any, layout: QVBoxLayout) -> None:
         layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
     """
     hdr_row = QHBoxLayout()
-    title_lbl = QLabel(owner.tr("Pianificazione Automatica (Windows Task Scheduler)"))
-    title_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
-    hdr_row.addWidget(title_lbl, 1)
+    owner.title_lbl = QLabel(owner.tr("Pianificazione Automatica (Windows Task Scheduler)"))
+    owner.title_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
+    hdr_row.addWidget(owner.title_lbl, 1)
 
     owner.refresh_btn = QPushButton(owner.tr("🔄 Aggiorna Stato Windows"))
     owner.refresh_btn.clicked.connect(owner.load_data)
     hdr_row.addWidget(owner.refresh_btn)
+
+    owner.server_scheduler_toggle_btn = QPushButton(owner.tr("▶ Attiva Scheduler Server"))
+    owner.server_scheduler_toggle_btn.setStyleSheet(
+        "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
+    )
+    owner.server_scheduler_toggle_btn.clicked.connect(owner._on_toggle_server_scheduler)
+    owner.server_scheduler_toggle_btn.setVisible(False)
+    hdr_row.addWidget(owner.server_scheduler_toggle_btn)
 
     owner.export_all_btn = QPushButton(owner.tr("📦 Esporta Tutti XML..."))
     owner.export_all_btn.clicked.connect(owner._on_export_all_xml)
@@ -103,6 +111,11 @@ def _build_header_and_banner(owner: Any, layout: QVBoxLayout) -> None:
     banner_lay = QHBoxLayout(owner.automation_banner)
     banner_lay.setContentsMargins(8, 4, 8, 4)
     banner_lay.setSpacing(12)
+
+    owner.scheduler_engine_status_lbl = QLabel(owner.tr("Scheduler Server: verifica..."))
+    owner.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #334155;")
+    owner.scheduler_engine_status_lbl.setVisible(False)
+    banner_lay.addWidget(owner.scheduler_engine_status_lbl)
 
     owner.desktop_status_lbl = QLabel(owner.tr("Desktop WhatsApp: verifica..."))
     owner.desktop_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #334155;")

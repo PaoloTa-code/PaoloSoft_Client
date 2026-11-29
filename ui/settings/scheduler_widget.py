@@ -250,10 +250,12 @@ class SchedulerSettingsWidget(QWidget):
         _statuses (dict[str, WindowsTaskStatus]): Parametro relativo a stati (`_statuses`).
         _current_task_id (Optional[str]): Identificativo univoco relativo a corrente task asincrono / schedulato (`_current_task_id`).
         _current_defaults (dict[str, Any]): Parametro relativo a corrente valori predefiniti (`_current_defaults`).
+        _remote_scheduler_state (dict[str, Any]): Stato live e di configurazione dello scheduler remoto sul Server.
         _is_loading_editor: Parametro relativo a verifica caricamento editor (`_is_loading_editor`).
         _run_worker (Optional[BackgroundTask]): Parametro relativo a esecuzione thread worker (`_run_worker`).
         _outbox_worker (Optional[BackgroundTask]): Parametro relativo a coda di invio outbox thread worker (`_outbox_worker`).
         _diag_worker (Optional[BackgroundTask]): Parametro relativo a diag thread worker (`_diag_worker`).
+        _toggle_sched_worker (Optional[BackgroundTask]): Worker asincrono per avvio/arresto dello scheduler Server.
         _task_manager: Parametro relativo a task asincrono / schedulato gestore (`_task_manager`).
     """
 
@@ -270,10 +272,12 @@ class SchedulerSettingsWidget(QWidget):
         self._statuses: dict[str, WindowsTaskStatus] = {}
         self._current_task_id: Optional[str] = None
         self._current_defaults: dict[str, Any] = {}
+        self._remote_scheduler_state: dict[str, Any] = {}
         self._is_loading_editor = False
         self._run_worker: Optional[BackgroundTask] = None
         self._outbox_worker: Optional[BackgroundTask] = None
         self._diag_worker: Optional[BackgroundTask] = None
+        self._toggle_sched_worker: Optional[BackgroundTask] = None
         self._task_manager = TaskManager(self)
         self._setup_ui()
 
@@ -325,6 +329,16 @@ class SchedulerSettingsWidget(QWidget):
         """Esegue l'operazione di configurazione interfaccia utente (UI) (`_setup_ui`) di `SchedulerSettingsWidget`.
         """
         build_scheduler_widget_ui(self, _WEEKDAY_CHOICES)
+        if is_http_thin_client() or _get_scheduler_pkg() is None:
+            self.title_lbl.setText(self.tr("Pianificazione Automatica (Scheduler Server)"))
+            self.refresh_btn.setText(self.tr("🔄 Aggiorna Stato Server"))
+            self.export_all_btn.setVisible(False)
+            self.register_all_btn.setVisible(False)
+            self.server_scheduler_toggle_btn.setVisible(True)
+            self.scheduler_engine_status_lbl.setVisible(True)
+            hdr_item = self.tasks_table.horizontalHeaderItem(3)
+            if hdr_item is not None:
+                hdr_item.setText(self.tr("Stato Scheduler"))
 
     def _format_schedule_summary(self, spec: ScheduledTaskSpec) -> str:
         """Formatta e genera l'output per pianificazione riepilogo (`_format_schedule_summary`) di `SchedulerSettingsWidget`.
@@ -497,15 +511,175 @@ class SchedulerSettingsWidget(QWidget):
             )
         )
 
+    def _update_server_scheduler_controls(self) -> None:
+        """Aggiorna etichetta e pulsante di attivazione/arresto dello scheduler remoto del Server (`_update_server_scheduler_controls`)."""
+        if not (is_http_thin_client() or _get_scheduler_pkg() is None):
+            return
+        self.server_scheduler_toggle_btn.setVisible(True)
+        self.scheduler_engine_status_lbl.setVisible(True)
+        state = self._remote_scheduler_state or {}
+        if not state.get("reachable", True):
+            self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Non raggiungibile"))
+            self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b91c1c;")
+            self.server_scheduler_toggle_btn.setText(self.tr("▶ Attiva Scheduler Server"))
+            self.server_scheduler_toggle_btn.setStyleSheet(
+                "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
+            )
+            return
+
+        running = bool(state.get("running", False))
+        reason = str(state.get("reason") or "").strip().lower()
+        if running:
+            self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Attivo"))
+            self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #15803d;")
+            self.server_scheduler_toggle_btn.setText(self.tr("⏸ Ferma Scheduler Server"))
+            self.server_scheduler_toggle_btn.setStyleSheet(
+                "background-color: #475569; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
+            )
+            self.server_scheduler_toggle_btn.setToolTip(
+                self.tr("Lo scheduler automatico del Server è in esecuzione. Clicca per disabilitarlo.")
+            )
+            return
+
+        if reason == "disabled_by_env":
+            self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Bloccato (variabile ENV)"))
+            self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b91c1c;")
+        elif reason == "disabled_in_config":
+            self.scheduler_engine_status_lbl.setText(
+                self.tr("Scheduler Server: ● Spento (scheduler_engine_enabled=false)")
+            )
+            self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b45309;")
+        else:
+            self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Spento sul Server"))
+            self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b45309;")
+
+        self.server_scheduler_toggle_btn.setText(self.tr("▶ Attiva Scheduler Server"))
+        self.server_scheduler_toggle_btn.setStyleSheet(
+            "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
+        )
+        self.server_scheduler_toggle_btn.setToolTip(
+            self.tr("Imposta scheduler_engine_enabled=true sul Server e avvia subito il motore scheduler.")
+        )
+
+    def _on_toggle_server_scheduler(self) -> None:
+        """Attiva o arresta a caldo il motore scheduler automatico sul Server remoto (`_on_toggle_server_scheduler`)."""
+        if self._toggle_sched_worker is not None and self._toggle_sched_worker.isRunning():
+            return
+        currently_running = bool((self._remote_scheduler_state or {}).get("running", False))
+        target_enabled = not currently_running
+        if not target_enabled:
+            ans = QMessageBox.question(
+                self,
+                self.tr("Ferma Scheduler Server"),
+                self.tr(
+                    "Vuoi disabilitare e fermare lo scheduler automatico sul Server?\n"
+                    "Finché resta spento i report e controlli automatici non partiranno."
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
+        def _work() -> dict[str, Any]:
+            """Invia al Server l'aggiornamento live di `scheduler_engine_enabled` (`_work`).
+
+            Returns:
+                dict[str, Any]: Stato amministrativo restituito da `PUT /api/v1/system/admin`.
+            """
+            sdk = PaoloSoftApiClient.from_active_config()
+            try:
+                return sdk.core.update_system_admin(scheduler_engine_enabled=target_enabled)
+            finally:
+                sdk.close()
+
+        def _done(res: dict[str, Any]) -> None:
+            """Elabora la risposta del Server e ricarica la tabella task (`_done`).
+
+            Args:
+                res (dict[str, Any]): Esito della chiamata `update_system_admin`.
+            """
+            self._toggle_sched_worker = None
+            self.server_scheduler_toggle_btn.setEnabled(True)
+            if not res.get("ok", True):
+                QMessageBox.warning(
+                    self,
+                    self.tr("Errore Scheduler Server"),
+                    self.tr("Impossibile aggiornare lo stato dello scheduler sul Server:\n{err}").format(
+                        err=str(res.get("error") or "Errore sconosciuto")
+                    ),
+                )
+                self.load_data()
+                return
+
+            self.load_data()
+            if target_enabled:
+                if res.get("scheduler_disabled_by_env"):
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Scheduler Bloccato da Ambiente"),
+                        self.tr(
+                            "Il Server ha la variabile di ambiente PAOLOSOFT_DISABLE_INTERNAL_SCHEDULER=1.\n"
+                            "Rimuovila sulla macchina Server e riavvia il Server."
+                        ),
+                    )
+                elif res.get("scheduler_running") is True:
+                    QMessageBox.information(
+                        self,
+                        self.tr("Scheduler Server Attivo"),
+                        self.tr(
+                            "Scheduler automatico del Server attivato immediatamente.\n"
+                            "I task abilitati verranno eseguiti agli orari pianificati."
+                        ),
+                    )
+                else:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Riavvio Server Richiesto"),
+                        self.tr(
+                            "Impostazione 'scheduler_engine_enabled: true' salvata in config.json del Server,\n"
+                            "ma questa versione del Server richiede un riavvio (Ferma-Server.bat + Avvia-Server.bat)."
+                        ),
+                    )
+            else:
+                QMessageBox.information(
+                    self,
+                    self.tr("Scheduler Server Fermato"),
+                    self.tr("Lo scheduler automatico sul Server è stato fermato e disabilitato."),
+                )
+
+        if not self._run_async:
+            try:
+                _done(_work())
+            except Exception as exc:
+                _done({"ok": False, "error": str(exc)})
+            return
+
+        self.server_scheduler_toggle_btn.setEnabled(False)
+        worker = BackgroundTask(
+            _work,
+            error_fallback=lambda exc: {"ok": False, "error": str(exc)},
+            parent=self,
+        )
+        worker.result_ready.connect(_done)
+        worker.finished.connect(worker.deleteLater)
+        self._toggle_sched_worker = worker
+        worker.start()
+
     def load_data(self) -> None:
         """Carica e inizializza dati (`load_data`) di `SchedulerSettingsWidget`."""
         self._load_system_report_defaults()
 
-        def _fetch_scheduler_snapshot() -> tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str]]:
+        def _fetch_scheduler_snapshot() -> tuple[
+            list[ScheduledTaskSpec],
+            dict[str, WindowsTaskStatus],
+            dict[str, str],
+            Optional[dict[str, Any]],
+        ]:
             """Recupera e restituisce scheduler snapshot (`_fetch_scheduler_snapshot`) di `SchedulerSettingsWidget`.
 
             Returns:
-                tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str]]: Dizionario strutturato con i dati risultanti dall'operazione.
+                tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str], Optional[dict[str, Any]]]: Snapshot dei task, stati, ultimi risultati e metadati scheduler remoto.
             """
             pkg = _get_scheduler_pkg()
             if is_http_thin_client() or pkg is None:
@@ -516,24 +690,53 @@ class SchedulerSettingsWidget(QWidget):
                 finally:
                     sdk.close()
                 running = bool(raw_res.get("scheduler_running", False))
-                specs = [ScheduledTaskSpec.from_dict(r) for r in (raw_res.get("tasks") or [])]
+                cfg_enabled = raw_res.get("scheduler_engine_enabled")
+                env_disabled = bool(raw_res.get("scheduler_disabled_by_env", False))
+                reason = str(raw_res.get("scheduler_status_reason") or "").strip().lower()
+                if not reason:
+                    if running:
+                        reason = "running"
+                    elif env_disabled:
+                        reason = "disabled_by_env"
+                    elif cfg_enabled is False:
+                        reason = "disabled_in_config"
+                    else:
+                        reason = "stopped"
+                remote_info = {
+                    "reachable": True,
+                    "running": running,
+                    "enabled_config": cfg_enabled,
+                    "env_disabled": env_disabled,
+                    "reason": reason,
+                }
+                raw_tasks = list(raw_res.get("tasks") or [])
+                specs: list[ScheduledTaskSpec] = []
                 status_map: dict[str, WindowsTaskStatus] = {}
                 latest_map: dict[str, str] = {}
-                for sp in specs:
+                for raw_task in raw_tasks:
+                    sp = ScheduledTaskSpec.from_dict(raw_task)
+                    specs.append(sp)
+                    if not sp.enabled:
+                        state_str = self.tr("Disabilitato")
+                    elif running:
+                        state_str = self.tr("Server Attivo")
+                    elif reason == "disabled_by_env":
+                        state_str = self.tr("Scheduler Bloccato (ENV)")
+                    elif reason == "disabled_in_config":
+                        state_str = self.tr("Scheduler Spento (config)")
+                    else:
+                        state_str = self.tr("Scheduler Fermo sul Server")
                     status_map[sp.task_name] = WindowsTaskStatus(
                         task_name=sp.task_name,
                         registered=running,
                         enabled=bool(sp.enabled),
-                        state=(
-                            self.tr("Server Attivo")
-                            if (running and sp.enabled)
-                            else (self.tr("Disabilitato") if not sp.enabled else self.tr("Server Offline"))
-                        ),
+                        state=state_str,
+                        next_run_time=str(raw_task.get("next_run_time") or "-") or "-",
                     )
                     match = next((lr for lr in runs if lr.get("job_name") == sp.job_key), None)
                     if match:
                         latest_map[sp.task_name] = f"{match.get('status')}: {str(match.get('summary') or '')[:36]}"
-                return specs, status_map, latest_map
+                return specs, status_map, latest_map, remote_info
 
             specs = load_saved_task_specs()
             statuses = list_paolosoft_tasks(specs)
@@ -548,23 +751,33 @@ class SchedulerSettingsWidget(QWidget):
                     if latest_runs:
                         lr = latest_runs[0]
                         latest_map[sp.task_name] = f"{lr.get('status')}: {str(lr.get('summary') or '')[:36]}"
-            return specs, status_map, latest_map
+            return specs, status_map, latest_map, None
 
-        def _apply_snapshot(snapshot: tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str]]) -> None:
+        def _apply_snapshot(
+            snapshot: tuple[
+                list[ScheduledTaskSpec],
+                dict[str, WindowsTaskStatus],
+                dict[str, str],
+                Optional[dict[str, Any]],
+            ],
+        ) -> None:
             """Esegue la procedura di snapshot (`_apply_snapshot`) di `SchedulerSettingsWidget`.
 
             Args:
-                snapshot (tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str]]): Snapshot grezzo dei dati estratti dal PMS TeamSystem.
+                snapshot (tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str], Optional[dict[str, Any]]]): Snapshot dei task, stati e metadati scheduler.
             """
-            specs, status_map, latest_map = snapshot
+            specs, status_map, latest_map, remote_info = snapshot
             self._specs = specs
             self._statuses = status_map
+            self._remote_scheduler_state = dict(remote_info or {})
+            self._update_server_scheduler_controls()
 
             selected_id = self._current_task_id or (self._specs[0].task_id if self._specs else None)
             self.tasks_table.blockSignals(True)
             self.tasks_table.setRowCount(len(self._specs))
             selected_row = 0
 
+            remote_reason = str((remote_info or {}).get("reason") or "")
             for idx, spec in enumerate(self._specs):
                 st = self._statuses.get(spec.task_name)
                 state_txt = st.state if st else self.tr("Non registrato")
@@ -580,6 +793,17 @@ class SchedulerSettingsWidget(QWidget):
                 item_state = QTableWidgetItem(state_txt)
                 if st and st.registered and st.enabled:
                     item_state.setForeground(QColor("#15803d"))
+                elif remote_info is not None and st and (not st.registered) and st.enabled:
+                    item_state.setForeground(
+                        QColor("#b91c1c" if remote_reason == "disabled_by_env" else "#b45309")
+                    )
+                    item_state.setToolTip(
+                        self.tr(
+                            "Il Server è ONLINE, ma il motore scheduler interno è fermo. "
+                            "Usa il pulsante '▶ Attiva Scheduler Server' oppure imposta "
+                            "'scheduler_engine_enabled': true in config.json del Server."
+                        )
+                    )
                 elif st and st.registered:
                     item_state.setForeground(QColor("#b45309"))
                 else:
@@ -605,6 +829,8 @@ class SchedulerSettingsWidget(QWidget):
             Args:
                 err (Any): Messaggio o eccezione ricevuta dal worker asincrono.
             """
+            self._remote_scheduler_state = {"reachable": False, "running": False, "reason": "unreachable"}
+            self._update_server_scheduler_controls()
             self.desktop_status_lbl.setText(
                 self.tr("⚠️ Errore connessione Scheduler Server: {err}").format(err=str(err))
             )
@@ -1472,6 +1698,17 @@ class SchedulerSettingsWidget(QWidget):
                 printer_name=(str(opts.get("printer_name") or "").strip() or None),
                 trigger_source="ui",
             ),
+            "breakfast.send_forecast": lambda: client.run_breakfast_forecast(
+                start_day=str(opts.get("start_day") or "tomorrow"),
+                days_count=max(1, min(14, int(opts.get("days_count") or 7))),
+                delivery_channel=delivery_channel,
+                recipients=recipients,
+                whatsapp_recipients=whatsapp_recipients,
+                only_if_changed=bool(opts.get("only_if_changed", False)),
+                auto_print=bool(opts.get("auto_print", False)),
+                printer_name=(str(opts.get("printer_name") or "").strip() or None),
+                trigger_source="ui",
+            ),
             "breakfast.send_weekly": lambda: client.run_breakfast_weekly(
                 delivery_channel=delivery_channel,
                 recipients=recipients,
@@ -1675,6 +1912,8 @@ class SchedulerSettingsWidget(QWidget):
         out: dict[str, Any] = {
             "core_ok": False,
             "core_detail": "",
+            "scheduler_running": None,
+            "scheduler_detail": "",
             "pms_ok": False,
             "pms_detail": "",
             "messaging_ok": False,
@@ -1748,6 +1987,18 @@ class SchedulerSettingsWidget(QWidget):
             try:
                 sdk = PaoloSoftApiClient.from_active_config()
                 try:
+                    if hasattr(sdk.core, "list_scheduler_tasks"):
+                        sched_res = sdk.core.list_scheduler_tasks() or {}
+                        sched_running = bool(sched_res.get("scheduler_running", False))
+                        out["scheduler_running"] = sched_running
+                        if sched_running:
+                            out["scheduler_detail"] = "Attivo sul Server"
+                        elif sched_res.get("scheduler_disabled_by_env"):
+                            out["scheduler_detail"] = "Bloccato da PAOLOSOFT_DISABLE_INTERNAL_SCHEDULER=1"
+                        elif sched_res.get("scheduler_engine_enabled") is False:
+                            out["scheduler_detail"] = "Spento (scheduler_engine_enabled=false in config.json)"
+                        else:
+                            out["scheduler_detail"] = "Spento sul Server"
                     items = sdk.core.list_delivery_outbox(status="PENDING,FAILED_EXPIRED", limit=100).get("items") or []
                 finally:
                     sdk.close()
@@ -1796,14 +2047,23 @@ class SchedulerSettingsWidget(QWidget):
         )
         lines = [
             f"• Core API ({core_ep_display}): {'🟢 ' if d.get('core_ok') else '🔴 '}{d.get('core_detail')}",
-            f"• PMS TeamSystem: {'🟢 ' if d.get('pms_ok') else '🟡 '}{d.get('pms_detail')}",
-            f"• Messaging / WhatsApp: {'🟢 ONLINE' if d.get('messaging_ok') else '🔴 OFFLINE'} | "
-            f"Desktop: {'🟢 Sbloccato' if d.get('desktop_unlocked') else '🔴 Bloccato'}",
-            f"• Auto-Avvio Windows: {'🟢 ' if d.get('autostart_ok') else '🔴 '}{d.get('autostart_detail')}",
-            f"• Coda Outbox WhatsApp: {d.get('pending_count', 0)} in attesa, {d.get('expired_count', 0)} scaduti",
         ]
+        if d.get("scheduler_running") is not None:
+            lines.append(
+                f"• Scheduler Automatico Server: {'🟢 ' if d.get('scheduler_running') else '🔴 '}{d.get('scheduler_detail')}"
+            )
+        lines.extend(
+            [
+                f"• PMS TeamSystem: {'🟢 ' if d.get('pms_ok') else '🟡 '}{d.get('pms_detail')}",
+                f"• Messaging / WhatsApp: {'🟢 ONLINE' if d.get('messaging_ok') else '🔴 OFFLINE'} | "
+                f"Desktop: {'🟢 Sbloccato' if d.get('desktop_unlocked') else '🔴 Bloccato'}",
+                f"• Auto-Avvio Windows: {'🟢 ' if d.get('autostart_ok') else '🔴 '}{d.get('autostart_detail')}",
+                f"• Coda Outbox WhatsApp: {d.get('pending_count', 0)} in attesa, {d.get('expired_count', 0)} scaduti",
+            ]
+        )
         all_green = bool(
             d.get("core_ok")
+            and (d.get("scheduler_running") is not False)
             and d.get("messaging_ok")
             and d.get("desktop_unlocked")
             and d.get("autostart_ok")
@@ -1821,5 +2081,6 @@ class SchedulerSettingsWidget(QWidget):
         self._run_worker = stop_background_task(self._run_worker)
         self._outbox_worker = stop_background_task(getattr(self, "_outbox_worker", None))
         self._diag_worker = stop_background_task(getattr(self, "_diag_worker", None))
+        self._toggle_sched_worker = stop_background_task(getattr(self, "_toggle_sched_worker", None))
         if hasattr(self, "_task_manager"):
             self._task_manager.shutdown()
