@@ -21,8 +21,10 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
+    QRadioButton,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -39,8 +41,10 @@ from features.breakfast.config import (
     get_breakfast_excel_path,
     get_breakfast_room_service_price,
 )
+from features.breakfast.domain import normalize_breakfast_room_key
 from core.service_ports import get_core_service_client
 from core.ui_ports import create_task_manager
+from ui.button_styles import apply_button_style
 
 logger = logging.getLogger(__name__)
 
@@ -133,18 +137,14 @@ class BreakfastHistoryWidget(QWidget):
         filter_row.addWidget(self.end_date_edit)
 
         self.refresh_btn = QPushButton(self.tr("🔄 Aggiorna"))
-        self.refresh_btn.setStyleSheet(
-            "background-color: #2563eb; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;"
-        )
+        apply_button_style(self.refresh_btn, "#2563eb", padding_v=5, padding_h=12, radius=4)
         self.refresh_btn.clicked.connect(self.refresh_data)
         filter_row.addWidget(self.refresh_btn)
 
         filter_row.addStretch(1)
 
         self.import_excel_btn = QPushButton(self.tr("📥 Importa da Excel (.xlsx)..."))
-        self.import_excel_btn.setStyleSheet(
-            "background-color: #0d9488; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;"
-        )
+        apply_button_style(self.import_excel_btn, "#0d9488", padding_v=5, padding_h=12, radius=4)
         self.import_excel_btn.clicked.connect(self._on_import_from_excel)
         filter_row.addWidget(self.import_excel_btn)
 
@@ -260,6 +260,20 @@ class BreakfastHistoryWidget(QWidget):
         e_hdr = self.entries_table.horizontalHeader()
         e_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         e_hdr.setStretchLastSection(True)
+        for col, width in (
+            (0, 68),
+            (1, 155),
+            (2, 130),
+            (3, 72),
+            (4, 72),
+            (5, 70),
+            (6, 70),
+            (7, 145),
+            (8, 66),
+            (9, 96),
+            (10, 110),
+        ):
+            self.entries_table.setColumnWidth(col, width)
         detail_v.addWidget(self.entries_table, 1)
 
         # Editing & Re-Sync Action Buttons
@@ -285,18 +299,14 @@ class BreakfastHistoryWidget(QWidget):
         btn_row.addStretch(1)
 
         self.save_db_btn = QPushButton(self.tr("💾 Salva Modifiche DB"))
-        self.save_db_btn.setStyleSheet(
-            "background-color: #0284c7; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_db_btn, "#0284c7", padding_v=6, padding_h=14, radius=4)
         self.save_db_btn.clicked.connect(
             lambda _checked=False: self._save_selected_day(sync_excel=False)
         )
         btn_row.addWidget(self.save_db_btn)
 
         self.save_and_sync_excel_btn = QPushButton(self.tr("📊 Salva & Ri-sincronizza su Excel"))
-        self.save_and_sync_excel_btn.setStyleSheet(
-            "background-color: #059669; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_and_sync_excel_btn, "#059669", padding_v=6, padding_h=14, radius=4)
         self.save_and_sync_excel_btn.clicked.connect(
             lambda _checked=False: self._save_selected_day(sync_excel=True)
         )
@@ -575,12 +585,62 @@ class BreakfastHistoryWidget(QWidget):
         self._is_loading_entries = True
         try:
             self.entries_table.setRowCount(0)
-            for entry in day_data.get("entries") or []:
+            for entry in self._merge_day_entries_for_editor(day_data.get("entries") or [], default_rs_price=rsp):
                 self._append_entry_row(entry)
         finally:
             self._is_loading_entries = False
         self._set_detail_controls_enabled(True)
         self._recalculate_detail_totals()
+
+    @staticmethod
+    def _merge_day_entries_for_editor(
+        raw_entries: list[dict[str, Any]],
+        *,
+        default_rs_price: float,
+    ) -> list[dict[str, Any]]:
+        """Accorpa in una singola riga camera eventuali coppie `(colazione + Room Service)` per l'editor storico (`_merge_day_entries_for_editor`).
+
+        Preserva invariati gli eventuali Room Service autonomi (`0` pax) la cui camera non compare tra
+        le righe colazione ordinarie.
+
+        Args:
+            raw_entries (list[dict[str, Any]]): Voci grezze del registro DB per la giornata selezionata.
+            default_rs_price (float): Tariffa predefinita del Room Service per la giornata.
+
+        Returns:
+            list[dict[str, Any]]: Elenco normalizzato di righe pronte per la tabella editor dello Storico DB.
+        """
+        merged: list[dict[str, Any]] = []
+        reg_index_by_room: dict[str, int] = {}
+
+        for raw in raw_entries:
+            if not raw.get("is_room_service"):
+                item = dict(raw)
+                item["_rs_active"] = False
+                item["_rs_price"] = round(max(0.0, float(default_rs_price)), 2)
+                rk = normalize_breakfast_room_key(item.get("room_number"))
+                if rk and rk not in reg_index_by_room:
+                    reg_index_by_room[rk] = len(merged)
+                merged.append(item)
+
+        for raw in raw_entries:
+            if not raw.get("is_room_service"):
+                continue
+            rk = normalize_breakfast_room_key(raw.get("room_number"))
+            rs_cost = round(max(0.0, float(raw.get("total_cost") if raw.get("total_cost") is not None else default_rs_price)), 2)
+            if rk and rk in reg_index_by_room and not merged[reg_index_by_room[rk]].get("_rs_active"):
+                target = merged[reg_index_by_room[rk]]
+                target["_rs_active"] = True
+                target["_rs_price"] = rs_cost
+                target["_rs_orig_entry"] = dict(raw)
+                target["total_cost"] = round(float(target.get("total_cost") or 0.0) + rs_cost, 2)
+            else:
+                item = dict(raw)
+                item["_rs_active"] = True
+                item["_rs_price"] = rs_cost
+                merged.append(item)
+
+        return merged
 
     def _active_tariffs(self) -> tuple[float, float, float, float]:
         """Esegue l'operazione di attivo tariffs (`_active_tariffs`) di `BreakfastHistoryWidget`.
@@ -650,20 +710,53 @@ class BreakfastHistoryWidget(QWidget):
         sp_f.valueChanged.connect(lambda _val=0, w=sp_f: self._on_entry_widget_changed(w))
         self.entries_table.setCellWidget(row_idx, 6, sp_f)
 
-        chk_rs = QCheckBox()
-        chk_rs.setChecked(bool(entry.get("is_room_service", False)))
+        _ap, _cp, _bp, default_rsp = self._active_tariffs()
+        rs_checked = bool(entry.get("_rs_active", entry.get("is_room_service", False)))
+        raw_rs_price = entry.get("_rs_price")
+        if raw_rs_price is None:
+            raw_rs_price = entry.get("total_cost") if entry.get("is_room_service") else default_rsp
+        init_rs_price = round(max(0.0, float(raw_rs_price if raw_rs_price is not None else default_rsp)), 2)
+        if init_rs_price <= 0.0 and not rs_checked:
+            init_rs_price = round(max(0.0, float(default_rsp)), 2)
+
         rs_wrap = QWidget()
+        rs_wrap.setStyleSheet("background: transparent;")
         rs_lay = QHBoxLayout(rs_wrap)
-        rs_lay.setContentsMargins(0, 0, 0, 0)
-        rs_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rs_lay.setContentsMargins(4, 1, 4, 1)
+        rs_lay.setSpacing(4)
+
+        chk_rs = QCheckBox()
+        chk_rs.setEnabled(True)
+        chk_rs.setChecked(rs_checked)
+        chk_rs.setToolTip(
+            self.tr("Attiva o disattiva il supplemento Room Service per questa camera (modificabile anche su date passate).")
+        )
+
+        sp_rs = QDoubleSpinBox()
+        sp_rs.setRange(0.0, 1000.0)
+        sp_rs.setDecimals(2)
+        sp_rs.setPrefix("€ ")
+        sp_rs.setValue(init_rs_price)
+        sp_rs.setEnabled(rs_checked)
+
         rs_lay.addWidget(chk_rs)
+        rs_lay.addWidget(sp_rs, 1)
         rs_wrap._checkbox = chk_rs  # type: ignore[attr-defined]
+        rs_wrap._price_spin = sp_rs  # type: ignore[attr-defined]
         chk_rs.stateChanged.connect(
             lambda _st=0, w=rs_wrap: self._on_entry_widget_changed(w, rs_toggled=True)
         )
+        sp_rs.valueChanged.connect(
+            lambda _val=0.0, w=rs_wrap: self._on_entry_widget_changed(w, rs_price_changed=True)
+        )
         self.entries_table.setCellWidget(row_idx, 7, rs_wrap)
 
-        it_pax = QTableWidgetItem(str(int(entry.get("total_pax") or 0)))
+        a_init = int(entry.get("adults_normal") or 0)
+        c_init = int(entry.get("children_normal") or 0)
+        b_init = int(entry.get("box_count") or 0)
+        f_init = int(entry.get("free_count") or 0)
+        init_pax = a_init + c_init + b_init + f_init
+        it_pax = QTableWidgetItem(str(init_pax if init_pax > 0 else int(entry.get("total_pax") or 0)))
         it_pax.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         it_pax.setFlags(it_pax.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.entries_table.setItem(row_idx, 8, it_pax)
@@ -699,18 +792,39 @@ class BreakfastHistoryWidget(QWidget):
                     return r
         return -1
 
-    def _on_entry_widget_changed(self, widget: QWidget, *, rs_toggled: bool = False) -> None:
+    def _on_entry_widget_changed(
+        self,
+        widget: QWidget,
+        *,
+        rs_toggled: bool = False,
+        rs_price_changed: bool = False,
+    ) -> None:
         """Gestisce l'evento o il callback relativo a voce widget grafico modificato (`_on_entry_widget_changed`) di `BreakfastHistoryWidget`.
 
         Args:
             widget (QWidget): Parametro relativo a widget grafico (`widget`).
             rs_toggled (bool): Parametro relativo a Room Service toggled (`rs_toggled`).
+            rs_price_changed (bool): `True` se è cambiata la tariffa R.S. della singola riga.
         """
         if self._is_loading_entries:
             return
         row = self._resolve_entry_widget_row(widget)
         if row >= 0:
-            self._on_entry_row_changed(row, rs_toggled=rs_toggled)
+            self._on_entry_row_changed(row, rs_toggled=rs_toggled, rs_price_changed=rs_price_changed)
+
+    def _row_rs_widgets(self, row: int) -> tuple[Optional[QCheckBox], Optional[QDoubleSpinBox]]:
+        """Restituisce la coppia `(checkbox, spinbox_prezzo)` del Room Service per una riga (`_row_rs_widgets`).
+
+        Args:
+            row (int): Indice della riga nella tabella di dettaglio.
+
+        Returns:
+            tuple[Optional[QCheckBox], Optional[QDoubleSpinBox]]: Checkbox e spinbox tariffa R.S. della riga.
+        """
+        wrap = self.entries_table.cellWidget(row, 7)
+        if wrap is not None:
+            return getattr(wrap, "_checkbox", None), getattr(wrap, "_price_spin", None)
+        return None, None
 
     def _row_rs_checkbox(self, row: int) -> Optional[QCheckBox]:
         """Esegue l'operazione di riga Room Service casella di spunta (`_row_rs_checkbox`) di `BreakfastHistoryWidget`.
@@ -721,17 +835,22 @@ class BreakfastHistoryWidget(QWidget):
         Returns:
             Optional[QCheckBox]: Istanza di `Optional[QCheckBox]` risultante dall'esecuzione.
         """
-        wrap = self.entries_table.cellWidget(row, 7)
-        if wrap is not None and hasattr(wrap, "_checkbox"):
-            return wrap._checkbox
-        return None
+        chk, _sp = self._row_rs_widgets(row)
+        return chk
 
-    def _on_entry_row_changed(self, row: int, *, rs_toggled: bool = False) -> None:
+    def _on_entry_row_changed(
+        self,
+        row: int,
+        *,
+        rs_toggled: bool = False,
+        rs_price_changed: bool = False,
+    ) -> None:
         """Gestisce l'evento o il callback relativo a voce riga modificato (`_on_entry_row_changed`) di `BreakfastHistoryWidget`.
 
         Args:
             row (int): Riga dati (modello ORM, dizionario o elemento di tabella).
             rs_toggled (bool): Parametro relativo a Room Service toggled (`rs_toggled`).
+            rs_price_changed (bool): `True` se è stata modificata la tariffa Room Service della riga.
         """
         if self._is_loading_entries:
             return
@@ -739,7 +858,7 @@ class BreakfastHistoryWidget(QWidget):
         sp_c = self.entries_table.cellWidget(row, 4)
         sp_b = self.entries_table.cellWidget(row, 5)
         sp_f = self.entries_table.cellWidget(row, 6)
-        chk_rs = self._row_rs_checkbox(row)
+        chk_rs, sp_rs = self._row_rs_widgets(row)
         sp_cost = self.entries_table.cellWidget(row, 9)
 
         a = sp_a.value() if isinstance(sp_a, QSpinBox) else 0
@@ -749,18 +868,23 @@ class BreakfastHistoryWidget(QWidget):
         is_rs = chk_rs.isChecked() if isinstance(chk_rs, QCheckBox) else False
         tot_pax = a + c + b + f
 
+        ap, cp, bp, rsp = self._active_tariffs()
+        if isinstance(sp_rs, QDoubleSpinBox):
+            sp_rs.setEnabled(is_rs)
+            if is_rs and rs_toggled and sp_rs.value() <= 0.0:
+                sp_rs.blockSignals(True)
+                sp_rs.setValue(round(float(rsp), 2))
+                sp_rs.blockSignals(False)
+        rs_val = round(float(sp_rs.value()), 2) if (is_rs and isinstance(sp_rs, QDoubleSpinBox)) else 0.0
+
         it_pax = self.entries_table.item(row, 8)
         if it_pax:
             it_pax.setText(str(tot_pax))
 
-        ap, cp, bp, rsp = self._active_tariffs()
         if isinstance(sp_cost, QDoubleSpinBox):
+            base_bf_cost = round(a * ap + c * cp + b * bp, 2)
             sp_cost.blockSignals(True)
-            if is_rs:
-                if rs_toggled or sp_cost.value() == 0.0:
-                    sp_cost.setValue(round(float(rsp), 2))
-            else:
-                sp_cost.setValue(round(a * ap + c * cp + b * bp, 2))
+            sp_cost.setValue(round(base_bf_cost + rs_val, 2))
             sp_cost.blockSignals(False)
 
         self._recalculate_detail_totals()
@@ -782,11 +906,15 @@ class BreakfastHistoryWidget(QWidget):
             it_pax = self.entries_table.item(r, 8)
             pax_val = int(it_pax.text()) if (it_pax and it_pax.text().isdigit()) else 0
             tot_cost += cost_val
-            if is_rs:
+            if pax_val > 0:
+                reg_rooms += 1
+                tot_pax += pax_val
+                if is_rs:
+                    rs_rooms += 1
+            elif is_rs:
                 rs_rooms += 1
             else:
                 reg_rooms += 1
-                tot_pax += pax_val
         self.detail_totals_lbl.setText(
             self.tr("Camere: {rm} | R.S.: {rs} | Pax: {px} | Totale: € {c:.2f}").format(
                 rm=reg_rooms,
@@ -816,6 +944,8 @@ class BreakfastHistoryWidget(QWidget):
             "free_count": 0,
             "infants_count": 0,
             "is_room_service": is_room_service,
+            "_rs_active": is_room_service,
+            "_rs_price": rsp,
             "total_pax": 0 if is_room_service else 1,
             "total_cost": rsp if is_room_service else ap,
             "entry_source": "manual_extra",
@@ -838,9 +968,14 @@ class BreakfastHistoryWidget(QWidget):
     def _collect_entries_from_table(self) -> list[dict[str, Any]]:
         """Analizza ed estrae voci da tabella (`_collect_entries_from_table`) di `BreakfastHistoryWidget`.
 
+        Se una camera presenta sia colazioni (`pax > 0`) sia `R.S.` spuntato, emette in modo
+        coerente entrambe le voci del registro giornaliero (voce colazione ordinaria + voce
+        supplemento Room Service separata) preservando l'integrità dei conteggi pax ed Excel.
+
         Returns:
-            list[dict[str, Any]]: Dizionario strutturato con i dati risultanti dall'operazione.
+            list[dict[str, Any]]: Elenco di dizionari entry pronti per `save_breakfast_ledger_day`.
         """
+        _ap, _cp, _bp, default_rsp = self._active_tariffs()
         entries: list[dict[str, Any]] = []
         for r in range(self.entries_table.rowCount()):
             it_room = self.entries_table.item(r, 0)
@@ -856,7 +991,7 @@ class BreakfastHistoryWidget(QWidget):
             sp_c = self.entries_table.cellWidget(r, 4)
             sp_b = self.entries_table.cellWidget(r, 5)
             sp_f = self.entries_table.cellWidget(r, 6)
-            chk_rs = self._row_rs_checkbox(r)
+            chk_rs, sp_rs = self._row_rs_widgets(r)
             sp_cost = self.entries_table.cellWidget(r, 9)
             it_src = self.entries_table.item(r, 10)
             note_txt = (self.entries_table.item(r, 11).text() if self.entries_table.item(r, 11) else "").strip()
@@ -865,33 +1000,96 @@ class BreakfastHistoryWidget(QWidget):
             c = sp_c.value() if isinstance(sp_c, QSpinBox) else 0
             b = sp_b.value() if isinstance(sp_b, QSpinBox) else 0
             f = sp_f.value() if isinstance(sp_f, QSpinBox) else 0
+            pax_sum = a + c + b + f
             is_rs = chk_rs.isChecked() if isinstance(chk_rs, QCheckBox) else False
-            cost_val = sp_cost.value() if isinstance(sp_cost, QDoubleSpinBox) else 0.0
+            rs_val = round(max(0.0, float(sp_rs.value())), 2) if isinstance(sp_rs, QDoubleSpinBox) else default_rsp
+            cost_val = round(max(0.0, float(sp_cost.value())), 2) if isinstance(sp_cost, QDoubleSpinBox) else 0.0
             src_raw = str(it_src.data(Qt.ItemDataRole.UserRole) or "manual_extra") if it_src else "manual_extra"
+            res_id = str(orig_d.get("reservation_id") or "")
+            res_code = str(orig_d.get("reservation_code") or "")
+            common_meta = {
+                "room_number": rm_num,
+                "reservation_id": res_id,
+                "reservation_code": res_code,
+                "booker_name": str(orig_d.get("booker_name") or guest_txt),
+                "guest_names": guest_txt,
+                "meal_note": note_txt,
+                "check_in_date": orig_d.get("check_in_date"),
+                "check_out_date": orig_d.get("check_out_date"),
+            }
 
-            entries.append(
-                {
-                    "room_number": rm_num,
-                    "reservation_id": str(orig_d.get("reservation_id") or ""),
-                    "reservation_code": str(orig_d.get("reservation_code") or ""),
-                    "booker_name": str(orig_d.get("booker_name") or guest_txt),
-                    "guest_names": guest_txt,
-                    "board_name": board_txt or ("Room Service" if is_rs else "Camera e Colazione"),
-                    "adults_normal": a,
-                    "children_normal": c,
-                    "box_count": b,
-                    "free_count": f,
-                    "infants_count": int(orig_d.get("infants_count") or 0),
-                    "is_room_service": is_rs,
-                    "total_pax": (a + c + b + f) if (a + c + b + f) > 0 else (1 if is_rs else 0),
-                    "total_cost": round(float(cost_val), 2),
-                    "preserve_explicit_cost": True,
-                    "entry_source": src_raw,
-                    "meal_note": note_txt,
-                    "check_in_date": orig_d.get("check_in_date"),
-                    "check_out_date": orig_d.get("check_out_date"),
-                }
-            )
+            if pax_sum > 0 and is_rs:
+                bf_cost = round(max(0.0, cost_val - rs_val), 2)
+                entries.append(
+                    {
+                        **common_meta,
+                        "board_name": board_txt or "Camera e Colazione",
+                        "adults_normal": a,
+                        "children_normal": c,
+                        "box_count": b,
+                        "free_count": f,
+                        "infants_count": int(orig_d.get("infants_count") or 0),
+                        "is_room_service": False,
+                        "total_pax": pax_sum,
+                        "total_cost": bf_cost,
+                        "preserve_explicit_cost": True,
+                        "entry_source": src_raw,
+                    }
+                )
+                rs_orig = orig_d.get("_rs_orig_entry") if isinstance(orig_d.get("_rs_orig_entry"), dict) else {}
+                rs_src = str(rs_orig.get("entry_source") or ("manual_override" if res_id else "manual_extra"))
+                entries.append(
+                    {
+                        **common_meta,
+                        "board_name": "Room Service",
+                        "adults_normal": 0,
+                        "children_normal": 0,
+                        "box_count": 0,
+                        "free_count": 0,
+                        "infants_count": 0,
+                        "is_room_service": True,
+                        "pax_display": "R.S.",
+                        "total_pax": 0,
+                        "total_cost": rs_val,
+                        "preserve_explicit_cost": True,
+                        "entry_source": rs_src,
+                    }
+                )
+            elif pax_sum == 0 and is_rs:
+                entries.append(
+                    {
+                        **common_meta,
+                        "board_name": board_txt or "Room Service",
+                        "adults_normal": 0,
+                        "children_normal": 0,
+                        "box_count": 0,
+                        "free_count": 0,
+                        "infants_count": 0,
+                        "is_room_service": True,
+                        "pax_display": "R.S.",
+                        "total_pax": 0,
+                        "total_cost": cost_val if cost_val > 0.0 else rs_val,
+                        "preserve_explicit_cost": True,
+                        "entry_source": src_raw,
+                    }
+                )
+            else:
+                entries.append(
+                    {
+                        **common_meta,
+                        "board_name": board_txt or "Camera e Colazione",
+                        "adults_normal": a,
+                        "children_normal": c,
+                        "box_count": b,
+                        "free_count": f,
+                        "infants_count": int(orig_d.get("infants_count") or 0),
+                        "is_room_service": False,
+                        "total_pax": pax_sum,
+                        "total_cost": cost_val,
+                        "preserve_explicit_cost": True,
+                        "entry_source": src_raw,
+                    }
+                )
         return entries
 
     def _save_selected_day(self, *, sync_excel: bool) -> None:
@@ -1024,40 +1222,149 @@ class BreakfastHistoryWidget(QWidget):
             return chosen - timedelta(days=chosen.weekday())
         return None
 
-    def _on_import_from_excel(self) -> None:
-        """Gestisce l'evento o il callback relativo a importazione da Excel (`_on_import_from_excel`) di `BreakfastHistoryWidget`.
+    def _prompt_excel_import_options(
+        self,
+        *,
+        default_file: str = "",
+        default_date: Optional[date] = None,
+    ) -> Optional[tuple[str, Optional[date], bool]]:
+        """Mostra il dialogo di scelta file Excel e ambito importazione (singola giornata o tutto il file) (`_prompt_excel_import_options`).
+
+        Args:
+            default_file (str): Percorso iniziale del file Excel (precompilato dalle impostazioni se configurato).
+            default_date (Optional[date]): Data predefinita per l'importazione di una singola giornata (default: oggi).
+
+        Returns:
+            Optional[tuple[str, Optional[date], bool]]: Tupla `(file_path, target_date_or_None, overwrite_existing)`
+                oppure `None` se l'operatore annulla.
         """
-        default_dir = get_breakfast_excel_path()
-        if default_dir and os.path.isfile(default_dir):
-            start_path = default_dir
-        else:
-            start_path = os.path.join(app_dir(), "archive", "colazioni")
-            if not os.path.isdir(start_path):
-                start_path = app_dir()
+        dlg = QDialog(self)
+        dlg.setWindowTitle(self.tr("Importa Registro Colazioni da Excel (.xlsx)"))
+        dlg.setMinimumWidth(520)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(10)
 
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            self.tr("Seleziona File Excel Settimanale Colazioni (.xlsx) da Importare"),
-            start_path,
-            self.tr("File Excel (*.xlsx);;Tutti i file (*.*)"),
+        intro = QLabel(
+            self.tr(
+                "Scegli se importare <b>solo una singola giornata</b> (senza modificare gli altri giorni "
+                "già presenti nel database) oppure l'intero file Excel settimanale:"
+            )
         )
-        if not chosen:
-            return
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
 
+        file_row = QHBoxLayout()
+        file_edit = QLineEdit(default_file)
+        file_edit.setMaximumWidth(16777215)
+        file_edit.setPlaceholderText(self.tr("Percorso file Excel (.xlsx)..."))
+        browse_btn = QPushButton(self.tr("Sfoglia..."))
+
+        def _browse() -> None:
+            """Apre il selettore file per individuare il file Excel colazioni (`.xlsx`) (`_browse`)."""
+            cur = file_edit.text().strip()
+            if cur and os.path.isfile(cur):
+                start = cur
+            else:
+                start = os.path.join(app_dir(), "archive", "colazioni")
+                if not os.path.isdir(start):
+                    start = app_dir()
+            picked, _ = QFileDialog.getOpenFileName(
+                dlg,
+                self.tr("Seleziona File Excel Settimanale Colazioni (.xlsx)"),
+                start,
+                self.tr("File Excel (*.xlsx);;Tutti i file (*.*)"),
+            )
+            if picked:
+                file_edit.setText(picked)
+
+        browse_btn.clicked.connect(_browse)
+        file_row.addWidget(QLabel(self.tr("File Excel:")))
+        file_row.addWidget(file_edit, 1)
+        file_row.addWidget(browse_btn)
+        lay.addLayout(file_row)
+
+        rb_single = QRadioButton(self.tr("Importa solo una giornata specifica:"))
+        rb_single.setChecked(True)
+        rb_all = QRadioButton(self.tr("Importa tutto il file Excel (tutti i fogli e tutte le giornate)"))
+
+        day_edit = QDateEdit()
+        day_edit.setCalendarPopup(True)
+        day_edit.setDisplayFormat("dd/MM/yyyy")
+        ref_d = default_date or date.today()
+        day_edit.setDate(QDate(ref_d.year, ref_d.month, ref_d.day))
+
+        single_row = QHBoxLayout()
+        single_row.addWidget(rb_single)
+        single_row.addWidget(day_edit)
+        single_row.addStretch(1)
+        lay.addLayout(single_row)
+        lay.addWidget(rb_all)
+
+        rb_single.toggled.connect(lambda checked: day_edit.setEnabled(bool(checked)))
+
+        overwrite_chk = QCheckBox(self.tr("Sovrascrivi nel database se la giornata esiste già"))
+        overwrite_chk.setChecked(True)
+        lay.addWidget(overwrite_chk)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        ok_btn = btns.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_btn is not None:
+            ok_btn.setText(self.tr("Importa"))
+            apply_button_style(ok_btn, "#0d9488", padding_v=5, padding_h=14, radius=4)
+        cancel_btn = btns.button(QDialogButtonBox.StandardButton.Cancel)
+        if cancel_btn is not None:
+            cancel_btn.setText(self.tr("Annulla"))
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+
+        chosen_path = file_edit.text().strip()
+        if not chosen_path:
+            QMessageBox.warning(
+                self,
+                self.tr("File Excel Mancante"),
+                self.tr("Seleziona prima un file Excel (.xlsx) da importare."),
+            )
+            return None
+
+        target_d: Optional[date] = None
+        if rb_single.isChecked():
+            qd = day_edit.date()
+            target_d = date(qd.year(), qd.month(), qd.day())
+        return chosen_path, target_d, bool(overwrite_chk.isChecked())
+
+    def run_excel_import(
+        self,
+        chosen: str,
+        *,
+        target_date: Optional[date] = None,
+        overwrite_existing: bool = True,
+    ) -> None:
+        """Avvia l'importazione da file Excel (singola giornata o intera cartella) nel registro DB (`run_excel_import`).
+
+        Args:
+            chosen (str): Percorso del file Excel `.xlsx` da importare.
+            target_date (Optional[date]): Data singola da importare, oppure `None` per importare tutti i giorni.
+            overwrite_existing (bool): Se `True`, sovrascrive eventuali giornate già presenti nel DB.
+        """
         def _import_work(fb_mon: Optional[date] = None) -> dict[str, Any]:
             """Esegue l'operazione di importazione work (`_import_work`) di `BreakfastHistoryWidget`.
 
             Args:
-                fb_mon (Optional[date]): Parametro relativo a Firebird mon (`fb_mon`).
+                fb_mon (Optional[date]): Lunedì di riferimento opzionale per fogli senza data nel titolo.
 
             Returns:
-                dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+                dict[str, Any]: Dizionario strutturato con l'esito dell'importazione.
             """
             client = get_core_service_client()
             return client.import_breakfast_ledger_excel(
                 chosen,
                 fallback_monday=fb_mon,
-                overwrite_existing=True,
+                overwrite_existing=overwrite_existing,
+                target_date=target_date,
             )
 
         def _finish_import(res: Any, *, prompted: bool = False) -> None:
@@ -1065,7 +1372,7 @@ class BreakfastHistoryWidget(QWidget):
 
             Args:
                 res (Any): Oggetto risultato restituito dall'operazione precedente.
-                prompted (bool): Parametro relativo a prompted (`prompted`).
+                prompted (bool): `True` se è già stato richiesto il lunedì di fallback.
             """
             if hasattr(self, "import_excel_btn"):
                 self.import_excel_btn.setEnabled(True)
@@ -1104,20 +1411,38 @@ class BreakfastHistoryWidget(QWidget):
                 )
                 return
 
-            self._apply_preset("all")
             imported_dates = list(res.get("imported_dates") or [])
-            self.refresh_data(select_service_date=imported_dates[-1] if imported_dates else None)
-            QMessageBox.information(
-                self,
-                self.tr("Importazione Completata"),
-                self.tr(
+            select_iso = target_date.isoformat() if target_date else (imported_dates[-1] if imported_dates else None)
+            if target_date is not None:
+                cur_s, cur_e = self._get_filter_dates()
+                if (cur_s is not None and target_date < cur_s) or (cur_e is not None and target_date > cur_e):
+                    self._apply_preset("all")
+            else:
+                self._apply_preset("all")
+
+            self.refresh_data(select_service_date=select_iso)
+            if target_date is not None:
+                if int(res.get("imported_days") or 0) > 0:
+                    msg_ok = self.tr(
+                        "Importata la giornata del {dt} ({entries} righe) nel database Firebird da:\n{path}"
+                    ).format(
+                        dt=target_date.strftime("%d/%m/%Y"),
+                        entries=int(res.get("imported_entries") or 0),
+                        path=os.path.basename(chosen),
+                    )
+                else:
+                    msg_ok = self.tr(
+                        "La giornata del {dt} era già presente nel database (nessuna sovrascrittura eseguita)."
+                    ).format(dt=target_date.strftime("%d/%m/%Y"))
+            else:
+                msg_ok = self.tr(
                     "Importati {days} giorni ({entries} righe) nel database Firebird da:\n{path}"
                 ).format(
                     days=int(res.get("imported_days") or 0),
                     entries=int(res.get("imported_entries") or 0),
                     path=os.path.basename(chosen),
-                ),
-            )
+                )
+            QMessageBox.information(self, self.tr("Importazione Completata"), msg_ok)
 
         if not self._run_async:
             try:
@@ -1129,3 +1454,19 @@ class BreakfastHistoryWidget(QWidget):
         if hasattr(self, "import_excel_btn"):
             self.import_excel_btn.setEnabled(False)
         self._run_history_task("import_excel", _import_work, _finish_import)
+
+    def _on_import_from_excel(self) -> None:
+        """Gestisce l'evento o il callback relativo a importazione da Excel (`_on_import_from_excel`) di `BreakfastHistoryWidget`."""
+        cfg_excel = (get_breakfast_excel_path() or "").strip()
+        opts = self._prompt_excel_import_options(
+            default_file=cfg_excel,
+            default_date=date.today(),
+        )
+        if opts is None:
+            return
+        chosen, target_d, overwrite_existing = opts
+        self.run_excel_import(
+            chosen,
+            target_date=target_d,
+            overwrite_existing=overwrite_existing,
+        )

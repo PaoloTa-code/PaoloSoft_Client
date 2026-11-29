@@ -914,20 +914,20 @@ class BreakfastReportDialog(QDialog):
             root (QVBoxLayout): Parametro relativo a radice (`root`).
         """
         bottom_layout = QHBoxLayout()
-        bottom_layout.setSpacing(12)
+        bottom_layout.setSpacing(6)
 
         button_specs = (
-            ("btn_excel", self.tr("📊 Aggiorna Excel Settimanale"), "#059669", self.export_excel),
-            ("btn_weekly_summary", self.tr("📸 Riepilogo Settimanale"), "#0d9488", self.show_or_send_weekly_summary),
-            ("btn_pdf", self.tr("📄 Anteprima / Salva PDF"), "#475569", self.export_pdf),
-            ("btn_print", self.tr("🖨️ Stampa PDF (Principale)"), "#0369a1", self.print_pdf),
-            ("btn_email", self.tr("✉️ Invia Email (PDF)..."), "#0284c7", self.open_email_dialog),
-            ("btn_whatsapp", self.tr("💬 Invia WhatsApp (PDF)..."), "#16a34a", self.open_whatsapp_dialog),
-            ("btn_send_all", self.tr("📤 Email + WhatsApp..."), "#7c3aed", self.open_multi_channel_dialog),
+            ("btn_excel", self.tr("📊 Aggiorna Excel"), "#059669", self.export_excel),
+            ("btn_weekly_summary", self.tr("📸 Riepilogo Sett."), "#0d9488", self.show_or_send_weekly_summary),
+            ("btn_pdf", self.tr("📄 Anteprima PDF"), "#475569", self.export_pdf),
+            ("btn_print", self.tr("🖨️ Stampa PDF"), "#0369a1", self.print_pdf),
+            ("btn_email", self.tr("✉️ Email (PDF)..."), "#0284c7", self.open_email_dialog),
+            ("btn_whatsapp", self.tr("💬 WhatsApp (PDF)..."), "#16a34a", self.open_whatsapp_dialog),
+            ("btn_send_all", self.tr("📤 Email + WA..."), "#7c3aed", self.open_multi_channel_dialog),
         )
         for attr, label, bg_hex, handler in button_specs:
             btn = QPushButton(label)
-            apply_button_style(btn, bg_hex, padding_v=9, padding_h=14, radius=4)
+            apply_button_style(btn, bg_hex, padding_v=8, padding_h=10, radius=4)
             btn.clicked.connect(handler)
             setattr(self, attr, btn)
             bottom_layout.addWidget(btn)

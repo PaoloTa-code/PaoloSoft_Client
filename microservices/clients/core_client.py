@@ -567,6 +567,7 @@ class CoreApiClient(BaseServiceClient):
         reference_year: Optional[int] = None,
         fallback_monday: Optional[date] = None,
         overwrite_existing: bool = True,
+        target_date: Optional[date] = None,
     ) -> dict[str, Any]:
         """Esegue l'operazione di importazione colazioni registro giornaliero colazioni Excel (`import_breakfast_ledger_excel`) di `CoreApiClient`.
 
@@ -575,6 +576,7 @@ class CoreApiClient(BaseServiceClient):
             reference_year (Optional[int]): Parametro relativo a riferimento anno (`reference_year`).
             fallback_monday (Optional[date]): Parametro relativo a fallback lunedì (`fallback_monday`).
             overwrite_existing (bool): Parametro relativo a overwrite esistente (`overwrite_existing`).
+            target_date (Optional[date]): Data singola opzionale da importare dal file Excel.
 
         Returns:
             dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
@@ -587,6 +589,7 @@ class CoreApiClient(BaseServiceClient):
             "reference_year": reference_year,
             "fallback_monday": fallback_monday.isoformat() if fallback_monday else None,
             "overwrite_existing": overwrite_existing,
+            "target_date": target_date.isoformat() if target_date else None,
         }
         if file_path and os.path.isfile(file_path):
             with open(file_path, "rb") as fh:
