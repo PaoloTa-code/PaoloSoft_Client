@@ -106,12 +106,11 @@ def create_pms_footer_bar(
     layout.setContentsMargins(0, 10, 0, 0)
     layout.setSpacing(10)
 
+    from ui.button_styles import apply_button_style
+
     save_btn = QPushButton(owner.tr("Salva Impostazioni PMS"))
     save_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))
-    save_btn.setStyleSheet(
-        "background-color: #0284c7; color: #ffffff; font-weight: bold; "
-        "padding: 7px 16px; border-radius: 5px;"
-    )
+    apply_button_style(save_btn, "#0284c7", padding_v=7, padding_h=16, radius=5)
     save_btn.clicked.connect(on_save)
     layout.addWidget(save_btn)
 
@@ -119,9 +118,14 @@ def create_pms_footer_bar(
         owner.save_pms_btn = save_btn
         owner.test_pms_btn = QPushButton(owner.tr("Verifica Accesso PMS"))
         owner.test_pms_btn.setIcon(QIcon(resource_path("assets/icons/refresh.svg")))
-        owner.test_pms_btn.setStyleSheet(
-            "background-color: #f1f5f9; color: #334155; font-weight: bold; "
-            "padding: 7px 16px; border: 1px solid #cbd5e1; border-radius: 5px;"
+        apply_button_style(
+            owner.test_pms_btn,
+            "#f1f5f9",
+            fg="#334155",
+            border="#cbd5e1",
+            padding_v=7,
+            padding_h=16,
+            radius=5,
         )
         if on_test is not None:
             owner.test_pms_btn.clicked.connect(on_test)
@@ -238,13 +242,23 @@ def _build_note_chips_bar(owner: Any) -> QScrollArea:
     chips_layout.setContentsMargins(6, 4, 6, 4)
     chips_layout.setSpacing(6)
 
+    from ui.button_styles import apply_button_style
+
     for tag, title in _PMS_NOTE_PLACEHOLDERS:
         btn = QPushButton(f"+ {title}")
         btn.setToolTip(f"{tag}")
-        btn.setStyleSheet(
-            "QPushButton { background: #ffffff; color: #0284c7; border: 1px solid #bae6fd; "
-            "border-radius: 4px; padding: 4px 8px; font-size: 11px; font-weight: normal; } "
-            "QPushButton:hover { background: #e0f2fe; }"
+        apply_button_style(
+            btn,
+            "#ffffff",
+            fg="#0284c7",
+            hover_bg="#e0f2fe",
+            pressed_bg="#bae6fd",
+            border="#bae6fd",
+            padding_v=4,
+            padding_h=8,
+            radius=4,
+            font_weight="normal",
+            font_size=11,
         )
         btn.clicked.connect(lambda _checked, t=tag: owner._insert_placeholder_to_pms_note(t))
         chips_layout.addWidget(btn)
@@ -301,9 +315,18 @@ def build_pms_notes_page(owner: Any, pms_port: Any) -> QScrollArea:
     preset_row.addWidget(preset_lbl)
     preset_row.addWidget(owner.pms_note_preset_combo, 1)
 
+    from ui.button_styles import apply_button_style
+
     owner.pms_reset_template_btn = QPushButton(owner.tr("Ripristina 2 Righe"))
-    owner.pms_reset_template_btn.setStyleSheet(
-        "background-color: #f8fafc; color: #475569; font-weight: normal; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 4px;"
+    apply_button_style(
+        owner.pms_reset_template_btn,
+        "#f8fafc",
+        fg="#475569",
+        border="#cbd5e1",
+        padding_v=4,
+        padding_h=10,
+        radius=4,
+        font_weight="normal",
     )
     owner.pms_reset_template_btn.clicked.connect(owner._reset_pms_note_template)
     preset_row.addWidget(owner.pms_reset_template_btn)
@@ -355,9 +378,16 @@ def build_pms_notes_page(owner: Any, pms_port: Any) -> QScrollArea:
     quote_header_row.addStretch()
 
     owner.pms_reset_quote_template_btn = QPushButton(owner.tr("Ripristina Predefinito Opzione"))
-    owner.pms_reset_quote_template_btn.setStyleSheet(
-        "background-color: #f8fafc; color: #475569; font-weight: normal; padding: 3px 8px; "
-        "border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px;"
+    apply_button_style(
+        owner.pms_reset_quote_template_btn,
+        "#f8fafc",
+        fg="#475569",
+        border="#cbd5e1",
+        padding_v=3,
+        padding_h=8,
+        radius=4,
+        font_weight="normal",
+        font_size=11,
     )
     owner.pms_reset_quote_template_btn.clicked.connect(owner._reset_pms_quote_note_template)
     quote_header_row.addWidget(owner.pms_reset_quote_template_btn)
@@ -509,13 +539,22 @@ def build_pms_expiration_page(owner: Any) -> QScrollArea:
     owner.pms_option_scheduler_status_lbl.setStyleSheet("font-size: 11px; color: #334155;")
     opt_exp_layout.addWidget(owner.pms_option_scheduler_status_lbl)
 
+    from ui.button_styles import apply_button_style
+
     sched_btn_row = QHBoxLayout()
     owner.pms_open_scheduler_btn = QPushButton(
         owner.tr("⚙️ Configura in Automazioni & Pianificazione...")
     )
-    owner.pms_open_scheduler_btn.setStyleSheet(
-        "background-color: #f8fafc; color: #0369a1; font-weight: bold; "
-        "padding: 6px 14px; border: 1px solid #bae6fd; border-radius: 4px;"
+    apply_button_style(
+        owner.pms_open_scheduler_btn,
+        "#f8fafc",
+        fg="#0369a1",
+        hover_bg="#e0f2fe",
+        pressed_bg="#bae6fd",
+        border="#bae6fd",
+        padding_v=6,
+        padding_h=14,
+        radius=4,
     )
     owner.pms_open_scheduler_btn.clicked.connect(owner._open_options_scheduler_settings)
     sched_btn_row.addWidget(owner.pms_open_scheduler_btn)
@@ -531,9 +570,16 @@ def build_pms_expiration_page(owner: Any) -> QScrollArea:
     trigger_row = QHBoxLayout()
     owner.pms_check_expirations_now_btn = QPushButton(owner.tr("Controlla Scadenze Ora"))
     owner.pms_check_expirations_now_btn.setIcon(QIcon(resource_path("assets/icons/refresh.svg")))
-    owner.pms_check_expirations_now_btn.setStyleSheet(
-        "background-color: #f8fafc; color: #0369a1; font-weight: bold; "
-        "padding: 6px 14px; border: 1px solid #bae6fd; border-radius: 4px;"
+    apply_button_style(
+        owner.pms_check_expirations_now_btn,
+        "#f8fafc",
+        fg="#0369a1",
+        hover_bg="#e0f2fe",
+        pressed_bg="#bae6fd",
+        border="#bae6fd",
+        padding_v=6,
+        padding_h=14,
+        radius=4,
     )
     owner.pms_check_expirations_now_btn.clicked.connect(owner.check_pms_option_expirations_now)
     trigger_row.addWidget(owner.pms_check_expirations_now_btn)
@@ -616,12 +662,22 @@ def build_pms_notifications_page(owner: Any) -> QScrollArea:
         ("{{expiration_date}}", owner.tr("Data Scadenza")),
         ("{{expiration_time}}", owner.tr("Ora Scadenza")),
     ]
+    from ui.button_styles import apply_button_style
+
     for tag, label in placeholders:
         btn = QPushButton(tag)
         btn.setToolTip(f"{label}: {tag}")
-        btn.setStyleSheet(
-            "background-color: #f1f5f9; color: #0369a1; font-weight: bold; font-size: 11px; "
-            "padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 4px;"
+        apply_button_style(
+            btn,
+            "#f1f5f9",
+            fg="#0369a1",
+            hover_bg="#e0f2fe",
+            pressed_bg="#bae6fd",
+            border="#cbd5e1",
+            padding_v=3,
+            padding_h=8,
+            radius=4,
+            font_size=11,
         )
         btn.clicked.connect(lambda _, t=tag: owner._insert_placeholder_to_active_notify_edit(t))
         chips_box.addWidget(btn)

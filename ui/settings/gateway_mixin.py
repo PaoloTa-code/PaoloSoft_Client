@@ -120,19 +120,25 @@ class SettingsGatewayMixin:
         layout.addWidget(defaults_group)
 
         # 3. Actions & Status
+        from ui.button_styles import apply_button_style
+
         actions_layout = QHBoxLayout()
         self.save_gw_btn = QPushButton(self.tr("Salva Impostazioni Gateway"))
         self.save_gw_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))
-        self.save_gw_btn.setStyleSheet(
-            "background-color: #0284c7; color: #ffffff; font-weight: bold; padding: 8px 16px; border-radius: 6px;"
-        )
+        apply_button_style(self.save_gw_btn, "#0284c7", padding_v=8, padding_h=16, radius=6)
         self.save_gw_btn.clicked.connect(self.save_payment_gateway_settings)
         actions_layout.addWidget(self.save_gw_btn)
 
         self.test_teya_btn = QPushButton(self.tr("Verifica Accesso Teya"))
         self.test_teya_btn.setIcon(QIcon(resource_path("assets/icons/refresh.svg")))
-        self.test_teya_btn.setStyleSheet(
-            "background-color: #f1f5f9; color: #334155; font-weight: bold; padding: 8px 16px; border: 1px solid #cbd5e1; border-radius: 6px;"
+        apply_button_style(
+            self.test_teya_btn,
+            "#f1f5f9",
+            fg="#334155",
+            border="#cbd5e1",
+            padding_v=8,
+            padding_h=16,
+            radius=6,
         )
         self.test_teya_btn.clicked.connect(self.test_teya_connection)
         actions_layout.addWidget(self.test_teya_btn)

@@ -517,14 +517,14 @@ class SchedulerSettingsWidget(QWidget):
             return
         self.server_scheduler_toggle_btn.setVisible(True)
         self.scheduler_engine_status_lbl.setVisible(True)
+        from ui.button_styles import apply_button_style
+
         state = self._remote_scheduler_state or {}
         if not state.get("reachable", True):
             self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Non raggiungibile"))
             self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b91c1c;")
             self.server_scheduler_toggle_btn.setText(self.tr("▶ Attiva Scheduler Server"))
-            self.server_scheduler_toggle_btn.setStyleSheet(
-                "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-            )
+            apply_button_style(self.server_scheduler_toggle_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
             return
 
         running = bool(state.get("running", False))
@@ -533,9 +533,7 @@ class SchedulerSettingsWidget(QWidget):
             self.scheduler_engine_status_lbl.setText(self.tr("Scheduler Server: ● Attivo"))
             self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #15803d;")
             self.server_scheduler_toggle_btn.setText(self.tr("⏸ Ferma Scheduler Server"))
-            self.server_scheduler_toggle_btn.setStyleSheet(
-                "background-color: #475569; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-            )
+            apply_button_style(self.server_scheduler_toggle_btn, "#475569", padding_v=6, padding_h=12, radius=4)
             self.server_scheduler_toggle_btn.setToolTip(
                 self.tr("Lo scheduler automatico del Server è in esecuzione. Clicca per disabilitarlo.")
             )
@@ -554,9 +552,7 @@ class SchedulerSettingsWidget(QWidget):
             self.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b45309;")
 
         self.server_scheduler_toggle_btn.setText(self.tr("▶ Attiva Scheduler Server"))
-        self.server_scheduler_toggle_btn.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-        )
+        apply_button_style(self.server_scheduler_toggle_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
         self.server_scheduler_toggle_btn.setToolTip(
             self.tr("Imposta scheduler_engine_enabled=true sul Server e avvia subito il motore scheduler.")
         )

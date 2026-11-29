@@ -5,6 +5,7 @@ import importlib.util
 import os
 from types import SimpleNamespace
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
@@ -40,7 +41,34 @@ from core.config import (
 )
 from core.paths import app_dir
 from microservices.clients import CoreApiClient, MessagingServiceClient
+from ui.button_styles import apply_button_style
 from ui.shell.async_runner import BackgroundTask, TaskManager, stop_background_task
+
+
+def _extract_endpoint_port(url: str, fallback_port: int) -> int:
+    """Estrae la porta TCP dall'URL endpoint configurato con fallback alla porta predefinita (`_extract_endpoint_port`).
+
+    Args:
+        url (str): URL completo dell'endpoint HTTP/HTTPS (es. `'http://127.0.0.1:27500'`).
+        fallback_port (int): Porta predefinita da restituire se l'URL è vuoto o non parsabile.
+
+    Returns:
+        int: Porta numerica attiva associata all'endpoint.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return int(fallback_port)
+    try:
+        parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+        if parsed.port is not None:
+            return int(parsed.port)
+        if parsed.scheme == "https":
+            return 443
+        if parsed.scheme == "http":
+            return 80
+    except ValueError:
+        pass
+    return int(fallback_port)
 
 def _has_module_spec(module_name: str) -> bool:
     """Verifica in sicurezza la presenza di moduli scheduler locali escludendo namespace residui (`_has_module_spec`).
@@ -160,6 +188,7 @@ class MicroservicesSettingsWidget(QWidget):
         self._start_worker: Optional[BackgroundTask] = None
         self._task_manager = TaskManager(self)
         self._service_inputs: dict[str, tuple[QComboBox, QLineEdit, QLabel]] = {}
+        self._service_label_items: dict[str, QTableWidgetItem] = {}
         self._runs_cache: list[dict] = []
         self._setup_ui()
 
@@ -178,9 +207,14 @@ class MicroservicesSettingsWidget(QWidget):
         layout.setSpacing(12)
 
         # Card 1: Microservices Mode & Endpoints
-        ms_group = QGroupBox(self.tr("Architettura Consolidata: Server Unificato (:27400) + Desktop Agent (:27404)"))
-        ms_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-        ms_layout = QVBoxLayout(ms_group)
+        self._ms_group = QGroupBox(
+            self.tr("Architettura Consolidata: Server Unificato (:{core_port}) + Desktop Agent (:{msg_port})").format(
+                core_port=MICROSERVICE_PORT_DEFAULTS["core_api"],
+                msg_port=MICROSERVICE_PORT_DEFAULTS["messaging"],
+            )
+        )
+        self._ms_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
+        ms_layout = QVBoxLayout(self._ms_group)
         ms_layout.setSpacing(8)
 
         top_form = QFormLayout()
@@ -222,6 +256,7 @@ class MicroservicesSettingsWidget(QWidget):
             lbl_item.setToolTip(spec.display_name)
             lbl_item.setFlags(lbl_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.services_table.setItem(row_idx, 0, lbl_item)
+            self._service_label_items[spec.key] = lbl_item
 
             mode_cmb = QComboBox()
             mode_cmb.addItem(self.tr("Globale (http)"), "")
@@ -229,6 +264,7 @@ class MicroservicesSettingsWidget(QWidget):
             self.services_table.setCellWidget(row_idx, 1, mode_cmb)
 
             url_edit = QLineEdit()
+            url_edit.textChanged.connect(lambda _txt="": self._refresh_service_port_labels())
             self.services_table.setCellWidget(row_idx, 2, url_edit)
 
             status_lbl = QLabel(self.tr("Non verificato"))
@@ -237,6 +273,7 @@ class MicroservicesSettingsWidget(QWidget):
             self.services_table.setCellWidget(row_idx, 3, status_lbl)
 
             docs_btn = QPushButton("Swagger /docs")
+            docs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             docs_btn.clicked.connect(lambda _chk=False, k=spec.key: self._open_swagger(k))
             self.services_table.setCellWidget(row_idx, 4, docs_btn)
 
@@ -246,25 +283,27 @@ class MicroservicesSettingsWidget(QWidget):
 
         btn_row = QHBoxLayout()
         self.save_ms_btn = QPushButton(self.tr("💾 Salva Impostazioni"))
-        self.save_ms_btn.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_ms_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
         self.save_ms_btn.clicked.connect(self._on_save_config)
         btn_row.addWidget(self.save_ms_btn)
 
         self.check_health_btn = QPushButton(self.tr("🔄 Verifica Salute (/health)"))
+        self.check_health_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.check_health_btn.clicked.connect(self.check_health_async)
         btn_row.addWidget(self.check_health_btn)
 
         self.start_local_btn = QPushButton(self.tr("▶ Avvia Servizi Locali"))
+        self.start_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_local_btn.clicked.connect(self._on_start_local)
         btn_row.addWidget(self.start_local_btn)
 
         self.stop_local_btn = QPushButton(self.tr("⏹ Ferma Servizi Locali"))
+        self.stop_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.stop_local_btn.clicked.connect(self._on_stop_local)
         btn_row.addWidget(self.stop_local_btn)
 
         self.gen_scripts_btn = QPushButton(self.tr("📜 Script Windows Services..."))
+        self.gen_scripts_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gen_scripts_btn.clicked.connect(self._on_generate_scripts)
         btn_row.addWidget(self.gen_scripts_btn)
         btn_row.addStretch(1)
@@ -292,11 +331,10 @@ class MicroservicesSettingsWidget(QWidget):
             self.tr("Includi avvio al Boot prima del login (richiede Amministratore)")
         )
         self.install_autostart_btn = QPushButton(self.tr("🚀 Attiva Auto-Avvio al Riavvio"))
-        self.install_autostart_btn.setStyleSheet(
-            "background-color: #0284c7; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;"
-        )
+        apply_button_style(self.install_autostart_btn, "#0284c7", padding_v=5, padding_h=10, radius=4)
         self.install_autostart_btn.clicked.connect(self._on_install_autostart)
         self.remove_autostart_btn = QPushButton(self.tr("Rimuovi Auto-Avvio"))
+        self.remove_autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_autostart_btn.clicked.connect(self._on_remove_autostart)
         auto_actions.addWidget(self.install_autostart_btn)
         auto_actions.addWidget(self.remove_autostart_btn)
@@ -304,7 +342,7 @@ class MicroservicesSettingsWidget(QWidget):
         auto_lay.addLayout(auto_actions)
         ms_layout.addWidget(auto_box)
 
-        layout.addWidget(ms_group)
+        layout.addWidget(self._ms_group)
 
         # Card 2: Tray Notifications & Job Runs History
         hist_group = QGroupBox(self.tr("Notifiche System Tray (vicino orologio) & Cronologia Job"))
@@ -374,6 +412,31 @@ class MicroservicesSettingsWidget(QWidget):
         scroll.setWidget(container)
         outer.addWidget(scroll)
 
+    def _refresh_service_port_labels(self) -> None:
+        """Aggiorna le etichette porta nella tabella servizi e nel titolo sezione dagli Endpoint URL attivi (`_refresh_service_port_labels`)."""
+        ports: dict[str, int] = {}
+        for spec in _ACTIVE_RUNTIME_SPECS:
+            entry = self._service_inputs.get(spec.key)
+            url_txt = entry[1].text().strip() if entry is not None else ""
+            active_port = _extract_endpoint_port(url_txt, spec.default_port)
+            ports[spec.key] = active_port
+            lbl_item = self._service_label_items.get(spec.key)
+            if lbl_item is not None:
+                lbl_item.setText(
+                    f"core_api (:{active_port}) — Server Unificato"
+                    if spec.key == "core_api"
+                    else f"messaging (:{active_port}) — Desktop Agent"
+                )
+        if hasattr(self, "_ms_group"):
+            core_port = ports.get("core_api", MICROSERVICE_PORT_DEFAULTS["core_api"])
+            msg_port = ports.get("messaging", MICROSERVICE_PORT_DEFAULTS["messaging"])
+            self._ms_group.setTitle(
+                self.tr("Architettura Consolidata: Server Unificato (:{core_port}) + Desktop Agent (:{msg_port})").format(
+                    core_port=core_port,
+                    msg_port=msg_port,
+                )
+            )
+
     def load_data(self) -> None:
         """Carica e inizializza dati (`load_data`) di `MicroservicesSettingsWidget`."""
         cfg = get_microservices_config()
@@ -395,7 +458,11 @@ class MicroservicesSettingsWidget(QWidget):
             idx = mode_cmb.findData(ov_mode)
             mode_cmb.setCurrentIndex(max(0, idx))
             resolved_ep = thin_server_url or cfg["endpoints"].get(key, f"http://127.0.0.1:{MICROSERVICE_PORT_DEFAULTS[key]}")
+            url_edit.blockSignals(True)
             url_edit.setText(resolved_ep)
+            url_edit.blockSignals(False)
+
+        self._refresh_service_port_labels()
 
         notif = get_tray_notifications_config()
         self.tray_enabled_chk.setChecked(bool(notif["tray_enabled"]))

@@ -37,6 +37,7 @@ from features.breakfast import (
     BreakfastPdfGenerator,
     BreakfastRoomItem,
     BreakfastWeeklyExcelManager,
+    build_breakfast_pms_charges,
     extract_breakfast_report,
     get_breakfast_adult_price,
     get_breakfast_box_price,
@@ -88,6 +89,8 @@ from services.whatsapp import (
     format_phone_display,
     parse_and_validate_whatsapp_recipients,
 )
+
+from ui.button_styles import apply_button_style
 
 ReportDispatchStore = None
 
@@ -144,6 +147,7 @@ def _persist_manual_breakfast_baseline_and_ledger(
     child_price: Optional[float] = None,
     box_price: Optional[float] = None,
     room_service_price: Optional[float] = None,
+    record_dispatch: bool = True,
 ) -> None:
     """Salva in modo persistente manuale colazioni baseline e registro giornaliero colazioni (`_persist_manual_breakfast_baseline_and_ledger`) (del modulo Report Colazioni).
 
@@ -155,6 +159,7 @@ def _persist_manual_breakfast_baseline_and_ledger(
         child_price (Optional[float]): Tariffa giornaliera colazione applicata per ciascun bambino.
         box_price (Optional[float]): Tariffa unitaria applicata per ciascun Breakfast Box (cestino colazione).
         room_service_price (Optional[float]): Tariffa unitaria applicata per il supplemento Room Service.
+        record_dispatch (bool): Se `True`, aggiorna anche la baseline di invio in `report_dispatches`.
     """
     _persist_baseline_impl(
         rep,
@@ -166,6 +171,7 @@ def _persist_manual_breakfast_baseline_and_ledger(
         room_service_price=room_service_price,
         core_client_factory=get_core_service_client,
         dispatch_store=_get_report_dispatch_store(),
+        record_dispatch=record_dispatch,
     )
 
 
@@ -792,7 +798,7 @@ class BreakfastReportDialog(QDialog):
         top_layout.addWidget(self.headless_check)
 
         self.sync_btn = QPushButton(self.tr("🔄 Sincronizza da PMS TeamSystem"))
-        self.sync_btn.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 7px 16px; border-radius: 4px;")
+        apply_button_style(self.sync_btn, "#2563eb", padding_v=7, padding_h=16, radius=4)
         self.sync_btn.clicked.connect(self.start_pms_sync)
         top_layout.addWidget(self.sync_btn)
 
@@ -854,6 +860,17 @@ class BreakfastReportDialog(QDialog):
         self.add_room_btn.clicked.connect(self._add_empty_room_row)
         tbl_actions.addWidget(self.add_room_btn)
         tbl_actions.addStretch()
+
+        self.btn_insert_pms = QPushButton(self.tr("💳 Inserisci in PMS"))
+        apply_button_style(self.btn_insert_pms, "#be185d", padding_v=7, padding_h=16, radius=4)
+        self.btn_insert_pms.setToolTip(
+            self.tr(
+                "Inserisce sul conto TeamSystem PMS le colazioni extra delle prenotazioni Room Only "
+                "e i supplementi Room Service (sia BB sia Room Only), con verifica anti-duplicati."
+            )
+        )
+        self.btn_insert_pms.clicked.connect(self.insert_charges_to_pms)
+        tbl_actions.addWidget(self.btn_insert_pms)
         root.addLayout(tbl_actions)
 
     def _build_summary_banner(self, root: QVBoxLayout) -> None:
@@ -910,7 +927,7 @@ class BreakfastReportDialog(QDialog):
         )
         for attr, label, bg_hex, handler in button_specs:
             btn = QPushButton(label)
-            btn.setStyleSheet(f"background-color: {bg_hex}; color: white; font-weight: bold; padding: 9px 18px; border-radius: 4px;")
+            apply_button_style(btn, bg_hex, padding_v=9, padding_h=14, radius=4)
             btn.clicked.connect(handler)
             setattr(self, attr, btn)
             bottom_layout.addWidget(btn)
@@ -962,6 +979,7 @@ class BreakfastReportDialog(QDialog):
         *,
         channel: str,
         recipients: str = "",
+        record_dispatch: bool = True,
     ) -> None:
         """Salva in modo persistente baseline e registro giornaliero colazioni (`_record_baseline_and_ledger`) di `BreakfastReportDialog`.
 
@@ -969,6 +987,7 @@ class BreakfastReportDialog(QDialog):
             rep (BreakfastDayReport): Parametro relativo a rep (`rep`).
             channel (str): Canale di invio o distribuzione utilizzato (es. `'email'`, `'whatsapp'`, `'both'`).
             recipients (str): Lista o stringa di destinatari (indirizzi email o numeri telefonici).
+            record_dispatch (bool): Se `True`, aggiorna anche `report_dispatches` oltre al registro DB.
         """
         _persist_manual_breakfast_baseline_and_ledger(
             rep,
@@ -978,6 +997,7 @@ class BreakfastReportDialog(QDialog):
             child_price=self.child_price,
             box_price=self.box_price,
             room_service_price=self.room_service_price,
+            record_dispatch=record_dispatch,
         )
 
     def _init_default_dates(self) -> None:
@@ -1055,6 +1075,18 @@ class BreakfastReportDialog(QDialog):
                 service_date=s_date,
                 progress_cb=progress_cb,
             )
+            try:
+                from features.breakfast.domain import apply_manual_breakfast_overrides
+
+                saved_day = get_core_service_client().get_breakfast_ledger_day(report.service_date)
+                apply_manual_breakfast_overrides(
+                    report,
+                    saved_day,
+                    same_day_effective=False,
+                    default_room_service_price=self.room_service_price,
+                )
+            except Exception as exc_ov:
+                logger.debug("Manual breakfast overrides re-apply skipped on UI sync: %s", exc_ov)
             return True, "Estrazione completata con successo.", report
 
         worker = create_background_task(
@@ -1342,6 +1374,18 @@ class BreakfastReportDialog(QDialog):
             lbl_pending_checkin=self.lbl_pending_checkin,
             lbl_forecast_summary=self.lbl_forecast_summary,
         )
+        if hasattr(self, "btn_insert_pms"):
+            pending_charges, _unlinked = build_breakfast_pms_charges(
+                rep,
+                adult_price=self.adult_price,
+                child_price=self.child_price,
+                box_price=self.box_price,
+                room_service_price=self.room_service_price,
+            )
+            if pending_charges:
+                self.btn_insert_pms.setText(self.tr("💳 Inserisci in PMS ({count})").format(count=len(pending_charges)))
+            else:
+                self.btn_insert_pms.setText(self.tr("💳 Inserisci in PMS"))
 
     # -------------------------------------------------------------
     # Export Actions
@@ -1894,6 +1938,192 @@ class BreakfastReportDialog(QDialog):
         dialog._run_async = self._run_async
         dialog.exec()
 
+    def insert_charges_to_pms(self) -> None:
+        """Inserisce sul PMS TeamSystem le colazioni extra Room Only e i supplementi Room Service (`insert_charges_to_pms`)."""
+        if self._worker is not None and self._worker.isRunning():
+            return
+
+        rep = self._build_report_from_table()
+        if not rep.rooms:
+            QMessageBox.warning(
+                self,
+                self.tr("Nessuna Camera"),
+                self.tr("Sincronizza prima il report dal PMS per poter inserire addebiti sui conti."),
+            )
+            return
+
+        charges, unlinked_rooms = build_breakfast_pms_charges(
+            rep,
+            adult_price=self.adult_price,
+            child_price=self.child_price,
+            box_price=self.box_price,
+            room_service_price=self.room_service_price,
+        )
+        if not charges:
+            extra_note = ""
+            if unlinked_rooms:
+                nums = ", ".join(f"#{r.room_number}" for r in unlinked_rooms)
+                extra_note = self.tr(
+                    "\n\nNota: le camere aggiunte manualmente senza prenotazione PMS ({nums}) non possono essere addebitate automaticamente."
+                ).format(nums=nums)
+            QMessageBox.information(
+                self,
+                self.tr("Nessun Addebito Extra da Inserire"),
+                self.tr(
+                    "Non risultano colazioni extra su prenotazioni Room Only né supplementi Room Service "
+                    "da addebitare sul PMS TeamSystem.{extra_note}"
+                ).format(extra_note=extra_note),
+            )
+            return
+
+        lines_html = []
+        grand_total = 0.0
+        for ch in charges:
+            grand_total += ch.total_eur
+            who = f" — {ch.booker_name}" if ch.booker_name else ""
+            lines_html.append(
+                f"<li><b>Camera #{ch.room_number}</b>{who}: "
+                f"<b>{ch.description}</b> ({ch.quantity}× € {ch.unit_price_eur:.2f} = <b>€ {ch.total_eur:.2f}</b>) "
+                f"— Reparto: <i>{ch.charge_category_name}</i></li>"
+            )
+        unlinked_html = ""
+        if unlinked_rooms:
+            u_nums = ", ".join(f"#{r.room_number}" for r in unlinked_rooms)
+            unlinked_html = (
+                f"<br/><span style='color:#b45309;'>⚠️ Escluse (senza link prenotazione PMS): {u_nums}</span>"
+            )
+
+        confirm_msg = self.tr(
+            "Stai per inserire <b>{count} addebiti</b> sui conti aperti di TeamSystem PMS "
+            "(data competenza <b>{svc_date}</b>, totale complessivo <b>€ {total:.2f}</b>):"
+            "<ul>{items}</ul>"
+            "Gli addebiti già presenti sul conto PMS verranno saltati automaticamente (controllo anti-duplicati).{unlinked}"
+            "<br/><br/>Vuoi procedere con l'inserimento in PMS?"
+        ).format(
+            count=len(charges),
+            svc_date=rep.service_date.strftime("%d/%m/%Y"),
+            total=round(grand_total, 2),
+            items="".join(lines_html),
+            unlinked=unlinked_html,
+        )
+        reply = QMessageBox.question(
+            self,
+            self.tr("Conferma Inserimento Addebiti su PMS"),
+            confirm_msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        # Salva nel DB gli override manuali (senza alterare la baseline di invio Email/WhatsApp)
+        self._record_baseline_and_ledger(
+            rep,
+            channel="pms_charges",
+            recipients="TeamSystem PMS",
+            record_dispatch=False,
+        )
+
+        headless_override = not self.headless_check.isChecked()
+        self._set_action_buttons_enabled(False)
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, len(charges) + 2)
+        self.progress_bar.setValue(1)
+        self.progress_label.setVisible(True)
+        self.progress_label.setText(self.tr("Invio addebiti al PMS TeamSystem..."))
+
+        def _insert_work(progress_cb=None):
+            """Esegue l'inserimento batch degli addebiti sul PMS TeamSystem (`_insert_work`).
+
+            Args:
+                progress_cb: Callback opzionale `(step, total, message)`.
+
+            Returns:
+                PmsBillChargesBatchResult: Risultato completo del batch addebiti.
+            """
+            if self.pms_service is not None:
+                client = self.pms_service.get_client(headless_override=headless_override)
+                return client.insert_bill_charges(charges, progress_cb=progress_cb)
+            return get_pms_service_client().insert_bill_charges(
+                charges,
+                operator_confirmed=True,
+                headless=headless_override,
+                progress_cb=progress_cb,
+            )
+
+        def _on_done(result) -> None:
+            """Presenta all'operatore il riepilogo puntuale degli addebiti inseriti/saltati/in errore (`_on_done`).
+
+            Args:
+                result: Oggetto `PmsBillChargesBatchResult` oppure errore di fallback.
+            """
+            self._worker = None
+            self._set_action_buttons_enabled(True)
+            self.progress_bar.setVisible(False)
+            self.progress_label.setVisible(False)
+
+            if isinstance(result, str):
+                QMessageBox.critical(
+                    self,
+                    self.tr("Errore Inserimento Addebiti PMS"),
+                    self.tr("Impossibile completare l'inserimento sul PMS:\n{err}").format(err=result),
+                )
+                return
+
+            detail_lines: list[str] = []
+            for it in getattr(result, "items", ()) or ():
+                if it.status == "INSERTED":
+                    icon = "✅"
+                elif it.status == "SKIPPED_DUPLICATE":
+                    icon = "⏭️"
+                else:
+                    icon = "❌"
+                detail_lines.append(
+                    f"{icon} Camera #{it.room_number} — {it.description} ({it.quantity}× € {it.unit_price_eur:.2f}): {it.message}"
+                )
+
+            summary_header = self.tr(
+                "Operazione completata in {sec:.1f}s:\n"
+                "• Inseriti sul conto PMS: {ins}\n"
+                "• Già presenti (saltati): {skip}\n"
+                "• Errori: {err}"
+            ).format(
+                sec=float(getattr(result, "execution_time_sec", 0.0) or 0.0),
+                ins=int(getattr(result, "inserted_count", 0) or 0),
+                skip=int(getattr(result, "skipped_duplicate_count", 0) or 0),
+                err=int(getattr(result, "error_count", 0) or 0),
+            )
+            full_text = summary_header
+            if detail_lines:
+                full_text += "\n\n" + "\n".join(detail_lines)
+            elif getattr(result, "error_message", None):
+                full_text += f"\n\nDettaglio: {result.error_message}"
+
+            if getattr(result, "error_count", 0) > 0 or not getattr(result, "success", False):
+                QMessageBox.warning(self, self.tr("Inserimento Addebiti PMS — Completato con Avvisi"), full_text)
+            else:
+                QMessageBox.information(self, self.tr("Addebiti Inseriti su PMS"), full_text)
+
+        if not self._run_async:
+            try:
+                _on_done(_insert_work())
+            except Exception as exc:
+                _on_done(str(exc))
+            return
+
+        worker = create_background_task(
+            _insert_work,
+            pass_progress_cb=True,
+            initial_step=(1, len(charges) + 2, "Connessione Layer 1 API TeamSystem PMS..."),
+            error_fallback=lambda exc: str(exc),
+            parent=self,
+        )
+        worker.step_progress.connect(self._on_sync_progress)
+        worker.result_ready.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
+
     def _set_action_buttons_enabled(self, enabled: bool) -> None:
         """Imposta e aggiorna action pulsanti abilitato (`_set_action_buttons_enabled`) di `BreakfastReportDialog`.
 
@@ -1902,6 +2132,7 @@ class BreakfastReportDialog(QDialog):
         """
         for attr in (
             "sync_btn",
+            "btn_insert_pms",
             "btn_excel",
             "btn_pdf",
             "btn_print",

@@ -69,12 +69,12 @@ class SettingsGeneralMixin:
         top_bar.addWidget(header_title)
         top_bar.addStretch()
 
+        from ui.button_styles import apply_button_style
+
         self.save_btn = QPushButton(self.tr("Salva Impostazioni Generali"))
         self.save_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))
         self.save_btn.setObjectName("primaryAction")
-        self.save_btn.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 18px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_btn, "#16a34a", padding_v=6, padding_h=18, radius=4)
         self.save_btn.clicked.connect(self.save_settings)
         top_bar.addWidget(self.save_btn)
         layout.addLayout(top_bar)
@@ -263,9 +263,7 @@ class SettingsGeneralMixin:
         bottom_bar.addStretch()
         self.save_btn_bottom = QPushButton(self.tr("Salva Impostazioni Generali"))
         self.save_btn_bottom.setIcon(QIcon(resource_path("assets/icons/save.svg")))
-        self.save_btn_bottom.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 8px 24px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_btn_bottom, "#16a34a", padding_v=8, padding_h=24, radius=4)
         self.save_btn_bottom.clicked.connect(self.save_settings)
         bottom_bar.addWidget(self.save_btn_bottom)
         layout.addLayout(bottom_bar)

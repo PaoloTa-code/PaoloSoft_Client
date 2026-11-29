@@ -74,8 +74,20 @@ class EmailSignatureDialog(QDialog):
 
         # Template reset helper button
         reset_bar = QHBoxLayout()
+        from ui.button_styles import apply_button_style
+
         self.reset_template_btn = QPushButton(self.tr("🔄 Genera / Reimposta HTML con Modello Standard Resort"))
-        self.reset_template_btn.setStyleSheet("padding: 6px 12px; font-size: 11px;")
+        apply_button_style(
+            self.reset_template_btn,
+            "#ffffff",
+            fg="#1e293b",
+            border="#cbd5e1",
+            padding_v=6,
+            padding_h=12,
+            radius=4,
+            font_weight="normal",
+            font_size=11,
+        )
         self.reset_template_btn.clicked.connect(self._reset_to_standard_template)
         reset_bar.addWidget(self.reset_template_btn)
         reset_bar.addStretch()

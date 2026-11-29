@@ -81,7 +81,12 @@ def _build_ledger_entries_for_report(
     """
     entries: list[dict[str, Any]] = []
     for rm in active_rooms:
-        rm_src = "manual_ui" if not rm.reservation_id else "pms"
+        if getattr(rm, "is_manual_override", False):
+            rm_src = "manual_override" if rm.reservation_id else "manual_extra"
+        elif not rm.reservation_id:
+            rm_src = "manual_extra"
+        else:
+            rm_src = "pms"
         base_meta = {
             "room_number": str(rm.room_number or "").strip(),
             "reservation_id": str(rm.reservation_id or "").strip(),
@@ -106,6 +111,7 @@ def _build_ledger_entries_for_report(
             }
         )
         if rm.has_active_room_service:
+            rs_src = "manual_override" if (getattr(rm, "is_manual_override", False) or not rm.reservation_id) else "pms"
             entries.append(
                 {
                     **base_meta,
@@ -120,7 +126,7 @@ def _build_ledger_entries_for_report(
                     "total_pax": 0,
                     "total_cost": rm.effective_room_service_cost(room_service_price),
                     "preserve_explicit_cost": True,
-                    "entry_source": "manual_ui",
+                    "entry_source": rs_src,
                 }
             )
     return entries
@@ -131,6 +137,7 @@ def _merge_preserved_manual_extra_entries(
     existing: Optional[dict[str, Any]],
     active_keys: set[str],
     report_rs_keys: set[str],
+    all_report_keys: Optional[set[str]] = None,
 ) -> None:
     """Normalizza e trasforma preserved manuale aggiuntivo voci (`_merge_preserved_manual_extra_entries`) (del modulo Report Colazioni).
 
@@ -139,14 +146,21 @@ def _merge_preserved_manual_extra_entries(
         existing (Optional[dict[str, Any]]): Parametro relativo a esistente (`existing`).
         active_keys (set[str]): Parametro relativo a attivo chiavi (`active_keys`).
         report_rs_keys (set[str]): Parametro relativo a report Room Service chiavi (`report_rs_keys`).
+        all_report_keys (Optional[set[str]]): Chiavi di tutte le camere presenti nella tabella UI (incluse Room Only azzerate).
     """
     if not existing or not isinstance(existing, dict):
         return
+    known_ui_keys = all_report_keys or set()
     for prev_e in existing.get("entries") or []:
         rk = normalize_breakfast_room_key(prev_e.get("room_number"))
         prev_src = str(prev_e.get("entry_source") or "").strip().lower()
+        # Non ripristinare override di camere che l'operatore ha appena rivisto/azzerato nella tabella UI
+        if prev_src == "manual_override" and rk and rk in known_ui_keys:
+            continue
         if prev_e.get("is_room_service"):
-            if prev_src in ("manual_extra", "excel_import") and (not rk or rk not in report_rs_keys):
+            if prev_src in ("manual_extra", "excel_import") and (
+                not rk or rk not in report_rs_keys
+            ):
                 entries.append(dict(prev_e))
         elif prev_src == "manual_extra":
             if not rk or rk not in active_keys:
@@ -164,6 +178,7 @@ def persist_manual_breakfast_baseline_and_ledger(
     room_service_price: Optional[float] = None,
     core_client_factory: Optional[Callable[[], Any]] = None,
     dispatch_store: Any = None,
+    record_dispatch: bool = True,
 ) -> None:
     """Salva in modo persistente manuale colazioni baseline e registro giornaliero colazioni (`persist_manual_breakfast_baseline_and_ledger`) (del modulo Report Colazioni).
 
@@ -177,6 +192,7 @@ def persist_manual_breakfast_baseline_and_ledger(
         room_service_price (Optional[float]): Tariffa unitaria applicata per il supplemento Room Service.
         core_client_factory (Optional[Callable[[], Any]]): Funzione callable o callback per nucleo client factory (`core_client_factory`).
         dispatch_store (Any): Parametro relativo a invio archivio / store (`dispatch_store`).
+        record_dispatch (bool): Se `True`, aggiorna anche la baseline di invio in `report_dispatches` (usare `False` per solo salvataggio override DB).
     """
     ap = adult_price if adult_price is not None else get_breakfast_adult_price()
     cp = child_price if child_price is not None else get_breakfast_child_price()
@@ -192,26 +208,27 @@ def persist_manual_breakfast_baseline_and_ledger(
         return
 
     core_cli = (core_client_factory or get_core_service_client)()
-    store_cls = dispatch_store or _get_report_dispatch_store()
-    dispatch_kwargs = {
-        "report_key": "breakfast.daily",
-        "report_date": rep.service_date.isoformat(),
-        "content_hash": rep.service_content_fingerprint(),
-        "channel": channel,
-        "recipients": recipients,
-        "trigger_source": "manual_ui",
-        "summary": summary,
-        "snapshot_json": rep.to_dispatch_snapshot_json(),
-    }
-    try:
-        core_cli.record_report_dispatch(**dispatch_kwargs)
-    except Exception:
-        logger.debug("Could not record breakfast baseline via CoreApiClient (%s)", channel, exc_info=True)
-        if store_cls is not None:
-            try:
-                store_cls.record_dispatch(**dispatch_kwargs)
-            except Exception:
-                logger.debug("Could not record breakfast baseline locally (%s)", channel, exc_info=True)
+    if record_dispatch:
+        store_cls = dispatch_store or _get_report_dispatch_store()
+        dispatch_kwargs = {
+            "report_key": "breakfast.daily",
+            "report_date": rep.service_date.isoformat(),
+            "content_hash": rep.service_content_fingerprint(),
+            "channel": channel,
+            "recipients": recipients,
+            "trigger_source": "manual_ui",
+            "summary": summary,
+            "snapshot_json": rep.to_dispatch_snapshot_json(),
+        }
+        try:
+            core_cli.record_report_dispatch(**dispatch_kwargs)
+        except Exception:
+            logger.debug("Could not record breakfast baseline via CoreApiClient (%s)", channel, exc_info=True)
+            if store_cls is not None:
+                try:
+                    store_cls.record_dispatch(**dispatch_kwargs)
+                except Exception:
+                    logger.debug("Could not record breakfast baseline locally (%s)", channel, exc_info=True)
 
     try:
         active_rooms = rep.rooms_with_breakfast
@@ -233,7 +250,14 @@ def persist_manual_breakfast_baseline_and_ledger(
             )
             return
 
-        _merge_preserved_manual_extra_entries(entries, existing, active_keys, report_rs_keys)
+        all_report_keys = {normalize_breakfast_room_key(rm.room_number) for rm in rep.rooms if rm.room_number}
+        _merge_preserved_manual_extra_entries(
+            entries,
+            existing,
+            active_keys,
+            report_rs_keys,
+            all_report_keys=all_report_keys,
+        )
         core_cli.save_breakfast_ledger_day(
             service_date=rep.service_date,
             entries=entries,
@@ -605,6 +629,24 @@ def _read_room_item_from_row(
 
     orig_rm: Optional[BreakfastRoomItem] = r_item.data(Qt.ItemDataRole.UserRole) if r_item else None
     if orig_rm is not None:
+        pms_bb = (
+            orig_rm.pms_has_breakfast_included
+            if orig_rm.pms_has_breakfast_included is not None
+            else orig_rm.has_breakfast_included
+        )
+        pms_a = orig_rm.pms_adults_normal if orig_rm.pms_adults_normal is not None else orig_rm.adults_normal
+        pms_c = orig_rm.pms_children_normal if orig_rm.pms_children_normal is not None else orig_rm.children_normal
+        pms_b = orig_rm.pms_box_count if orig_rm.pms_box_count is not None else orig_rm.box_count
+        pms_f = orig_rm.pms_free_count if orig_rm.pms_free_count is not None else orig_rm.free_count
+        pms_rs = orig_rm.pms_room_service if orig_rm.pms_room_service is not None else orig_rm.has_active_room_service
+        modified_vs_pms = (
+            a_cnt != pms_a
+            or c_cnt != pms_c
+            or b_cnt != pms_b
+            or f_cnt != pms_f
+            or rs_active != pms_rs
+            or rs_override != orig_rm.room_service_price_override
+        )
         return BreakfastRoomItem(
             room_number=r_num,
             reservation_id=orig_rm.reservation_id,
@@ -627,6 +669,13 @@ def _read_room_item_from_row(
             room_pax_children=max(orig_rm.room_pax_children, c_cnt),
             meal_note=orig_rm.meal_note,
             guests=list(orig_rm.guests),
+            is_manual_override=bool(modified_vs_pms),
+            pms_has_breakfast_included=bool(pms_bb),
+            pms_adults_normal=pms_a,
+            pms_children_normal=pms_c,
+            pms_box_count=pms_b,
+            pms_free_count=pms_f,
+            pms_room_service=bool(pms_rs),
         )
     return BreakfastRoomItem(
         room_number=r_num,
@@ -648,6 +697,8 @@ def _read_room_item_from_row(
         room_service_price_override=rs_override,
         room_pax_adults=max(a_cnt + b_cnt + f_cnt, 1),
         room_pax_children=c_cnt,
+        is_manual_override=True,
+        pms_has_breakfast_included=False,
     )
 
 

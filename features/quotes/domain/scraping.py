@@ -14,11 +14,13 @@ class AvailabilityQuery:
         stay (StayPeriod): Oggetto `StayPeriod` che rappresenta l'intervallo di date del soggiorno.
         occupancy (tuple[PartyComposition, ...]): Payload grezzo di occupazione estratto dal Cruscotto TeamSystem.
         language (Language): Parametro relativo a lingua (`language`).
+        property_url (str): URL opzionale del Booking Engine della struttura (vuoto = default configurato sul Server).
     """
 
     stay: StayPeriod
     occupancy: tuple[PartyComposition, ...] = (PartyComposition(adults=2, children=0, infants=0),)
     language: Language = Language.IT
+    property_url: str = ""
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `AvailabilityQuery`.

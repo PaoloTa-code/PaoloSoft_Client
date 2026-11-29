@@ -94,10 +94,10 @@ class SettingsEmailMixin:
         top_bar.addWidget(header_title)
         top_bar.addStretch()
 
+        from ui.button_styles import apply_button_style
+
         self.save_email_top_btn = QPushButton(self.tr("💾 Salva Impostazioni Email"))
-        self.save_email_top_btn.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 16px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_email_top_btn, "#16a34a", padding_v=6, padding_h=16, radius=4)
         self.save_email_top_btn.clicked.connect(self.save_email_settings)
         top_bar.addWidget(self.save_email_top_btn)
         layout.addLayout(top_bar)
@@ -154,7 +154,16 @@ class SettingsEmailMixin:
         smtp_layout.addRow(self.tr("Password SMTP:"), pwd_layout)
 
         self.test_smtp_btn = QPushButton(self.tr("Verifica Connessione SMTP"))
-        self.test_smtp_btn.setStyleSheet("padding: 6px 14px; font-weight: normal;")
+        apply_button_style(
+            self.test_smtp_btn,
+            "#ffffff",
+            fg="#1e293b",
+            border="#cbd5e1",
+            padding_v=6,
+            padding_h=14,
+            radius=4,
+            font_weight="normal",
+        )
         self.test_smtp_btn.clicked.connect(self._on_test_smtp_clicked)
         smtp_layout.addRow("", self.test_smtp_btn)
 
@@ -215,7 +224,16 @@ class SettingsEmailMixin:
         self.imap_sent_folder_input.setPlaceholderText("Sent oppure Posta inviata")
         folder_layout.addWidget(self.imap_sent_folder_input)
         self.detect_folders_btn = QPushButton(self.tr("Rileva Cartelle dal Server"))
-        self.detect_folders_btn.setStyleSheet("padding: 6px 12px; font-weight: normal;")
+        apply_button_style(
+            self.detect_folders_btn,
+            "#ffffff",
+            fg="#1e293b",
+            border="#cbd5e1",
+            padding_v=6,
+            padding_h=12,
+            radius=4,
+            font_weight="normal",
+        )
         self.detect_folders_btn.clicked.connect(self._on_detect_imap_folders_clicked)
         folder_layout.addWidget(self.detect_folders_btn)
         imap_layout.addRow(self.tr("Cartella Posta Inviata:"), folder_layout)
@@ -226,9 +244,7 @@ class SettingsEmailMixin:
         imap_layout.addRow("", self.email_bcc_self_cb)
 
         self.test_full_btn = QPushButton(self.tr("Verifica Completa (SMTP + IMAP Sent)"))
-        self.test_full_btn.setStyleSheet(
-            "background-color: #0284c7; color: #ffffff; font-weight: bold; padding: 8px 16px; border-radius: 4px;"
-        )
+        apply_button_style(self.test_full_btn, "#0284c7", padding_v=8, padding_h=16, radius=4)
         self.test_full_btn.clicked.connect(self._on_test_full_clicked)
         imap_layout.addRow("", self.test_full_btn)
 
@@ -243,9 +259,7 @@ class SettingsEmailMixin:
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         self.save_email_btn = QPushButton(self.tr("Salva Impostazioni Email"))
-        self.save_email_btn.setStyleSheet(
-            "background-color: #16a34a; color: white; font-weight: bold; padding: 10px 24px; border-radius: 4px;"
-        )
+        apply_button_style(self.save_email_btn, "#16a34a", padding_v=10, padding_h=24, radius=4)
         self.save_email_btn.clicked.connect(self.save_email_settings)
         btn_layout.addWidget(self.save_email_btn)
         layout.addLayout(btn_layout)

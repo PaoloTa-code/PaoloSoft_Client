@@ -48,6 +48,8 @@ from features.breakfast.domain import (
     BreakfastReportDiff,
     BreakfastRoomChange,
     BreakfastRoomItem,
+    apply_manual_breakfast_overrides,
+    build_breakfast_pms_charges,
     compute_breakfast_diff,
     compute_breakfast_pax_breakdown,
     compute_guest_age,

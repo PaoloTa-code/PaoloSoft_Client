@@ -16,30 +16,66 @@ QLabel[class="heading"] {
     border-bottom: 2px solid #E9ECEF;
 }
 
+/* Tooltips */
+QToolTip {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #94A3B8;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
 /* Buttons */
 QPushButton {
     background-color: #FFFFFF;
-    border: 1px solid #CED4DA;
+    color: #1E293B;
+    border: 1px solid #CBD5E1;
+    border-bottom: 2px solid #94A3B8;
     border-radius: 4px;
     padding: 6px 12px;
     font-weight: 500;
 }
 QPushButton:hover {
-    background-color: #E9ECEF;
+    background-color: #F1F5F9;
+    border: 1px solid #94A3B8;
+    border-bottom: 2px solid #64748B;
 }
-QPushButton:pressed {
-    background-color: #DEE2E6;
+QPushButton:pressed, QPushButton:checked {
+    background-color: #CBD5E1;
+    border: 1px solid #64748B;
+    border-top: 2px solid #475569;
+    padding: 7px 11px 5px 13px;
+}
+QPushButton:disabled {
+    background-color: #F1F5F9;
+    color: #94A3B8;
+    border: 1px solid #E2E8F0;
 }
 
 /* Primary Button Action */
 QPushButton#primaryAction {
-    background-color: #4CAF50;
+    background-color: #16A34A;
     color: white;
-    border: none;
+    border: 1px solid #15803D;
+    border-bottom: 2px solid #166534;
     font-weight: bold;
 }
 QPushButton#primaryAction:hover {
-    background-color: #45a049;
+    background-color: #15803D;
+    border: 1px solid #166534;
+    border-bottom: 2px solid #14532D;
+}
+QPushButton#primaryAction:pressed {
+    background-color: #166534;
+    border: 1px solid #14532D;
+    border-top: 2px solid #14532D;
+    padding: 7px 11px 5px 13px;
+}
+QPushButton#primaryAction:disabled {
+    background-color: #94A3B8;
+    color: #F8FAFC;
+    border: 1px solid #94A3B8;
 }
 
 /* Inputs */

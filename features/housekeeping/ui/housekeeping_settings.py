@@ -123,10 +123,10 @@ class SettingsHousekeepingMixin:
         layout.addWidget(info_lbl)
 
         btn_row = QHBoxLayout()
+        from ui.button_styles import apply_button_style
+
         btn_save = QPushButton(self.tr("💾 Salva Impostazioni Situazione Governante"))
-        btn_save.setStyleSheet(
-            "background-color: #0f766e; color: white; font-weight: bold; padding: 7px 14px; border-radius: 4px;"
-        )
+        apply_button_style(btn_save, "#0f766e", padding_v=7, padding_h=14, radius=4)
         btn_save.clicked.connect(lambda: self.save_housekeeping_settings(silent=False))
         btn_row.addWidget(btn_save)
         btn_row.addStretch()

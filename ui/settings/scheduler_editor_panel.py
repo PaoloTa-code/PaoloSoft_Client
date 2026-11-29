@@ -73,10 +73,10 @@ def _build_header_and_banner(owner: Any, layout: QVBoxLayout) -> None:
     owner.refresh_btn.clicked.connect(owner.load_data)
     hdr_row.addWidget(owner.refresh_btn)
 
+    from ui.button_styles import apply_button_style
+
     owner.server_scheduler_toggle_btn = QPushButton(owner.tr("▶ Attiva Scheduler Server"))
-    owner.server_scheduler_toggle_btn.setStyleSheet(
-        "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-    )
+    apply_button_style(owner.server_scheduler_toggle_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
     owner.server_scheduler_toggle_btn.clicked.connect(owner._on_toggle_server_scheduler)
     owner.server_scheduler_toggle_btn.setVisible(False)
     hdr_row.addWidget(owner.server_scheduler_toggle_btn)
@@ -86,9 +86,7 @@ def _build_header_and_banner(owner: Any, layout: QVBoxLayout) -> None:
     hdr_row.addWidget(owner.export_all_btn)
 
     owner.register_all_btn = QPushButton(owner.tr("⚡ Registra Tutti su Windows"))
-    owner.register_all_btn.setStyleSheet(
-        "background-color: #0284c7; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-    )
+    apply_button_style(owner.register_all_btn, "#0284c7", padding_v=6, padding_h=12, radius=4)
     owner.register_all_btn.clicked.connect(owner._on_register_all)
     hdr_row.addWidget(owner.register_all_btn)
     layout.addLayout(hdr_row)
@@ -485,11 +483,11 @@ def _build_cli_preview_and_actions(owner: Any, ed_layout: QVBoxLayout) -> None:
     cli_row.addWidget(owner.copy_cli_btn)
     ed_layout.addLayout(cli_row)
 
+    from ui.button_styles import apply_button_style
+
     actions_row = QHBoxLayout()
     owner.save_apply_btn = QPushButton(owner.tr("💾 Salva & Applica su Windows"))
-    owner.save_apply_btn.setStyleSheet(
-        "background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-    )
+    apply_button_style(owner.save_apply_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
     owner.save_apply_btn.clicked.connect(owner._on_save_and_apply)
     actions_row.addWidget(owner.save_apply_btn)
 
@@ -502,9 +500,7 @@ def _build_cli_preview_and_actions(owner: Any, ed_layout: QVBoxLayout) -> None:
     actions_row.addWidget(owner.toggle_win_btn)
 
     owner.run_now_btn = QPushButton(owner.tr("⚡ Esegui Ora"))
-    owner.run_now_btn.setStyleSheet(
-        "background-color: #f59e0b; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;"
-    )
+    apply_button_style(owner.run_now_btn, "#f59e0b", padding_v=6, padding_h=12, radius=4)
     owner.run_now_btn.clicked.connect(owner._on_run_now)
     actions_row.addWidget(owner.run_now_btn)
 
@@ -569,11 +565,11 @@ def _build_system_defaults_group(owner: Any, layout: QVBoxLayout) -> None:
     sys_form.addRow(owner.tr("WhatsApp Predefiniti:"), owner.sys_report_whatsapp_edit)
     sys_layout.addLayout(sys_form)
 
+    from ui.button_styles import apply_button_style
+
     sys_btn_row = QHBoxLayout()
     owner.save_sys_defaults_btn = QPushButton(owner.tr("💾 Salva Predefiniti Sistema"))
-    owner.save_sys_defaults_btn.setStyleSheet(
-        "background-color: #0f766e; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;"
-    )
+    apply_button_style(owner.save_sys_defaults_btn, "#0f766e", padding_v=5, padding_h=12, radius=4)
     owner.save_sys_defaults_btn.clicked.connect(owner._on_save_system_defaults)
     sys_btn_row.addWidget(owner.save_sys_defaults_btn)
     sys_btn_row.addStretch(1)

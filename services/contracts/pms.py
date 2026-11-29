@@ -414,6 +414,100 @@ class PmsCredentialsConfigProtocol(Protocol):
 
 
 @dataclass(frozen=True)
+class PmsBillChargeItem:
+    """Singolo addebito manuale/POS da inserire sul conto di una prenotazione PMS (`PmsBillChargeItem`).
+
+    Attributes:
+        charge_category_name (str): Nome della categoria di addebito (`ChargeCategory`, es. `'Colazione Extra'`, `'Servizi'`).
+        description (str): Descrizione visibile in conto (es. `'Colazione Extra'`, `'Room Service BB'`).
+        unit_price_eur (float): Prezzo unitario in Euro (convertito in centesimi interi lato PMS).
+        quantity (int): Quantità intera da addebitare (`>= 1`).
+        competence_date (Optional[date]): Data di competenza contabile (`YYYY-MM-DD`, clamped a `[check_in, check_out]`).
+        currency (str): Codice valuta ISO (default `'EUR'`).
+        room_number (str): Numero camera per diagnostica e riepilogo operatore.
+        reservation_id (str): ID interno GraphQL della prenotazione padre su TeamSystem (`Reservation.id`).
+        reserved_resource_id (str): ID interno GraphQL dell'alloggio prenotato (`ReservedResource.id`).
+        reservation_code (str): Eventuale codice prenotazione leggibile (es. `'25151'`) per fallback ricerca.
+        booker_name (str): Nominativo prenotante/ospite per diagnostica.
+    """
+
+    charge_category_name: str
+    description: str
+    unit_price_eur: float
+    quantity: int = 1
+    competence_date: Optional[date] = None
+    currency: str = "EUR"
+    room_number: str = ""
+    reservation_id: str = ""
+    reserved_resource_id: str = ""
+    reservation_code: str = ""
+    booker_name: str = ""
+
+    @property
+    def total_eur(self) -> float:
+        """Restituisce l'importo totale della riga di addebito in Euro (`total_eur`).
+
+        Returns:
+            float: Totale arrotondato a 2 decimali (`unit_price_eur * quantity`).
+        """
+        return round_currency(float(self.unit_price_eur) * max(1, int(self.quantity)))
+
+
+@dataclass(frozen=True)
+class PmsBillChargeOutcome:
+    """Esito puntuale dell'inserimento di un singolo addebito sul conto PMS (`PmsBillChargeOutcome`).
+
+    Attributes:
+        room_number (str): Numero camera associato all'addebito.
+        description (str): Descrizione dell'addebito elaborato.
+        charge_category_name (str): Categoria/reparto di addebito richiesta o risolta.
+        quantity (int): Quantità elaborata.
+        unit_price_eur (float): Prezzo unitario in Euro.
+        total_eur (float): Totale addebito in Euro.
+        status (str): Esito (`'INSERTED'`, `'SKIPPED_DUPLICATE'`, `'ERROR'`).
+        production_id (Optional[str]): ID della `Production` creata o già esistente sul PMS.
+        bill_id (Optional[str]): ID del conto (`Bill`) di destinazione.
+        source (str): Canale utilizzato (`'graphql_direct'`, `'graphql_page'`, `'dom_fallback'`, `'skipped'`, `'error'`).
+        message (str): Messaggio diagnostico o di conferma in italiano.
+    """
+
+    room_number: str
+    description: str
+    charge_category_name: str
+    quantity: int
+    unit_price_eur: float
+    total_eur: float
+    status: str
+    production_id: Optional[str] = None
+    bill_id: Optional[str] = None
+    source: str = "graphql_direct"
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class PmsBillChargesBatchResult:
+    """Esito aggregato di un lotto di addebiti su conti prenotazione PMS (`PmsBillChargesBatchResult`).
+
+    Attributes:
+        success (bool): `True` se nessun addebito ha prodotto errori bloccanti (`error_count == 0`).
+        inserted_count (int): Numero di addebiti inseriti effettivamente sul PMS.
+        skipped_duplicate_count (int): Numero di addebiti già presenti sul conto PMS e saltati per idempotenza.
+        error_count (int): Numero di addebiti non riusciti.
+        items (tuple[PmsBillChargeOutcome, ...]): Dettaglio riga per riga degli esiti.
+        error_message (Optional[str]): Eventuale errore globale del batch.
+        execution_time_sec (float): Tempo totale di esecuzione in secondi.
+    """
+
+    success: bool
+    inserted_count: int = 0
+    skipped_duplicate_count: int = 0
+    error_count: int = 0
+    items: tuple[PmsBillChargeOutcome, ...] = ()
+    error_message: Optional[str] = None
+    execution_time_sec: float = 0.0
+
+
+@dataclass(frozen=True)
 class PmsCapabilities:
     """Descrittore `PmsCapabilities` delle capacità esposte dall'adattatore PMS attivo (dell'applicazione PaoloSoft).
 
@@ -777,6 +871,26 @@ class BasePmsClient(ABC):
             PmsHousekeepingUnsupportedError: Se si verifica una condizione di errore gestita da `PmsHousekeepingUnsupportedError`.
         """
         raise PmsHousekeepingUnsupportedError(f"{self.provider_name} non supporta l'estrazione Situazione Governante.")
+
+    def insert_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> PmsBillChargesBatchResult:
+        """Inserisce un lotto di addebiti manuali/extra sui conti delle prenotazioni PMS (`insert_bill_charges`).
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti da registrare sui conti aperti.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per l'avanzamento.
+
+        Returns:
+            PmsBillChargesBatchResult: Esito dettagliato del batch con conteggi inseriti, duplicati saltati ed errori.
+        """
+        return PmsBillChargesBatchResult(
+            success=False,
+            error_count=len(charges),
+            error_message=f"{self.provider_name} non supporta l'inserimento addebiti sui conti.",
+        )
 
     def get_capabilities(self) -> PmsCapabilities:
         """Restituisce il descrittore delle capacità supportate dal provider PMS (`get_capabilities`) di `BasePmsClient`.

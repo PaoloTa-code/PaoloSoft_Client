@@ -8,6 +8,9 @@ from microservices.clients.base import BaseServiceClient
 from microservices.common.http_client import ServiceClientError
 from services.contracts.pms import (
     BasePmsClient,
+    PmsBillChargeItem,
+    PmsBillChargeOutcome,
+    PmsBillChargesBatchResult,
     PmsCapabilities,
     PmsInsertionResult,
     PmsOptionExpirationBatchResult,
@@ -127,6 +130,30 @@ class HttpPmsClientAdapter(BasePmsClient):
         """
         return self._client.cancel_expired_options(
             expired_options,
+            headless=self._headless_override,
+            progress_cb=progress_cb,
+        )
+
+    def insert_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        progress_cb: Optional[PmsProgressCallback] = None,
+        *,
+        operator_confirmed: bool = False,
+    ) -> PmsBillChargesBatchResult:
+        """Inoltra via HTTP l'inserimento addebiti sui conti prenotazione PMS (`insert_bill_charges`) di `HttpPmsClientAdapter`.
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti da inserire.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)`.
+            operator_confirmed (bool): Flag di conferma esplicita dell'operatore.
+
+        Returns:
+            PmsBillChargesBatchResult: Risultato del lotto elaborato sul Server.
+        """
+        return self._client.insert_bill_charges(
+            charges,
+            operator_confirmed=operator_confirmed,
             headless=self._headless_override,
             progress_cb=progress_cb,
         )
@@ -731,4 +758,90 @@ class PmsServiceClient(BaseServiceClient):
             supports_housekeeping=bool(res.get("supports_housekeeping", False)),
             supports_availability_scrape=bool(res.get("supports_availability_scrape", False)),
             metadata=meta_tuple,
+        )
+
+
+    def insert_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        *,
+        operator_confirmed: bool = False,
+        provider: Optional[str] = None,
+        headless: Optional[bool] = None,
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> PmsBillChargesBatchResult:
+        """Invia via HTTP `POST /api/v1/pms/bills/charges` un lotto di addebiti sui conti PMS (`insert_bill_charges`) di `PmsServiceClient`.
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti da inserire.
+            operator_confirmed (bool): Conferma esplicita dell'operatore (richiesta lato Server).
+            provider (Optional[str]): Provider PMS esplicito opzionale.
+            headless (Optional[bool]): Sovrascrittura opzionale modalità headless.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per polling live.
+
+        Returns:
+            PmsBillChargesBatchResult: Risultato completo del batch con dettaglio riga per riga.
+        """
+        if not charges:
+            return PmsBillChargesBatchResult(success=True)
+
+        payload: dict[str, Any] = {
+            "charges": [
+                {
+                    "charge_category_name": c.charge_category_name,
+                    "description": c.description,
+                    "unit_price_eur": round(float(c.unit_price_eur), 2),
+                    "quantity": max(1, int(c.quantity or 1)),
+                    "competence_date": c.competence_date.isoformat() if c.competence_date else None,
+                    "currency": c.currency or "EUR",
+                    "room_number": c.room_number or "",
+                    "reservation_id": c.reservation_id or "",
+                    "reserved_resource_id": c.reserved_resource_id or "",
+                    "reservation_code": c.reservation_code or "",
+                    "booker_name": c.booker_name or "",
+                }
+                for c in charges
+            ],
+            "operator_confirmed": bool(operator_confirmed),
+            "provider": provider,
+            "headless": headless,
+        }
+        try:
+            res = self._request_with_progress(
+                "POST",
+                "/api/v1/pms/bills/charges",
+                json_body=payload,
+                progress_cb=progress_cb,
+                default_total=len(charges) + 2,
+            )
+        except ServiceClientError as exc:
+            return PmsBillChargesBatchResult(
+                success=False,
+                error_count=len(charges),
+                error_message=str(exc),
+            )
+        items = tuple(
+            PmsBillChargeOutcome(
+                room_number=str(it.get("room_number") or ""),
+                description=str(it.get("description") or ""),
+                charge_category_name=str(it.get("charge_category_name") or ""),
+                quantity=int(it.get("quantity") or 1),
+                unit_price_eur=float(it.get("unit_price_eur") or 0.0),
+                total_eur=float(it.get("total_eur") or 0.0),
+                status=str(it.get("status") or "ERROR"),
+                production_id=it.get("production_id"),
+                bill_id=it.get("bill_id"),
+                source=str(it.get("source") or "error"),
+                message=str(it.get("message") or ""),
+            )
+            for it in (res.get("items") or [])
+        )
+        return PmsBillChargesBatchResult(
+            success=bool(res.get("success", False)),
+            inserted_count=int(res.get("inserted_count") or 0),
+            skipped_duplicate_count=int(res.get("skipped_duplicate_count") or 0),
+            error_count=int(res.get("error_count") or 0),
+            items=items,
+            error_message=res.get("error_message"),
+            execution_time_sec=float(res.get("execution_time_sec") or 0.0),
         )

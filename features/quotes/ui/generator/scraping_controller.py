@@ -50,7 +50,7 @@ def _execute_scrape_query(query: AvailabilityQuery) -> ScrapedAvailabilityResult
                 for p in query.occupancy
             ),
             language_code=query.language.code if hasattr(query.language, "code") else str(query.language or "IT"),
-            property_url=query.property_url or "",
+            property_url=(getattr(query, "property_url", "") or "").strip(),
         )
         raw_res = get_pms_service_client().scrape_availability(raw_q)
         matcher = _build_remote_catalog_matcher()

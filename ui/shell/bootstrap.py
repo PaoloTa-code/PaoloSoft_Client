@@ -5,8 +5,8 @@ import sys
 import traceback
 from typing import Optional
 from PyQt6.QtCore import Qt, QThread
-from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtGui import QColor, QIcon, QPalette
+from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
 
 from api_sdk.client_config import is_http_thin_client
 from core.config import get_configured_database_path, get_service_endpoint, is_local_service_url
@@ -115,6 +115,15 @@ def _create_qt_application() -> QApplication:
     app.setApplicationName("PaoloSoft")
     app.setApplicationDisplayName("PaoloSoft")
     app.setStyle("Fusion")
+
+    # Forza una palette leggibile ad alto contrasto per tutti i QToolTip anche in Windows Dark Mode
+    tip_palette = QToolTip.palette()
+    tip_palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#FFFFFF"))
+    tip_palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#0F172A"))
+    tip_palette.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
+    tip_palette.setColor(QPalette.ColorRole.WindowText, QColor("#0F172A"))
+    tip_palette.setColor(QPalette.ColorRole.Text, QColor("#0F172A"))
+    QToolTip.setPalette(tip_palette)
 
     TranslationManager.init_app(app)
     app.setWindowIcon(QIcon(resource_path("assets/icon.jpg")))

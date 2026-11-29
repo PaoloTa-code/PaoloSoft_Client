@@ -264,6 +264,14 @@ class HomeTileButton(QPushButton):
             QPushButton#homeTileButton:focus {{
                 border: 2px solid {spec.accent_color};
             }}
+            QToolTip {{
+                background-color: #FFFFFF;
+                color: #0F172A;
+                border: 1px solid #94A3B8;
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 12px;
+            }}
             """
         )
 

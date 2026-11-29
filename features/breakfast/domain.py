@@ -134,6 +134,24 @@ class BreakfastRoomItem:
     meal_note: str = ""
     guests: List[BreakfastGuestItem] = field(default_factory=list)
     has_checked_out_early: bool = False  # True if guest checked out before 05:00 (e.g. kept for BOX)
+    is_manual_override: bool = False  # True if counts/R.S. were manually edited by operator vs PMS baseline
+    pms_has_breakfast_included: Optional[bool] = None  # Original PMS chargeCategory.breakfastIncluded flag
+    pms_adults_normal: Optional[int] = None
+    pms_children_normal: Optional[int] = None
+    pms_box_count: Optional[int] = None
+    pms_free_count: Optional[int] = None
+    pms_room_service: Optional[bool] = None
+
+    @property
+    def effective_pms_breakfast_included(self) -> bool:
+        """Indica se il trattamento originale sul PMS includeva la colazione (`effective_pms_breakfast_included`).
+
+        Returns:
+            bool: `True` se la prenotazione sul PMS include la colazione, `False` se Room Only.
+        """
+        if self.pms_has_breakfast_included is not None:
+            return bool(self.pms_has_breakfast_included)
+        return bool(self.has_breakfast_included)
 
     @property
     def total_pax_breakfast(self) -> int:
@@ -1254,3 +1272,328 @@ class BreakfastDayReport:
         from features.breakfast.message_formatter import format_forecast_text
 
         return format_forecast_text(self.forecast_days, markdown=markdown)
+
+
+MANUAL_BREAKFAST_ENTRY_SOURCES: frozenset[str] = frozenset({"manual_override", "manual_extra"})
+
+
+def apply_manual_breakfast_overrides(
+    report: BreakfastDayReport,
+    ledger_day: Optional[dict[str, Any]],
+    *,
+    same_day_effective: bool = False,
+    default_room_service_price: Optional[float] = None,
+) -> list[str]:
+    """Riapplica gli override/extra manuali salvati nel registro DB sulle camere attive del report PMS (`apply_manual_breakfast_overrides`).
+
+    Preserva le modifiche manuali dell'operatore (es. colazioni aggiunte a camere Room Only o
+    Room Service attivato manualmente la sera prima) quando lo scheduler mattutino o una nuova
+    sincronizzazione PMS rilegge la prenotazione ancora marcata Room Only sul PMS.
+    Le camere realmente cancellate, no-show o partite anticipatamente (escluse dal PMS in
+    modalità `same_day_effective=True`) non vengono mai ripristinate.
+
+    Args:
+        report (BreakfastDayReport): Report giornaliero appena mappato dai dati grezzi del PMS.
+        ledger_day (Optional[dict[str, Any]]): Record giornaliero letto da `BreakfastLedgerStore.get_day()`.
+        same_day_effective (bool): Se `True`, indica il giro effettivo del mattino (es. 05:00).
+        default_room_service_price (Optional[float]): Tariffa Room Service predefinita per rilevare override tariffari per camera.
+
+    Returns:
+        list[str]: Elenco dei numeri camera su cui sono stati applicati override/extra manuali.
+    """
+    if not ledger_day or not isinstance(ledger_day, dict):
+        return []
+    raw_entries = list(ledger_day.get("entries") or [])
+    if not raw_entries:
+        return []
+
+    ref_rs_price = (
+        float(default_room_service_price)
+        if default_room_service_price is not None
+        else float(ledger_day.get("room_service_price") or 20.0)
+    )
+
+    manual_regular_by_res: dict[str, dict[str, Any]] = {}
+    manual_regular_by_room: dict[str, dict[str, Any]] = {}
+    manual_rs_by_res: dict[str, dict[str, Any]] = {}
+    manual_rs_by_room: dict[str, dict[str, Any]] = {}
+    unlinked_manual_regulars: list[dict[str, Any]] = []
+    unlinked_manual_rs: dict[str, dict[str, Any]] = {}
+
+    for entry in raw_entries:
+        src = str(entry.get("entry_source") or "").strip().lower()
+        if src not in MANUAL_BREAKFAST_ENTRY_SOURCES:
+            continue
+        res_id = str(entry.get("reservation_id") or "").strip()
+        r_key = normalize_breakfast_room_key(entry.get("room_number"))
+        is_rs = bool(entry.get("is_room_service", False))
+        if is_rs:
+            if res_id:
+                manual_rs_by_res[res_id] = entry
+            if r_key:
+                manual_rs_by_room[r_key] = entry
+                if not res_id:
+                    unlinked_manual_rs[r_key] = entry
+        else:
+            if res_id:
+                manual_regular_by_res[res_id] = entry
+            if r_key:
+                manual_regular_by_room[r_key] = entry
+            if not res_id and r_key:
+                unlinked_manual_regulars.append(entry)
+
+    if not (
+        manual_regular_by_res
+        or manual_regular_by_room
+        or manual_rs_by_res
+        or manual_rs_by_room
+    ):
+        return []
+
+    excluded_keys = {
+        normalize_breakfast_room_key(r.room_number)
+        for r in (list(report.excluded_noshow_rooms) + list(report.excluded_early_checkout_rooms))
+        if r.room_number
+    }
+    excluded_res_ids = {
+        str(r.reservation_id or "").strip()
+        for r in (list(report.excluded_noshow_rooms) + list(report.excluded_early_checkout_rooms))
+        if str(r.reservation_id or "").strip()
+    }
+
+    applied_rooms: list[str] = []
+    matched_room_keys: set[str] = set()
+
+    for rm in report.rooms:
+        res_id = str(rm.reservation_id or "").strip()
+        r_key = normalize_breakfast_room_key(rm.room_number)
+        if r_key:
+            matched_room_keys.add(r_key)
+
+        # Se una entry ha un reservation_id diverso da questa camera (es. camera riassegnata), non applicare
+        reg_entry = manual_regular_by_res.get(res_id) if res_id else None
+        if reg_entry is None and r_key in manual_regular_by_room:
+            cand = manual_regular_by_room[r_key]
+            cand_res = str(cand.get("reservation_id") or "").strip()
+            if not cand_res or not res_id or cand_res == res_id:
+                reg_entry = cand
+
+        rs_entry = manual_rs_by_res.get(res_id) if res_id else None
+        if rs_entry is None and r_key in manual_rs_by_room:
+            cand_rs = manual_rs_by_room[r_key]
+            cand_rs_res = str(cand_rs.get("reservation_id") or "").strip()
+            if not cand_rs_res or not res_id or cand_rs_res == res_id:
+                rs_entry = cand_rs
+
+        if reg_entry is None and rs_entry is None:
+            continue
+
+        # Preserva lo stato originale proveniente dal PMS prima di sovrascrivere
+        if rm.pms_has_breakfast_included is None:
+            rm.pms_has_breakfast_included = bool(rm.has_breakfast_included)
+        if rm.pms_adults_normal is None:
+            rm.pms_adults_normal = int(rm.adults_normal)
+        if rm.pms_children_normal is None:
+            rm.pms_children_normal = int(rm.children_normal)
+        if rm.pms_box_count is None:
+            rm.pms_box_count = int(rm.box_count)
+        if rm.pms_free_count is None:
+            rm.pms_free_count = int(rm.free_count)
+        if rm.pms_room_service is None:
+            rm.pms_room_service = bool(rm.room_service)
+
+        changed = False
+        if reg_entry is not None:
+            rm.adults_normal = max(0, int(reg_entry.get("adults_normal") or 0))
+            rm.children_normal = max(0, int(reg_entry.get("children_normal") or 0))
+            rm.box_count = max(0, int(reg_entry.get("box_count") or 0))
+            rm.free_count = max(0, int(reg_entry.get("free_count") or 0))
+            if rm.has_active_breakfast:
+                rm.has_breakfast_included = True
+            changed = True
+
+        if rs_entry is not None and rm.has_active_breakfast:
+            rm.room_service = True
+            raw_rs_cost = rs_entry.get("total_cost")
+            if raw_rs_cost is not None:
+                rs_val = round(max(0.0, float(raw_rs_cost)), 2)
+                if abs(rs_val - ref_rs_price) > 1e-6:
+                    rm.room_service_price_override = rs_val
+            changed = True
+
+        if changed:
+            rm.is_manual_override = True
+            applied_rooms.append(rm.room_number)
+
+    # Conserva eventuali camere walk-in / manuali senza reservation_id aggiunte manualmente
+    for extra in unlinked_manual_regulars:
+        r_num = str(extra.get("room_number") or "").strip()
+        r_key = normalize_breakfast_room_key(r_num)
+        if not r_key or r_key in matched_room_keys or r_key in excluded_keys:
+            continue
+        res_id = str(extra.get("reservation_id") or "").strip()
+        if res_id and res_id in excluded_res_ids:
+            continue
+        a_cnt = max(0, int(extra.get("adults_normal") or 0))
+        c_cnt = max(0, int(extra.get("children_normal") or 0))
+        b_cnt = max(0, int(extra.get("box_count") or 0))
+        f_cnt = max(0, int(extra.get("free_count") or 0))
+        if (a_cnt + c_cnt + b_cnt + f_cnt) <= 0:
+            continue
+        rs_match = unlinked_manual_rs.get(r_key)
+        rs_active = rs_match is not None
+        rs_override: Optional[float] = None
+        if rs_match is not None and rs_match.get("total_cost") is not None:
+            rs_val = round(max(0.0, float(rs_match["total_cost"])), 2)
+            if abs(rs_val - ref_rs_price) > 1e-6:
+                rs_override = rs_val
+        report.rooms.append(
+            BreakfastRoomItem(
+                room_number=r_num,
+                reservation_id="",
+                reservation_code=str(extra.get("reservation_code") or "").strip(),
+                booker_name=str(extra.get("booker_name") or "Extra Manuale").strip(),
+                guest_names=str(extra.get("guest_names") or extra.get("booker_name") or "").strip(),
+                board_name=str(extra.get("board_name") or "Extra Manuale").strip(),
+                has_breakfast_included=True,
+                check_in_date=report.query_date,
+                check_out_date=report.service_date,
+                is_in_house=True,
+                adults_normal=a_cnt,
+                children_normal=c_cnt,
+                box_count=b_cnt,
+                free_count=f_cnt,
+                infants_count=max(0, int(extra.get("infants_count") or 0)),
+                room_service=rs_active,
+                room_service_price_override=rs_override,
+                room_pax_adults=max(a_cnt + b_cnt + f_cnt, 1),
+                room_pax_children=c_cnt,
+                meal_note=str(extra.get("meal_note") or "").strip(),
+                is_manual_override=True,
+                pms_has_breakfast_included=False,
+            )
+        )
+        matched_room_keys.add(r_key)
+        applied_rooms.append(r_num)
+
+    if applied_rooms:
+        report.rooms.sort(key=lambda r: _room_sort_key(r.room_number))
+    return applied_rooms
+
+
+def build_breakfast_pms_charges(
+    report: BreakfastDayReport,
+    *,
+    adult_price: float = 12.0,
+    child_price: float = 6.0,
+    box_price: float = 6.0,
+    room_service_price: float = 20.0,
+) -> tuple[list[Any], list[BreakfastRoomItem]]:
+    """Costruisce l'elenco degli addebiti da inviare al conto PMS TeamSystem (`build_breakfast_pms_charges`).
+
+    Regole di addebito:
+    - **Prenotazioni Room Only** (`effective_pms_breakfast_included == False`):
+      addebita tutte le colazioni effettive aggiunte dall'operatore (Adulti -> `'Colazione Extra'`,
+      Bambini -> `'Colazione Extra Bambino'`, Box -> `'Breakfast Box'`, reparto `'Colazione Extra'`;
+      i gratuiti `free_count` a 0 € non vengono addebitati) più eventuale **Room Service**
+      (reparto `'Servizi'`, nome `'Room Service BB'`).
+    - **Prenotazioni con colazione inclusa (B&B / HB / FB)** (`effective_pms_breakfast_included == True`):
+      non addebita le colazioni incluse nel trattamento; addebita **esclusivamente** il supplemento
+      **Room Service** (reparto `'Servizi'`, nome `'Room Service BB'`) se attivato.
+
+    Args:
+        report (BreakfastDayReport): Report giornaliero corrente modificato dall'operatore.
+        adult_price (float): Tariffa unitaria colazione adulto in Euro.
+        child_price (float): Tariffa unitaria colazione bambino in Euro.
+        box_price (float): Tariffa unitaria Breakfast Box in Euro.
+        room_service_price (float): Tariffa predefinita supplemento Room Service in Euro.
+
+    Returns:
+        tuple[list[PmsBillChargeItem], list[BreakfastRoomItem]]: Coppia `(addebiti_pronti, camere_senza_id_pms)`.
+    """
+    from services.contracts.pms import PmsBillChargeItem
+
+    charges: list[PmsBillChargeItem] = []
+    unlinked_rooms: list[BreakfastRoomItem] = []
+
+    ap = round(max(0.0, float(adult_price)), 2)
+    cp = round(max(0.0, float(child_price)), 2)
+    bp = round(max(0.0, float(box_price)), 2)
+    rsp = round(max(0.0, float(room_service_price)), 2)
+
+    for rm in report.rooms:
+        room_charges: list[PmsBillChargeItem] = []
+        is_room_only_on_pms = not rm.effective_pms_breakfast_included
+
+        if is_room_only_on_pms:
+            if rm.adults_normal > 0 and ap > 0:
+                room_charges.append(
+                    PmsBillChargeItem(
+                        charge_category_name="Colazione Extra",
+                        description="Colazione Extra",
+                        unit_price_eur=ap,
+                        quantity=int(rm.adults_normal),
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=str(rm.reservation_code or "").strip(),
+                        reserved_resource_id=str(rm.reservation_id or "").strip(),
+                        booker_name=rm.booker_name,
+                    )
+                )
+            if rm.children_normal > 0 and cp > 0:
+                room_charges.append(
+                    PmsBillChargeItem(
+                        charge_category_name="Colazione Extra",
+                        description="Colazione Extra Bambino",
+                        unit_price_eur=cp,
+                        quantity=int(rm.children_normal),
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=str(rm.reservation_code or "").strip(),
+                        reserved_resource_id=str(rm.reservation_id or "").strip(),
+                        booker_name=rm.booker_name,
+                    )
+                )
+            if rm.box_count > 0 and bp > 0:
+                room_charges.append(
+                    PmsBillChargeItem(
+                        charge_category_name="Colazione Extra",
+                        description="Breakfast Box",
+                        unit_price_eur=bp,
+                        quantity=int(rm.box_count),
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=str(rm.reservation_code or "").strip(),
+                        reserved_resource_id=str(rm.reservation_id or "").strip(),
+                        booker_name=rm.booker_name,
+                    )
+                )
+
+        if rm.has_active_room_service:
+            rs_unit = rm.effective_room_service_cost(rsp)
+            if rs_unit > 0:
+                room_charges.append(
+                    PmsBillChargeItem(
+                        charge_category_name="Servizi",
+                        description="Room Service BB",
+                        unit_price_eur=rs_unit,
+                        quantity=1,
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=str(rm.reservation_code or "").strip(),
+                        reserved_resource_id=str(rm.reservation_id or "").strip(),
+                        booker_name=rm.booker_name,
+                    )
+                )
+
+        if not room_charges:
+            continue
+
+        has_pms_link = bool(str(rm.reservation_code or "").strip() or str(rm.reservation_id or "").strip())
+        if not has_pms_link:
+            unlinked_rooms.append(rm)
+            continue
+
+        charges.extend(room_charges)
+
+    return charges, unlinked_rooms

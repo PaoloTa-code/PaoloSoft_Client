@@ -420,6 +420,13 @@ class TeamSystemBreakfastManager:
             meal_note=meal_note,
             guests=guest_items,
             has_checked_out_early=is_checked_out,
+            is_manual_override=False,
+            pms_has_breakfast_included=bool(has_breakfast_included),
+            pms_adults_normal=adults_normal,
+            pms_children_normal=children_normal,
+            pms_box_count=box_count,
+            pms_free_count=0,
+            pms_room_service=room_service,
         )
 
     @staticmethod

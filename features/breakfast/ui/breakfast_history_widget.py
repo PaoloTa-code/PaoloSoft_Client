@@ -52,6 +52,7 @@ _SOURCE_LABELS: dict[str, str] = {
     "excel_import": "Import Excel",
     "pms": "PMS",
     "manual_extra": "Extra Manuale",
+    "manual_override": "Modifica Manuale",
 }
 
 

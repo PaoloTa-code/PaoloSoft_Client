@@ -233,9 +233,19 @@ class SettingsBreakfastMixin:
         template_layout.addWidget(self.pms_breakfast_email_template_edit)
 
         tpl_btns = QHBoxLayout()
+        from ui.button_styles import apply_button_style
+
         reset_tpl_btn = QPushButton(self.tr("Ripristina Testo Predefinito"))
-        reset_tpl_btn.setStyleSheet(
-            "padding: 5px 12px; font-size: 11px; background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px;"
+        apply_button_style(
+            reset_tpl_btn,
+            "#f1f5f9",
+            fg="#334155",
+            border="#cbd5e1",
+            padding_v=5,
+            padding_h=12,
+            radius=4,
+            font_weight="normal",
+            font_size=11,
         )
         reset_tpl_btn.clicked.connect(self._reset_breakfast_email_template)
         tpl_btns.addWidget(reset_tpl_btn)
@@ -278,8 +288,16 @@ class SettingsBreakfastMixin:
 
         upd_btns = QHBoxLayout()
         reset_upd_btn = QPushButton(self.tr("Ripristina Testo Predefinito Aggiornamento"))
-        reset_upd_btn.setStyleSheet(
-            "padding: 5px 12px; font-size: 11px; background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px;"
+        apply_button_style(
+            reset_upd_btn,
+            "#f1f5f9",
+            fg="#334155",
+            border="#cbd5e1",
+            padding_v=5,
+            padding_h=12,
+            radius=4,
+            font_weight="normal",
+            font_size=11,
         )
         reset_upd_btn.clicked.connect(self._reset_breakfast_update_email_template)
         upd_btns.addWidget(reset_upd_btn)
@@ -292,9 +310,13 @@ class SettingsBreakfastMixin:
         # Standalone save footer bar for Breakfast Settings
         footer_bar = QHBoxLayout()
         self.save_breakfast_btn = QPushButton(self.tr("💾 Salva Impostazioni Colazioni"))
-        self.save_breakfast_btn.setStyleSheet(
-            "background-color: #16a34a; color: #ffffff; font-weight: bold; font-size: 12px; "
-            "padding: 8px 18px; border-radius: 5px;"
+        apply_button_style(
+            self.save_breakfast_btn,
+            "#16a34a",
+            padding_v=8,
+            padding_h=18,
+            radius=5,
+            font_size=12,
         )
         self.save_breakfast_btn.clicked.connect(lambda: self.save_breakfast_settings(silent=False))
         footer_bar.addWidget(self.save_breakfast_btn)
