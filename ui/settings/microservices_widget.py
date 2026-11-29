@@ -456,7 +456,7 @@ class MicroservicesSettingsWidget(QWidget):
             QDesktopServices.openUrl(QUrl(f"{base}/docs"))
 
     def _probe_remote_health(self) -> list[dict]:
-        """Verifica stato HTTP del Server Unificato e Desktop Agent remoto (`_probe_remote_health`).
+        """Verifica stato HTTP reale del Server Unificato e del Desktop Agent WhatsApp (`_probe_remote_health`).
 
         Returns:
             list[dict]: Lista righe stato compatibili con `_on_health_ready`.
@@ -465,21 +465,54 @@ class MicroservicesSettingsWidget(QWidget):
         core_ep = str(cfg["endpoints"].get("core_api") or "").strip().rstrip("/")
         msg_ep = str(cfg["endpoints"].get("messaging") or "").strip().rstrip("/")
         rows: list[dict] = []
-        core_ok = False
-        try:
-            res = CoreApiClient(max_retries=0).system_health(timeout=3.0)
-            core_ok = bool(res.get("ok") or res.get("status") == "ok")
-        except Exception:
-            core_ok = False
-        rows.append({"key": "core_api", "endpoint": core_ep, "healthy": core_ok})
 
-        msg_ok = False
+        health_res: dict[str, Any] = {}
+        core_http_ok = False
         try:
-            mres = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
-            msg_ok = bool(mres.get("status") == "ok")
+            health_res = CoreApiClient(max_retries=0).check_health(timeout=3.0) or {}
+            core_http_ok = bool(health_res.get("status") == "ok")
         except Exception:
-            msg_ok = False
-        rows.append({"key": "messaging", "endpoint": msg_ep, "healthy": msg_ok})
+            core_http_ok = False
+
+        health_details = health_res.get("details") if isinstance(health_res.get("details"), dict) else {}
+        core_ok = False
+        core_status_text = ""
+        msg_ok: Optional[bool] = None
+
+        try:
+            res = CoreApiClient(max_retries=0).system_health(timeout=4.0) or {}
+            svcs = res.get("services") if isinstance(res.get("services"), dict) else {}
+            if "core_api" in svcs and isinstance(svcs["core_api"], dict):
+                core_ok = bool(svcs["core_api"].get("reachable", True))
+            else:
+                core_ok = bool(res.get("ok") or res.get("status") == "ok" or core_http_ok)
+            if "messaging" in svcs and isinstance(svcs["messaging"], dict):
+                msg_ok = bool(svcs["messaging"].get("reachable", False))
+        except Exception as exc:
+            err_s = str(exc)
+            if core_http_ok and ("401" in err_s or "UNAUTHORIZED" in err_s.upper() or "token" in err_s.lower()):
+                core_ok = False
+                core_status_text = self.tr("⚠️ TOKEN API NON VALIDO (401)")
+            else:
+                core_ok = core_http_ok
+
+        if msg_ok is None:
+            if "whatsapp_bridge_reachable" in health_details:
+                msg_ok = bool(health_details.get("whatsapp_bridge_reachable"))
+            elif not is_http_thin_client():
+                try:
+                    mres = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
+                    msg_ok = bool(mres.get("status") == "ok")
+                except Exception:
+                    msg_ok = False
+            else:
+                msg_ok = False
+
+        core_row: dict[str, Any] = {"key": "core_api", "endpoint": core_ep, "healthy": core_ok}
+        if core_status_text:
+            core_row["status_text"] = core_status_text
+        rows.append(core_row)
+        rows.append({"key": "messaging", "endpoint": msg_ep, "healthy": bool(msg_ok)})
         return rows
 
     def check_health_async(self) -> None:
@@ -487,7 +520,8 @@ class MicroservicesSettingsWidget(QWidget):
         """
         if self._health_worker is not None and self._health_worker.isRunning():
             return
-        save_microservices_config(self._collect_patch())
+        if not is_http_thin_client():
+            save_microservices_config(self._collect_patch())
         self.check_health_btn.setEnabled(False)
         sched = _get_scheduler_module()
         probe_fn = (
@@ -524,12 +558,17 @@ class MicroservicesSettingsWidget(QWidget):
                     row = core_row
             if row is None:
                 continue
+            custom_txt = str(row.get("status_text") or "").strip()
             if row.get("healthy"):
-                lbl.setText(self.tr("● ONLINE"))
+                lbl.setText(custom_txt or self.tr("● ONLINE"))
                 lbl.setStyleSheet("color: #15803d; font-weight: bold;")
             else:
-                lbl.setText(self.tr("● OFFLINE"))
-                lbl.setStyleSheet("color: #b91c1c; font-weight: bold;")
+                lbl.setText(custom_txt or self.tr("● OFFLINE"))
+                lbl.setStyleSheet(
+                    "color: #b45309; font-weight: bold;"
+                    if custom_txt.startswith("⚠")
+                    else "color: #b91c1c; font-weight: bold;"
+                )
 
     def _on_start_local(self) -> None:
         """Gestisce l'evento o il callback relativo a avvio locale (`_on_start_local`) di `MicroservicesSettingsWidget`.

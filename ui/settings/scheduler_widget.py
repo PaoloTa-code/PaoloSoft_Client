@@ -599,14 +599,29 @@ class SchedulerSettingsWidget(QWidget):
             self._refresh_automation_banner()
             self._refresh_dispatches_table()
 
+        def _on_snapshot_error(err: Any) -> None:
+            """Mostra in UI l'eventuale errore di caricamento task dal Server (`_on_snapshot_error`).
+
+            Args:
+                err (Any): Messaggio o eccezione ricevuta dal worker asincrono.
+            """
+            self.desktop_status_lbl.setText(
+                self.tr("⚠️ Errore connessione Scheduler Server: {err}").format(err=str(err))
+            )
+            self.desktop_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b91c1c;")
+
         if not self._run_async:
-            _apply_snapshot(_fetch_scheduler_snapshot())
+            try:
+                _apply_snapshot(_fetch_scheduler_snapshot())
+            except Exception as exc:
+                _on_snapshot_error(exc)
             return
 
         self._task_manager.start(
             "load_data",
             _fetch_scheduler_snapshot,
             on_result=_apply_snapshot,
+            on_error=_on_snapshot_error,
         )
 
     def _on_table_selection_changed(self) -> None:
@@ -1554,8 +1569,12 @@ class SchedulerSettingsWidget(QWidget):
         """
         if is_http_thin_client():
             try:
-                msg_h = MessagingServiceClient(max_retries=0).check_health(timeout=2.0)
-                unlocked = bool(msg_h.get("status") == "ok" and msg_h.get("desktop_unlocked", True))
+                srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
+                details = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
+                unlocked = bool(
+                    srv_h.get("status") == "ok"
+                    and details.get("desktop_unlocked", srv_h.get("desktop_unlocked", False))
+                )
             except Exception:
                 unlocked = False
         else:
@@ -1665,11 +1684,12 @@ class SchedulerSettingsWidget(QWidget):
             "pending_count": 0,
             "expired_count": 0,
         }
+        sys_svcs: dict[str, Any] = {}
         try:
-            sys_h = CoreApiClient(max_retries=0).system_health(timeout=3.0)
+            sys_h = CoreApiClient(max_retries=0).system_health(timeout=3.5)
             out["core_ok"] = True
-            svcs = sys_h.get("services") or {}
-            out["core_detail"] = "ONLINE" if sys_h.get("ok") else f"Parziale ({len(svcs)} servizi)"
+            sys_svcs = sys_h.get("services") or {}
+            out["core_detail"] = "ONLINE" if sys_h.get("ok") else f"Parziale ({len(sys_svcs)} servizi)"
         except Exception as exc:
             out["core_detail"] = f"OFFLINE ({exc})"
 
@@ -1682,14 +1702,28 @@ class SchedulerSettingsWidget(QWidget):
         except Exception as exc:
             out["pms_detail"] = f"OFFLINE ({exc})"
 
-        try:
-            msg_h = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
-            out["messaging_ok"] = bool(msg_h.get("status") == "ok")
-            out["desktop_unlocked"] = bool(msg_h.get("desktop_unlocked", True))
-        except Exception as exc:
-            logger.debug("Messaging health probe fallback to local desktop state: %s", exc)
-            desk = get_desktop_session_state()
-            out["desktop_unlocked"] = bool(desk.get("desktop_unlocked", True))
+        if is_http_thin_client():
+            try:
+                srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
+                h_det = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
+                msg_svc = sys_svcs.get("messaging") if isinstance(sys_svcs.get("messaging"), dict) else {}
+                out["messaging_ok"] = bool(
+                    msg_svc.get("reachable", h_det.get("whatsapp_bridge_reachable", False))
+                )
+                out["desktop_unlocked"] = bool(h_det.get("desktop_unlocked", False))
+            except Exception as exc:
+                logger.debug("Remote health probe error: %s", exc)
+                out["messaging_ok"] = False
+                out["desktop_unlocked"] = False
+        else:
+            try:
+                msg_h = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
+                out["messaging_ok"] = bool(msg_h.get("status") == "ok")
+                out["desktop_unlocked"] = bool(msg_h.get("desktop_unlocked", True))
+            except Exception as exc:
+                logger.debug("Messaging health probe fallback to local desktop state: %s", exc)
+                desk = get_desktop_session_state()
+                out["desktop_unlocked"] = bool(desk.get("desktop_unlocked", True))
 
         try:
             pkg = _get_scheduler_pkg()
