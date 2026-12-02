@@ -7,6 +7,7 @@ from core.service_ports import register_service_client_factories
 def register_microservice_client_ports() -> None:
     """Avvia, configura o prepara microservizio client porte applicative (`register_microservice_client_ports`) (dell'architettura Microservizi FastAPI).
     """
+    from microservices.clients.checkin_client import CheckinServiceClient
     from microservices.clients.core_client import CoreApiClient
     from microservices.clients.document_client import DocumentServiceClient
     from microservices.clients.email_client import EmailServiceClient
@@ -22,5 +23,6 @@ def register_microservice_client_ports() -> None:
             "email": EmailServiceClient,
             "messaging": MessagingServiceClient,
             "document": DocumentServiceClient,
+            "checkin": CheckinServiceClient,
         }
     )

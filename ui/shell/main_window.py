@@ -318,6 +318,11 @@ class MainWindow(QMainWindow):
         from features.housekeeping.ui.housekeeping_dialog import HousekeepingReportDialog
         HousekeepingReportDialog(parent=self).exec()
 
+    def show_checkin_mobile(self) -> None:
+        """Apre la finestra Desktop per la coda Check-in da Smartphone, pairing QR e pulizia manuale foto (`show_checkin_mobile`)."""
+        from features.checkin.ui.checkin_dialog import CheckinDesktopDialog
+        CheckinDesktopDialog(parent=self).exec()
+
     def open_server_connection_dialog(self) -> None:
         """Apre il dialogo di configurazione Server LAN e profili `.psconnect` (`open_server_connection_dialog`)."""
         from api_sdk.remote_catalogs import CatalogHttpCache

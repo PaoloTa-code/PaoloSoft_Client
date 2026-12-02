@@ -187,6 +187,20 @@ classDiagram
 
 ---
 
+### 3.9 Check-in da Smartphone & Pipeline OCR Locale (`PS-CHK-*`)
+
+| Codice | Classe Eccezione | Categoria Base | Moduli | Descrizione Completa |
+| :--- | :--- | :--- | :--- | :--- |
+| `PS-CHK-001` | `CheckinSessionNotFoundError` | `PaoloSoftLookupError` (`KeyError`) | `features/checkin/`, `microservices/checkin_service/` | La sessione di check-in da smartphone o lo slot ospite richiesto non è presente nel database locale. |
+| `PS-CHK-002` | `CheckinOcrRuntimeUnavailableError` | `PaoloSoftConnectionError` (`ConnectionError`, `RuntimeError`) | `services/checkin_ocr/ollama_provider.py` | Il servizio OCR/VLM locale (Ollama) non è raggiungibile, ha superato il timeout o non ha il modello configurato disponibile. |
+| `PS-CHK-003` | `CheckinOcrExtractionError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/checkin_ocr/ollama_provider.py`, `services/checkin_ocr/pipeline.py` | Elaborazione OCR/VLM fallita o payload JSON restituito dal modello non conforme durante la lettura del documento. |
+| `PS-CHK-004` | `CheckinMediaStorageError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/checkin_ocr/image_prep.py`, `features/checkin/persistence/` | Operazione di lettura, scrittura o pulizia dei file media di check-in nella directory protetta fallita. |
+| `PS-CHK-005` | `CheckinValidationError` | `PaoloSoftValidationError` (`ValueError`) | `services/checkin_ocr/`, `features/checkin/`, `microservices/checkin_service/` | Validazione fallita per immagine documento, dati anagrafici ospite o coerenza dei ruoli Alloggiati Web / TeamSystem. |
+| `PS-CHK-006` | `CheckinPmsSyncError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/guests.py`, `services/teamsystem/attachments.py` | Scrittura delle anagrafiche ospiti o caricamento degli allegati garanzia verso TeamSystem Hospitality PMS non riuscito. |
+| `PS-CHK-007` | `CheckinPairingError` | `PaoloSoftPermissionError` (`PermissionError`) | `microservices/checkin_service/` | Codice di pairing QR non valido o scaduto oppure sessione di autenticazione smartphone non autorizzata sulla VLAN. |
+
+---
+
 ## 4. Guida al Debug e Utilizzo
 
 Ogni eccezione sollevata da PaoloSoft fornisce accesso immediato ai metadati diagnostici:

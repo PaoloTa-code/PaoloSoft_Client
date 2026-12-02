@@ -7,6 +7,7 @@ from typing import Any, Optional
 import httpx
 
 from microservices.clients.base import BaseServiceClient
+from microservices.clients.checkin_client import CheckinServiceClient
 from microservices.clients.document_client import DocumentServiceClient
 from microservices.clients.email_client import EmailServiceClient
 from microservices.clients.messaging_client import MessagingServiceClient
@@ -56,6 +57,7 @@ class ServiceClientRegistry:
         self.email = EmailServiceClient(**kw("email"))
         self.messaging = MessagingServiceClient(**kw("messaging"))
         self.document = DocumentServiceClient(**kw("document"))
+        self.checkin = CheckinServiceClient(**kw("core_api"))
         self._core_kw = kw("core_api")
         self._core: Optional[Any] = None
 
@@ -92,6 +94,7 @@ class ServiceClientRegistry:
             "email": self.email,
             "messaging": self.messaging,
             "document": self.document,
+            "checkin": self.checkin,
         }
         if key not in mapping:
             raise UnknownMicroserviceError(f"Unknown microservice key: {service_key!r}")
@@ -170,3 +173,15 @@ def get_core_client(**kwargs: Any):
     from microservices.clients.core_client import CoreApiClient
 
     return CoreApiClient(**kwargs)
+
+
+def get_checkin_client(**kwargs: Any) -> CheckinServiceClient:
+    """Recupera e restituisce il client HTTP del modulo Check-in da Smartphone (`get_checkin_client`).
+
+    Args:
+        **kwargs (Any): Parametri nominali opzionali inoltrati a `CheckinServiceClient`.
+
+    Returns:
+        CheckinServiceClient: Istanza del client HTTP Check-in.
+    """
+    return CheckinServiceClient(**kwargs)

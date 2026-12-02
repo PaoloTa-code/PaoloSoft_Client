@@ -1030,6 +1030,109 @@ class HousekeepingJobExecutionError(PaoloSoftRuntimeError):
     )
 
 
+# ============================================================================
+# Check-in da Smartphone & Pipeline OCR Locale (PS-CHK-*)
+# ============================================================================
+
+
+class CheckinSessionNotFoundError(PaoloSoftLookupError):
+    """La sessione di check-in o lo slot ospite richiesto non esiste nel database locale (Codice errore: `PS-CHK-001`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-001"
+    description: str = (
+        "La sessione di check-in da smartphone o lo slot ospite richiesto non è presente nel database locale."
+    )
+
+
+class CheckinOcrRuntimeUnavailableError(PaoloSoftConnectionError):
+    """Il runtime AI/VLM locale (Ollama sulla workstation server) non è raggiungibile o non dispone del modello richiesto (Codice errore: `PS-CHK-002`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-002"
+    description: str = (
+        "Il servizio OCR/VLM locale (Ollama) non è raggiungibile, ha superato il timeout o non ha il modello configurato disponibile."
+    )
+
+
+class CheckinOcrExtractionError(PaoloSoftRuntimeError):
+    """Errore durante l'estrazione o l'interpretazione dei dati anagrafici dalle immagini del documento (Codice errore: `PS-CHK-003`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-003"
+    description: str = (
+        "Elaborazione OCR/VLM fallita o payload JSON restituito dal modello non conforme durante la lettura del documento."
+    )
+
+
+class CheckinMediaStorageError(PaoloSoftRuntimeError):
+    """Errore nel salvataggio, lettura o eliminazione dei file immagine di check-in su disco (Codice errore: `PS-CHK-004`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-004"
+    description: str = (
+        "Operazione di lettura, scrittura o pulizia dei file media di check-in nella directory protetta fallita."
+    )
+
+
+class CheckinValidationError(PaoloSoftValidationError):
+    """I dati anagrafici, le immagini caricate o la configurazione dello slot ospite non rispettano i vincoli di check-in e TeamSystem (Codice errore: `PS-CHK-005`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-005"
+    description: str = (
+        "Validazione fallita per immagine documento, dati anagrafici ospite o coerenza dei ruoli Alloggiati Web / TeamSystem."
+    )
+
+
+class CheckinPmsSyncError(PaoloSoftRuntimeError):
+    """Sincronizzazione degli ospiti nel tab Alloggi o degli allegati garanzia nel tab Allegati su TeamSystem fallita (Codice errore: `PS-CHK-006`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-006"
+    description: str = (
+        "Scrittura delle anagrafiche ospiti o caricamento degli allegati garanzia verso TeamSystem Hospitality PMS non riuscito."
+    )
+
+
+class CheckinPairingError(PaoloSoftPermissionError):
+    """Codice di pairing QR scaduto, già utilizzato o autenticazione smartphone sulla VLAN operativa non valida (Codice errore: `PS-CHK-007`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore o dell'entità.
+        description (str): Descrizione testuale completa.
+    """
+
+    code: str = "PS-CHK-007"
+    description: str = (
+        "Codice di pairing QR non valido o scaduto oppure sessione di autenticazione smartphone non autorizzata sulla VLAN."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1094,6 +1197,13 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     BackupJobExecutionError,
     BreakfastJobExecutionError,
     HousekeepingJobExecutionError,
+    CheckinSessionNotFoundError,
+    CheckinOcrRuntimeUnavailableError,
+    CheckinOcrExtractionError,
+    CheckinMediaStorageError,
+    CheckinValidationError,
+    CheckinPmsSyncError,
+    CheckinPairingError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

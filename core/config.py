@@ -730,3 +730,120 @@ def get_server_auto_update_enabled() -> bool:
     """
     cfg = load_config()
     return bool(cfg.get("auto_update", False))
+
+
+DEFAULT_CHECKIN_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_CHECKIN_VLM_MODEL = "qwen2.5vl:7b"
+DEFAULT_CHECKIN_TIMEOUT_SECONDS = 45.0
+DEFAULT_CHECKIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 1800
+
+
+def get_checkin_config() -> dict[str, Any]:
+    """Restituisce la configurazione risolta per il Check-in da Smartphone e la pipeline OCR locale (`get_checkin_config`).
+
+    Supporta override tramite variabili d'ambiente (`PAOLOSOFT_CHECKIN_OLLAMA_URL`,
+    `PAOLOSOFT_CHECKIN_VLM_MODEL`) così da consentire test da workstation di sviluppo
+    verso un server Ollama remoto in VLAN senza alterare `config.json`.
+
+    Returns:
+        dict[str, Any]: Dizionario normalizzato con `ocr_enabled`, `ollama_base_url`,
+            `vlm_model`, `timeout_seconds`, `max_image_bytes`, `max_image_dimension` e `media_dir`.
+    """
+    cfg = load_config()
+    raw = cfg.get("checkin")
+    sec = dict(raw) if isinstance(raw, dict) else {}
+
+    ocr_enabled = True if sec.get("ocr_enabled") is None else bool(sec.get("ocr_enabled"))
+
+    env_url = (os.environ.get("PAOLOSOFT_CHECKIN_OLLAMA_URL") or "").strip()
+    ollama_url = (env_url or str(sec.get("ollama_base_url") or DEFAULT_CHECKIN_OLLAMA_URL)).strip().rstrip("/")
+    if not ollama_url:
+        ollama_url = DEFAULT_CHECKIN_OLLAMA_URL
+
+    env_model = (os.environ.get("PAOLOSOFT_CHECKIN_VLM_MODEL") or "").strip()
+    vlm_model = (env_model or str(sec.get("vlm_model") or DEFAULT_CHECKIN_VLM_MODEL)).strip()
+    if not vlm_model:
+        vlm_model = DEFAULT_CHECKIN_VLM_MODEL
+
+    try:
+        timeout_seconds = max(5.0, min(float(sec.get("timeout_seconds", DEFAULT_CHECKIN_TIMEOUT_SECONDS)), 300.0))
+    except (TypeError, ValueError):
+        timeout_seconds = DEFAULT_CHECKIN_TIMEOUT_SECONDS
+
+    try:
+        max_image_bytes = max(
+            256 * 1024,
+            min(int(sec.get("max_image_bytes", DEFAULT_CHECKIN_MAX_IMAGE_BYTES)), 20 * 1024 * 1024),
+        )
+    except (TypeError, ValueError):
+        max_image_bytes = DEFAULT_CHECKIN_MAX_IMAGE_BYTES
+
+    try:
+        max_image_dimension = max(
+            640,
+            min(int(sec.get("max_image_dimension", DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION)), 4096),
+        )
+    except (TypeError, ValueError):
+        max_image_dimension = DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION
+
+    raw_media_dir = sec.get("media_dir")
+    default_media_rel = os.path.join("data", "checkin_media")
+    media_dir = resolve_project_subpath(str(raw_media_dir) if raw_media_dir else None, default_media_rel)
+
+    return {
+        "ocr_enabled": ocr_enabled,
+        "ollama_base_url": ollama_url,
+        "vlm_model": vlm_model,
+        "timeout_seconds": timeout_seconds,
+        "max_image_bytes": max_image_bytes,
+        "max_image_dimension": max_image_dimension,
+        "media_dir": media_dir,
+    }
+
+
+def save_checkin_config(
+    *,
+    ocr_enabled: Optional[bool] = None,
+    ollama_base_url: Optional[str] = None,
+    vlm_model: Optional[str] = None,
+    timeout_seconds: Optional[float] = None,
+    media_dir: Optional[str] = None,
+) -> dict[str, Any]:
+    """Salva in modo atomico i parametri della sezione `checkin` in `config.json` (`save_checkin_config`).
+
+    Args:
+        ocr_enabled (Optional[bool]): Abilita o disabilita l'estrazione OCR/VLM automatica.
+        ollama_base_url (Optional[str]): URL base HTTP del server Ollama locale o in VLAN.
+        vlm_model (Optional[str]): Tag del modello VLM Ollama (es. `'qwen2.5vl:7b'`).
+        timeout_seconds (Optional[float]): Timeout massimo in secondi per la chiamata VLM.
+        media_dir (Optional[str]): Percorso relativo o assoluto della directory protetta per le foto.
+
+    Returns:
+        dict[str, Any]: Configurazione check-in aggiornata e normalizzata.
+    """
+    def _mutate(cfg: dict[str, Any]) -> None:
+        """Applica le modifiche alla sezione `checkin` del dizionario di configurazione (`_mutate`).
+
+        Args:
+            cfg (dict[str, Any]): Dizionario completo di configurazione caricato da `config.json`.
+        """
+        curr = cfg.get("checkin")
+        sec = dict(curr) if isinstance(curr, dict) else {}
+        if ocr_enabled is not None:
+            sec["ocr_enabled"] = bool(ocr_enabled)
+        if ollama_base_url is not None and str(ollama_base_url).strip():
+            sec["ollama_base_url"] = str(ollama_base_url).strip().rstrip("/")
+        if vlm_model is not None and str(vlm_model).strip():
+            sec["vlm_model"] = str(vlm_model).strip()
+        if timeout_seconds is not None:
+            try:
+                sec["timeout_seconds"] = max(5.0, min(float(timeout_seconds), 300.0))
+            except (TypeError, ValueError):
+                pass
+        if media_dir is not None and str(media_dir).strip():
+            sec["media_dir"] = str(media_dir).strip()
+        cfg["checkin"] = sec
+
+    _update_config(_mutate)
+    return get_checkin_config()

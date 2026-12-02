@@ -405,3 +405,206 @@ def get_document_service_client() -> DocumentServicePort:
         DocumentServicePort: Istanza di `DocumentServicePort` risultante dall'esecuzione.
     """
     return _get_service_client("document")
+
+
+class CheckinServicePort(Protocol):
+    """Protocollo strutturale `CheckinServicePort` per il client HTTP del Check-in da Smartphone (`core/service_ports.py`)."""
+
+    def get_status(self) -> dict[str, Any]:
+        """Restituisce lo stato operativo Ollama GPU e l'URL PWA (`get_status`).
+
+        Returns:
+            dict[str, Any]: Stato runtime AI locale e indirizzo PWA.
+        """
+        ...
+
+    def create_pairing_code(self, *, server_url: Optional[str] = None, ttl_seconds: int = 300) -> dict[str, Any]:
+        """Genera codice OTP monouso e URL QR di pairing (`create_pairing_code`).
+
+        Args:
+            server_url (Optional[str]): URL server opzionale.
+            ttl_seconds (int): Validità codice in secondi.
+
+        Returns:
+            dict[str, Any]: Dizionario con `code`, `pairing_url`, `checkin_url`, `ttl_seconds`.
+        """
+        ...
+
+    def lookup_documents(self) -> list[dict[str, Any]]:
+        """Recupera il catalogo tipi documento TeamSystem (`lookup_documents`).
+
+        Returns:
+            list[dict[str, Any]]: Elenco tipologie documento.
+        """
+        ...
+
+    def lookup_countries(self, *, query: Optional[str] = None, limit: int = 300) -> list[dict[str, Any]]:
+        """Recupera o cerca gli Stati TeamSystem (`lookup_countries`).
+
+        Args:
+            query (Optional[str]): Filtro opzionale.
+            limit (int): Numero massimo di risultati.
+
+        Returns:
+            list[dict[str, Any]]: Elenco Paesi TeamSystem.
+        """
+        ...
+
+    def lookup_municipalities(self, query: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        """Cerca i Comuni Italiani TeamSystem (`lookup_municipalities`).
+
+        Args:
+            query (str): Prefisso comune.
+            limit (int): Numero massimo risultati.
+
+        Returns:
+            list[dict[str, Any]]: Elenco Comuni trovati.
+        """
+        ...
+
+    def list_sessions(
+        self,
+        *,
+        status: Optional[str] = None,
+        arrival_date: Optional[str] = None,
+        only_with_media: bool = False,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Elenca le sessioni check-in dal Server (`list_sessions`).
+
+        Args:
+            status (Optional[str]): Filtro stato.
+            arrival_date (Optional[str]): Filtro data arrivo.
+            only_with_media (bool): Se `True`, solo sessioni con foto attive.
+            limit (int): Limite risultati.
+
+        Returns:
+            list[dict[str, Any]]: Lista sessioni.
+        """
+        ...
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        """Recupera il dettaglio completo di una sessione (`get_session`).
+
+        Args:
+            session_id (str): UUID sessione.
+
+        Returns:
+            dict[str, Any]: Dettaglio sessione.
+        """
+        ...
+
+    def add_guest_slot(self, session_id: str) -> dict[str, Any]:
+        """Aggiunge uno slot ospite alla sessione (`add_guest_slot`).
+
+        Args:
+            session_id (str): UUID sessione.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        ...
+
+    def delete_guest_slot(self, session_id: str, slot_index: int) -> dict[str, Any]:
+        """Rimuove uno slot ospite dalla sessione (`delete_guest_slot`).
+
+        Args:
+            session_id (str): UUID sessione.
+            slot_index (int): Indice 1-based dello slot.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        ...
+
+    def patch_guest_slot(
+        self,
+        session_id: str,
+        slot_index: int,
+        *,
+        data: Optional[dict[str, Any]] = None,
+        guest_type: Optional[str] = None,
+        is_minor_without_document: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna i dati anagrafici o il toggle minore di uno slot ospite (`patch_guest_slot`).
+
+        Args:
+            session_id (str): UUID sessione.
+            slot_index (int): Indice 1-based dello slot.
+            data (Optional[dict[str, Any]]): Dati anagrafici modificati.
+            guest_type (Optional[str]): Ruolo ospite esplicito.
+            is_minor_without_document (Optional[bool]): Toggle minore senza documento.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        ...
+
+    def submit_to_pms(
+        self,
+        session_id: str,
+        *,
+        operation_id: Optional[str] = None,
+        upload_guarantee: bool = True,
+    ) -> dict[str, Any]:
+        """Invia gli ospiti e gli allegati garanzia a TeamSystem (`submit_to_pms`).
+
+        Args:
+            session_id (str): UUID sessione.
+            operation_id (Optional[str]): ID operazione opzionale.
+            upload_guarantee (bool): Se `True`, allega anche le foto garanzia.
+
+        Returns:
+            dict[str, Any]: Esito sincronizzazione PMS.
+        """
+        ...
+
+    def download_media_bytes(self, media_id: str) -> bytes:
+        """Scarica i byte autenticati di una foto check-in (`download_media_bytes`).
+
+        Args:
+            media_id (str): UUID media.
+
+        Returns:
+            bytes: Payload binario immagine.
+        """
+        ...
+
+    def delete_media_manual(self, media_id: str) -> dict[str, Any]:
+        """Elimina manualmente una singola foto dal Server (`delete_media_manual`).
+
+        Args:
+            media_id (str): UUID media.
+
+        Returns:
+            dict[str, Any]: Riepilogo eliminazione.
+        """
+        ...
+
+    def purge_media_manual(
+        self,
+        *,
+        session_ids: Optional[list[str]] = None,
+        only_synced: bool = False,
+        departed_before: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Elimina manualmente in blocco le foto filtrate dal Server (`purge_media_manual`).
+
+        Args:
+            session_ids (Optional[list[str]]): Eventuali ID sessione.
+            only_synced (bool): Solo sessioni già sincronizzate su PMS.
+            departed_before (Optional[str]): Solo partenze entro la data ISO.
+
+        Returns:
+            dict[str, Any]: Riepilogo file eliminati e byte liberati.
+        """
+        ...
+
+
+def get_checkin_service_client() -> CheckinServicePort:
+    """Recupera il client HTTP del modulo Check-in da Smartphone tramite port esagonale (`get_checkin_service_client`).
+
+    Returns:
+        CheckinServicePort: Istanza registrata del client Check-in.
+    """
+    return _get_service_client("checkin")

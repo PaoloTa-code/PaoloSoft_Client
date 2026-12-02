@@ -97,6 +97,10 @@ class AppShellProtocol(Protocol):
         """
         ...
 
+    def show_checkin_mobile(self) -> None:
+        """Apre la finestra Desktop per la coda Check-in da Smartphone, pairing QR e pulizia foto (`show_checkin_mobile`)."""
+        ...
+
     def open_settings_section(self, section_key: str) -> None:
         """Avvia, configura o prepara impostazioni sezione documento (`open_settings_section`) di `AppShellProtocol`.
 

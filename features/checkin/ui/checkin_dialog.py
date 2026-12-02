@@ -1,0 +1,1289 @@
+"""Finestra principale Desktop PyQt6 per revisione Check-in Mobile, invio a TeamSystem e pulizia manuale foto (`features/checkin/ui/checkin_dialog.py`)."""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Callable, Optional
+
+from PyQt6.QtCore import QDate, Qt
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QCompleter,
+    QDateEdit,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.service_ports import CheckinServicePort, get_checkin_service_client
+from features.checkin.ui.pairing_dialog import SmartphonePairingDialog
+from features.checkin.ui.photo_viewer import CheckinPhotoViewerWidget
+from services.contracts.checkin import (
+    DOCUMENT_PS_LABELS_IT,
+    GUARANTOR_GUEST_TYPES,
+    GUEST_TYPE_FAMILY,
+    GUEST_TYPE_GROUP_HEAD,
+    GUEST_TYPE_GROUP_MEMBER,
+    GUEST_TYPE_HEAD_OF_FAMILY,
+    GUEST_TYPE_LABELS_IT,
+    GUEST_TYPE_SINGLE,
+    SESSION_STATUS_DRAFT,
+    SESSION_STATUS_ERROR,
+    SESSION_STATUS_QUEUED_FOR_PC,
+    SESSION_STATUS_SYNCED_TO_PMS,
+)
+
+_SESSION_STATUS_LABELS: dict[str, str] = {
+    SESSION_STATUS_DRAFT: "In bozza",
+    SESSION_STATUS_QUEUED_FOR_PC: "In coda al PC",
+    "SYNCING": "Invio PMS...",
+    SESSION_STATUS_SYNCED_TO_PMS: "Inviato a TeamSystem",
+    SESSION_STATUS_ERROR: "Errore",
+}
+
+_FALLBACK_DOC_TYPES: list[dict[str, Any]] = [
+    {"id": "", "code_italian_ps": code, "name_it": label}
+    for code, label in DOCUMENT_PS_LABELS_IT.items()
+]
+
+
+def _format_bytes_mb(num_bytes: int) -> str:
+    """Formatta un volume in byte come stringa leggibile in KB o MB (`_format_bytes_mb`).
+
+    Args:
+        num_bytes (int): Numero di byte.
+
+    Returns:
+        str: Stringa formattata (es. `'1.4 MB'` oppure `'320 KB'`).
+    """
+    val = max(0, int(num_bytes or 0))
+    if val >= 1024 * 1024:
+        return f"{val / (1024 * 1024):.1f} MB"
+    if val >= 1024:
+        return f"{val // 1024} KB"
+    return f"{val} B"
+
+
+class _MunicipalityPickerWidget(QWidget):
+    """Campo di ricerca e selezione di un Comune Italiano TeamSystem con suggerimenti live (`_MunicipalityPickerWidget`).
+
+    Attributes:
+        _client (CheckinServicePort): Client HTTP per `/api/v1/checkin/lookups/municipalities`.
+        _selected (dict[str, Any]): Ultimo comune selezionato (`id`, `name`, `province`, `postal_code`).
+        _last_results (dict[str, dict[str, Any]]): Mappa testo visualizzato -> metadati comune.
+        line_edit (QLineEdit): Casella di input del comune.
+        search_btn (QPushButton): Pulsante di ricerca immediata su catalogo TeamSystem.
+    """
+
+    def __init__(self, *, client: CheckinServicePort, parent: Optional[QWidget] = None) -> None:
+        """Inizializza il selettore comune italiano (`__init__`).
+
+        Args:
+            client (CheckinServicePort): Client HTTP per interrogare i comuni TeamSystem.
+            parent (Optional[QWidget]): Widget genitore PyQt6.
+        """
+        super().__init__(parent)
+        self._client = client
+        self._selected: dict[str, Any] = {}
+        self._last_results: dict[str, dict[str, Any]] = {}
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        self.line_edit = QLineEdit()
+        self.line_edit.setPlaceholderText("Digita comune italiano e premi Cerca...")
+        self.line_edit.returnPressed.connect(self._run_lookup)
+        lay.addWidget(self.line_edit, 1)
+
+        self.search_btn = QPushButton("Cerca")
+        self.search_btn.setFixedWidth(58)
+        self.search_btn.clicked.connect(self._run_lookup)
+        lay.addWidget(self.search_btn)
+
+    def set_value(
+        self,
+        *,
+        municipality_id: Optional[str],
+        city: Optional[str],
+        province: Optional[str],
+        postal_code: Optional[str] = None,
+    ) -> None:
+        """Popola il selettore con un comune già risolto (`set_value`).
+
+        Args:
+            municipality_id (Optional[str]): ID TeamSystem del comune.
+            city (Optional[str]): Nome del comune.
+            province (Optional[str]): Sigla provincia (2 caratteri).
+            postal_code (Optional[str]): CAP opzionale.
+        """
+        self._selected = {
+            "id": municipality_id,
+            "name": city or "",
+            "province": province or "",
+            "postal_code": postal_code or "",
+        }
+        if city:
+            txt = f"{city} ({province})" if province else str(city)
+            self.line_edit.setText(txt)
+        else:
+            self.line_edit.clear()
+
+    def get_value(self) -> dict[str, Optional[str]]:
+        """Restituisce i metadati del comune attualmente selezionato o digitato (`get_value`).
+
+        Returns:
+            dict[str, Optional[str]]: Dizionario con `municipality_id`, `city`, `province`, `postal_code`.
+        """
+        txt = self.line_edit.text().strip()
+        if not txt:
+            return {"municipality_id": None, "city": None, "province": None, "postal_code": None}
+        if txt in self._last_results:
+            m = self._last_results[txt]
+            return {
+                "municipality_id": m.get("id"),
+                "city": m.get("name"),
+                "province": m.get("province"),
+                "postal_code": m.get("postal_code"),
+            }
+        expected_txt = (
+            f"{self._selected.get('name')} ({self._selected.get('province')})"
+            if self._selected.get("province")
+            else str(self._selected.get("name") or "")
+        )
+        if txt == expected_txt:
+            return {
+                "municipality_id": self._selected.get("id"),
+                "city": self._selected.get("name") or None,
+                "province": self._selected.get("province") or None,
+                "postal_code": self._selected.get("postal_code") or None,
+            }
+        return {
+            "municipality_id": self._selected.get("id"),
+            "city": txt,
+            "province": self._selected.get("province") or None,
+            "postal_code": self._selected.get("postal_code") or None,
+        }
+
+    def _run_lookup(self) -> None:
+        """Interroga il catalogo Comuni del Server e applica un `QCompleter` o selezione automatica (`_run_lookup`)."""
+        q = self.line_edit.text().split("(")[0].strip()
+        if len(q) < 2:
+            return
+        try:
+            items = self._client.lookup_municipalities(q, limit=25)
+        except Exception:
+            return
+        if not items:
+            return
+        self._last_results = {}
+        labels: list[str] = []
+        for m in items:
+            lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
+            self._last_results[lbl] = m
+            labels.append(lbl)
+
+        if len(items) == 1:
+            m = items[0]
+            self.set_value(
+                municipality_id=m.get("id"),
+                city=m.get("name"),
+                province=m.get("province"),
+                postal_code=m.get("postal_code"),
+            )
+            return
+
+        comp = QCompleter(labels, self.line_edit)
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+
+        def _on_picked(lbl: str) -> None:
+            """Memorizza il comune scelto dal menu di autocompletamento (`_on_picked`).
+
+            Args:
+                lbl (str): Etichetta selezionata.
+            """
+            m = self._last_results.get(lbl)
+            if m:
+                self._selected = dict(m)
+
+        comp.activated.connect(_on_picked)
+        self.line_edit.setCompleter(comp)
+        comp.complete()
+
+
+class GuestSlotEditorWidget(QWidget):
+    """Form di revisione anagrafica per un singolo slot ospite (`Ospite 1..N`) (`GuestSlotEditorWidget`).
+
+    Attributes:
+        slot_index (int): Indice 1-based dello slot nella camera.
+        _client (CheckinServicePort): Client HTTP per ricerche comuni.
+        _guest_data (dict[str, Any]): Payload anagrafico base dello slot.
+        _countries (list[dict[str, Any]]): Catalogo Paesi TeamSystem.
+        _doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
+        _on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback attivata sul toggle minore senza documento.
+    """
+
+    def __init__(
+        self,
+        *,
+        guest: dict[str, Any],
+        countries: list[dict[str, Any]],
+        doc_types: list[dict[str, Any]],
+        client: CheckinServicePort,
+        on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza e campi Auto (`__init__`).
+
+        Args:
+            guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
+            countries (list[dict[str, Any]]): Catalogo Stati TeamSystem.
+            doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
+            client (CheckinServicePort): Client HTTP per lookup comuni.
+            on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per il toggle minore senza documento.
+            parent (Optional[QWidget]): Widget padre PyQt6.
+        """
+        super().__init__(parent)
+        self.slot_index = int(guest.get("slot_index") or 1)
+        self._client = client
+        self._guest_data = dict(guest.get("data") or {})
+        self._countries = list(countries or [])
+        self._doc_types = list(doc_types or _FALLBACK_DOC_TYPES)
+        self._on_minor_toggle = on_minor_toggle
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(6)
+
+        # Header stato OCR + warnings
+        status_row = QHBoxLayout()
+        ocr_st = str(guest.get("ocr_status") or "PENDING")
+        badges = [f"OCR: {ocr_st}"]
+        if guest.get("mrz_valid"):
+            badges.append("MRZ ✓")
+        if guest.get("fiscal_code_valid"):
+            badges.append("CF ✓")
+        self.ocr_badge = QLabel("  |  ".join(badges))
+        self.ocr_badge.setStyleSheet(
+            "padding: 4px 8px; border-radius: 6px; background: #EFF6FF; color: #1E40AF; font-weight: 700; font-size: 12px;"
+        )
+        status_row.addWidget(self.ocr_badge)
+        status_row.addStretch()
+
+        self.minor_cb = QCheckBox("Minore senza documento (Membro Famiglia)")
+        self.minor_cb.setChecked(str(guest.get("guest_type") or "") == GUEST_TYPE_FAMILY)
+        self.minor_cb.toggled.connect(self._handle_minor_toggled)
+        status_row.addWidget(self.minor_cb)
+        outer.addLayout(status_row)
+
+        warnings = list(guest.get("warnings") or [])
+        if guest.get("ocr_error"):
+            warnings.insert(0, f"Errore OCR: {guest['ocr_error']}")
+        if warnings:
+            warn_lbl = QLabel("\n".join(f"• {w}" for w in warnings))
+            warn_lbl.setWordWrap(True)
+            warn_lbl.setStyleSheet(
+                "padding: 7px 9px; border-radius: 6px; background: #FEF3C7; color: #92400E; font-size: 12px;"
+            )
+            outer.addWidget(warn_lbl)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        form = QFormLayout(content)
+        form.setSpacing(7)
+
+        conf = guest.get("field_confidence") if isinstance(guest.get("field_confidence"), dict) else {}
+
+        self.guest_type_cb = QComboBox()
+        for code in (
+            GUEST_TYPE_SINGLE,
+            GUEST_TYPE_HEAD_OF_FAMILY,
+            GUEST_TYPE_FAMILY,
+            GUEST_TYPE_GROUP_HEAD,
+            GUEST_TYPE_GROUP_MEMBER,
+        ):
+            self.guest_type_cb.addItem(GUEST_TYPE_LABELS_IT.get(code, code), code)
+        self._select_combo_data(self.guest_type_cb, str(guest.get("guest_type") or GUEST_TYPE_SINGLE))
+        self.guest_type_cb.currentIndexChanged.connect(self._refresh_conditional_state)
+        form.addRow("Tipo Ospite:", self.guest_type_cb)
+
+        self.last_name_ed = QLineEdit(str(self._guest_data.get("last_name") or ""))
+        self.first_name_ed = QLineEdit(str(self._guest_data.get("first_name") or ""))
+        self.gender_cb = QComboBox()
+        self.gender_cb.addItem("-- Seleziona --", "")
+        self.gender_cb.addItem("Maschio (MALE)", "MALE")
+        self.gender_cb.addItem("Femmina (FEMALE)", "FEMALE")
+        self._select_combo_data(self.gender_cb, str(self._guest_data.get("gender") or ""))
+        self.birth_date_ed = QLineEdit(str(self._guest_data.get("birth_date") or ""))
+        self.birth_date_ed.setPlaceholderText("YYYY-MM-DD")
+        self.fiscal_code_ed = QLineEdit(str(self._guest_data.get("fiscal_code") or ""))
+
+        self.citizenship_cb = self._build_country_combo(
+            selected_id=self._guest_data.get("citizenship_country_id"),
+            selected_iso=self._guest_data.get("citizenship_iso"),
+            selected_name=self._guest_data.get("citizenship_name"),
+        )
+
+        form.addRow(self._label_with_conf("Cognome *:", conf.get("last_name")), self.last_name_ed)
+        form.addRow(self._label_with_conf("Nome *:", conf.get("first_name")), self.first_name_ed)
+        form.addRow(self._label_with_conf("Genere *:", conf.get("gender")), self.gender_cb)
+        form.addRow(self._label_with_conf("Data nascita *:", conf.get("birth_date")), self.birth_date_ed)
+        form.addRow(self._label_with_conf("Cittadinanza *:", conf.get("citizenship")), self.citizenship_cb)
+        form.addRow(self._label_with_conf("Codice Fiscale:", conf.get("fiscal_code")), self.fiscal_code_ed)
+
+        # Luogo di nascita
+        ba = self._guest_data.get("birth_address") if isinstance(self._guest_data.get("birth_address"), dict) else {}
+        self.birth_country_cb = self._build_country_combo(
+            selected_id=ba.get("country_id"),
+            selected_iso=ba.get("country_iso"),
+            selected_name=ba.get("country_name"),
+        )
+        self.birth_country_cb.currentIndexChanged.connect(self._refresh_conditional_state)
+        self.birth_muni = _MunicipalityPickerWidget(client=self._client)
+        self.birth_muni.set_value(
+            municipality_id=ba.get("municipality_id"),
+            city=ba.get("city"),
+            province=ba.get("province"),
+            postal_code=ba.get("postal_code"),
+        )
+        self.birth_city_foreign_ed = QLineEdit(str(ba.get("city") or ""))
+        form.addRow(self._label_with_conf("Stato nascita *:", conf.get("birth_place")), self.birth_country_cb)
+        form.addRow("Comune nascita (IT):", self.birth_muni)
+        form.addRow("Città nascita (Estero):", self.birth_city_foreign_ed)
+
+        # Residenza
+        ra = self._guest_data.get("residence_address") if isinstance(self._guest_data.get("residence_address"), dict) else {}
+        self.res_country_cb = self._build_country_combo(
+            selected_id=ra.get("country_id"),
+            selected_iso=ra.get("country_iso"),
+            selected_name=ra.get("country_name"),
+        )
+        self.res_country_cb.currentIndexChanged.connect(self._refresh_conditional_state)
+        self.res_muni = _MunicipalityPickerWidget(client=self._client)
+        self.res_muni.set_value(
+            municipality_id=ra.get("municipality_id"),
+            city=ra.get("city"),
+            province=ra.get("province"),
+            postal_code=ra.get("postal_code"),
+        )
+        self.res_address_ed = QLineEdit(str(ra.get("address") or ""))
+        form.addRow(self._label_with_conf("Stato residenza *:", conf.get("residence")), self.res_country_cb)
+        form.addRow("Comune residenza (IT):", self.res_muni)
+        form.addRow("Indirizzo residenza:", self.res_address_ed)
+
+        # Documento d'Identità
+        doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
+        self.doc_group = QGroupBox("Documento d'Identità")
+        doc_form = QFormLayout(self.doc_group)
+        self.doc_type_cb = QComboBox()
+        self.doc_type_cb.addItem("-- Seleziona tipo documento --", {})
+        for dt in self._doc_types:
+            self.doc_type_cb.addItem(
+                f"{dt.get('name_it') or dt.get('code_italian_ps')} ({dt.get('code_italian_ps')})",
+                dict(dt),
+            )
+        self._select_doc_type(doc.get("document_id"), doc.get("document_ps_code"))
+        self.doc_number_ed = QLineEdit(str(doc.get("number") or ""))
+        self.doc_exp_ed = QLineEdit(str(doc.get("expiration_date") or ""))
+        self.doc_exp_ed.setPlaceholderText("YYYY-MM-DD")
+        self.doc_country_cb = self._build_country_combo(
+            selected_id=doc.get("issue_country_id"),
+            selected_iso=doc.get("issue_country_iso"),
+            selected_name=doc.get("issue_country_name"),
+        )
+        self.doc_country_cb.currentIndexChanged.connect(self._refresh_conditional_state)
+        self.doc_city_muni = _MunicipalityPickerWidget(client=self._client)
+        self.doc_city_muni.set_value(
+            municipality_id=None,
+            city=doc.get("issue_city"),
+            province=None,
+        )
+
+        doc_form.addRow(self._label_with_conf("Tipo Documento *:", conf.get("document_type")), self.doc_type_cb)
+        doc_form.addRow(self._label_with_conf("Numero *:", conf.get("document_number")), self.doc_number_ed)
+        doc_form.addRow(self._label_with_conf("Scadenza *:", conf.get("document_expiration")), self.doc_exp_ed)
+        doc_form.addRow(self._label_with_conf("Stato emissione *:", conf.get("document_issue_place")), self.doc_country_cb)
+        doc_form.addRow("Comune emissione (IT):", self.doc_city_muni)
+        form.addRow(self.doc_group)
+
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+        self._refresh_conditional_state()
+
+    @staticmethod
+    def _label_with_conf(base_text: str, fc: Any) -> str:
+        """Arricchisce l'etichetta di campo con un tag `[AUTO]` o `[VERIFICA]` basato sulla confidenza OCR (`_label_with_conf`).
+
+        Args:
+            base_text (str): Etichetta testuale di base.
+            fc (Any): Dizionario `FieldConfidence` opzionale.
+
+        Returns:
+            str: Etichetta annotata per l'operatore.
+        """
+        if not isinstance(fc, dict):
+            return base_text
+        if fc.get("auto_filled"):
+            return f"{base_text} [AUTO]"
+        lvl = str(fc.get("level") or "").upper()
+        if lvl == "LOW":
+            return f"{base_text} [CONTROLLA]"
+        if lvl == "MEDIUM":
+            return f"{base_text} [VERIFICA]"
+        return base_text
+
+    def _build_country_combo(
+        self,
+        *,
+        selected_id: Optional[str],
+        selected_iso: Optional[str],
+        selected_name: Optional[str],
+    ) -> QComboBox:
+        """Costruisce una `QComboBox` popolata con il catalogo Stati TeamSystem selezionando il valore corrente (`_build_country_combo`).
+
+        Args:
+            selected_id (Optional[str]): ID Paese TeamSystem.
+            selected_iso (Optional[str]): Codice ISO-2 Paese.
+            selected_name (Optional[str]): Nome Paese leggibile (usato se il catalogo è vuoto).
+
+        Returns:
+            QComboBox: Combobox configurata e preselezionata.
+        """
+        cb = QComboBox()
+        cb.setEditable(True)
+        cb.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        cb.addItem("-- Seleziona Stato --", {})
+
+        matched_idx = 0
+        sel_iso_up = str(selected_iso or "").strip().upper()
+        for c in self._countries:
+            lbl = f"{c.get('name_it') or c.get('name_en')} ({c.get('iso_code')})"
+            cb.addItem(lbl, dict(c))
+            idx = cb.count() - 1
+            if selected_id and c.get("id") == selected_id:
+                matched_idx = idx
+            elif matched_idx == 0 and sel_iso_up and str(c.get("iso_code") or "").upper() == sel_iso_up:
+                matched_idx = idx
+
+        if matched_idx == 0 and (selected_id or selected_iso or selected_name):
+            custom = {
+                "id": selected_id,
+                "iso_code": sel_iso_up,
+                "name_it": selected_name or sel_iso_up,
+                "language": "it" if sel_iso_up == "IT" else "en",
+            }
+            cb.addItem(f"{custom['name_it']} ({sel_iso_up})", custom)
+            matched_idx = cb.count() - 1
+
+        cb.setCurrentIndex(matched_idx)
+        return cb
+
+    @staticmethod
+    def _select_combo_data(cb: QComboBox, target_val: str) -> None:
+        """Seleziona l'elemento di `QComboBox` il cui `UserRole` coincide con `target_val` (`_select_combo_data`).
+
+        Args:
+            cb (QComboBox): Combobox target.
+            target_val (str): Valore da selezionare.
+        """
+        for idx in range(cb.count()):
+            if cb.itemData(idx) == target_val:
+                cb.setCurrentIndex(idx)
+                return
+
+    def _select_doc_type(self, doc_id: Optional[str], ps_code: Optional[str]) -> None:
+        """Seleziona il tipo documento corrispondente a `doc_id` o `ps_code` (`_select_doc_type`).
+
+        Args:
+            doc_id (Optional[str]): ID TeamSystem del tipo documento.
+            ps_code (Optional[str]): Codice Polizia di Stato (`IDELE`, `PASOR`, ecc.).
+        """
+        for idx in range(1, self.doc_type_cb.count()):
+            meta = self.doc_type_cb.itemData(idx) or {}
+            if doc_id and meta.get("id") == doc_id:
+                self.doc_type_cb.setCurrentIndex(idx)
+                return
+            if ps_code and meta.get("code_italian_ps") == ps_code:
+                self.doc_type_cb.setCurrentIndex(idx)
+                return
+
+    @staticmethod
+    def _current_country_meta(cb: QComboBox) -> dict[str, Any]:
+        """Restituisce i metadati Paese associati all'elemento corrente della combobox (`_current_country_meta`).
+
+        Args:
+            cb (QComboBox): Combobox Paesi.
+
+        Returns:
+            dict[str, Any]: Dizionario con `id`, `iso_code`, `name_it`, `language` (vuoto se non selezionato).
+        """
+        data = cb.currentData()
+        return dict(data) if isinstance(data, dict) else {}
+
+    def _refresh_conditional_state(self) -> None:
+        """Abilita/disabilita dinamicamente la sezione documento e i campi Comune italiano in base a Tipo e Stato (`_refresh_conditional_state`)."""
+        gt = str(self.guest_type_cb.currentData() or GUEST_TYPE_SINGLE)
+        needs_doc = gt in GUARANTOR_GUEST_TYPES
+        self.doc_group.setEnabled(needs_doc)
+        self.doc_group.setTitle(
+            "Documento d'Identità (Obbligatorio)"
+            if needs_doc
+            else "Documento d'Identità (Non richiesto per Membro Famiglia / Gruppo)"
+        )
+
+        birth_iso = str(self._current_country_meta(self.birth_country_cb).get("iso_code") or "").upper()
+        self.birth_muni.setEnabled(not birth_iso or birth_iso == "IT")
+        self.birth_city_foreign_ed.setEnabled(bool(birth_iso and birth_iso != "IT"))
+
+        res_iso = str(self._current_country_meta(self.res_country_cb).get("iso_code") or "").upper()
+        self.res_muni.setEnabled(not res_iso or res_iso == "IT")
+
+        doc_iso = str(self._current_country_meta(self.doc_country_cb).get("iso_code") or "").upper()
+        self.doc_city_muni.setEnabled(not doc_iso or doc_iso == "IT")
+
+    def _handle_minor_toggled(self, checked: bool) -> None:
+        """Propaga al dialogo genitore il cambio dello switch `Minore senza documento` (`_handle_minor_toggled`).
+
+        Args:
+            checked (bool): Nuovo stato dello switch.
+        """
+        if self._on_minor_toggle is not None:
+            self._on_minor_toggle(self.slot_index, checked)
+
+    def collect_payload(self) -> tuple[str, dict[str, Any]]:
+        """Raccoglie tutti i valori correnti del form producendo `(guest_type, data_dict)` (`collect_payload`).
+
+        Returns:
+            tuple[str, dict[str, Any]]: Tupla `(guest_type, data)` compatibile con `PATCH /api/v1/checkin/sessions/{id}/guests/{slot}`.
+        """
+        gt = str(self.guest_type_cb.currentData() or GUEST_TYPE_SINGLE)
+        cit = self._current_country_meta(self.citizenship_cb)
+        bc = self._current_country_meta(self.birth_country_cb)
+        rc = self._current_country_meta(self.res_country_cb)
+        dc = self._current_country_meta(self.doc_country_cb)
+        doc_meta = self.doc_type_cb.currentData() if isinstance(self.doc_type_cb.currentData(), dict) else {}
+
+        b_iso = str(bc.get("iso_code") or "").upper() or None
+        bm = self.birth_muni.get_value() if b_iso in (None, "IT") else {}
+        birth_address = {
+            "country_id": bc.get("id"),
+            "country_iso": b_iso,
+            "country_name": bc.get("name_it") or bc.get("name_en"),
+            "municipality_id": bm.get("municipality_id") if b_iso == "IT" else None,
+            "province": bm.get("province") if b_iso == "IT" else None,
+            "city": bm.get("city") if b_iso == "IT" else (self.birth_city_foreign_ed.text().strip() or None),
+            "address": None,
+            "postal_code": bm.get("postal_code") if b_iso == "IT" else None,
+        }
+
+        r_iso = str(rc.get("iso_code") or "").upper() or None
+        rm = self.res_muni.get_value() if r_iso in (None, "IT") else {}
+        residence_address = {
+            "country_id": rc.get("id"),
+            "country_iso": r_iso,
+            "country_name": rc.get("name_it") or rc.get("name_en"),
+            "municipality_id": rm.get("municipality_id") if r_iso == "IT" else None,
+            "province": rm.get("province") if r_iso == "IT" else None,
+            "city": rm.get("city") if r_iso == "IT" else None,
+            "address": self.res_address_ed.text().strip() or None,
+            "postal_code": rm.get("postal_code") if r_iso == "IT" else None,
+        }
+
+        d_iso = str(dc.get("iso_code") or "").upper() or None
+        dm = self.doc_city_muni.get_value() if d_iso in (None, "IT") else {}
+        document = {
+            "document_id": doc_meta.get("id") or None,
+            "document_ps_code": doc_meta.get("code_italian_ps") or None,
+            "document_label": doc_meta.get("name_it") or None,
+            "number": self.doc_number_ed.text().strip().upper() or None,
+            "expiration_date": self.doc_exp_ed.text().strip() or None,
+            "issue_date": (self._guest_data.get("document") or {}).get("issue_date"),
+            "issue_country_id": dc.get("id"),
+            "issue_country_iso": d_iso,
+            "issue_country_name": dc.get("name_it") or dc.get("name_en"),
+            "issue_city": dm.get("city") if d_iso == "IT" else None,
+            "release_by": (self._guest_data.get("document") or {}).get("release_by"),
+        }
+
+        data = {
+            "guest_type": gt,
+            "last_name": self.last_name_ed.text().strip().upper(),
+            "first_name": self.first_name_ed.text().strip().upper(),
+            "gender": self.gender_cb.currentData() or None,
+            "birth_date": self.birth_date_ed.text().strip() or None,
+            "birth_address": birth_address,
+            "residence_address": residence_address,
+            "citizenship_country_id": cit.get("id"),
+            "citizenship_iso": str(cit.get("iso_code") or "").upper() or None,
+            "citizenship_name": cit.get("name_it") or cit.get("name_en"),
+            "language": str(cit.get("language") or self._guest_data.get("language") or "it").lower(),
+            "fiscal_code": self.fiscal_code_ed.text().strip().upper() or None,
+            "document": document,
+        }
+        return gt, data
+
+
+class ManualMediaPurgeDialog(QDialog):
+    """Dialogo esplicito per la pulizia manuale delle foto archiviate sul Server (`ManualMediaPurgeDialog`).
+
+    Attributes:
+        _client (CheckinServicePort): Client HTTP verso il Server.
+        _current_session_id (Optional[str]): ID della sessione attualmente selezionata (se presente).
+        _current_room_label (str): Etichetta camera corrente.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: CheckinServicePort,
+        sessions: list[dict[str, Any]],
+        current_session_id: Optional[str] = None,
+        current_room_label: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        """Inizializza il pannello di pulizia manuale foto mostrando spazio occupato e opzioni di filtro (`__init__`).
+
+        Args:
+            client (CheckinServicePort): Client HTTP del modulo check-in.
+            sessions (list[dict[str, Any]]): Sessioni caricate per riepilogo foto/spazio occupato.
+            current_session_id (Optional[str]): Eventuale sessione correntemente selezionata.
+            current_room_label (str): Numero camera della sessione selezionata.
+            parent (Optional[QWidget]): Widget padre PyQt6.
+        """
+        super().__init__(parent)
+        self._client = client
+        self._current_session_id = current_session_id
+        self._current_room_label = current_room_label
+
+        self.setWindowTitle("Gestione & Pulizia Manuale Foto — Check-in Mobile")
+        self.setMinimumWidth(480)
+        self.setModal(True)
+
+        total_files = sum(int(s.get("active_media_count") or 0) for s in sessions)
+        total_bytes = sum(int(s.get("active_media_bytes") or 0) for s in sessions)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+
+        info = QLabel(
+            f"Le foto acquisite restano sul Server finché non decidi tu di eliminarle.\n"
+            f"Attualmente presenti in archivio: {total_files} file ({_format_bytes_mb(total_bytes)})."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("padding: 8px 10px; border-radius: 8px; background: #F1F5F9; font-weight: 600;")
+        lay.addWidget(info)
+
+        self.rb_current = QRadioButton(
+            f"Elimina tutte le foto solo della camera selezionata ({current_room_label or 'nessuna'})"
+        )
+        self.rb_current.setEnabled(bool(current_session_id))
+
+        self.rb_synced = QRadioButton("Elimina foto di tutti i check-in già inviati a TeamSystem")
+        self.rb_departed = QRadioButton("Elimina foto di camere con ospiti partiti entro la data:")
+
+        date_row = QHBoxLayout()
+        date_row.setContentsMargins(24, 0, 0, 0)
+        self.departed_date = QDateEdit(QDate.currentDate())
+        self.departed_date.setCalendarPopup(True)
+        self.departed_date.setDisplayFormat("yyyy-MM-dd")
+        date_row.addWidget(QLabel("Partenza <= "))
+        date_row.addWidget(self.departed_date)
+        date_row.addStretch()
+
+        if current_session_id:
+            self.rb_current.setChecked(True)
+        else:
+            self.rb_synced.setChecked(True)
+
+        lay.addWidget(self.rb_current)
+        lay.addWidget(self.rb_synced)
+        lay.addWidget(self.rb_departed)
+        lay.addLayout(date_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Annulla")
+        btn_cancel.clicked.connect(self.reject)
+        btn_exec = QPushButton("Elimina Foto Selezionate")
+        btn_exec.setStyleSheet("background: #B91C1C; color: #FFFFFF; font-weight: 700; padding: 6px 14px;")
+        btn_exec.clicked.connect(self._execute_purge)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_exec)
+        lay.addLayout(btn_row)
+
+    def _execute_purge(self) -> None:
+        """Chiede conferma esplicita ed esegue la pulizia manuale sul Server (`_execute_purge`)."""
+        if self.rb_current.isChecked() and self._current_session_id:
+            desc = f"tutte le foto della camera {self._current_room_label}"
+            kwargs: dict[str, Any] = {"session_ids": [self._current_session_id]}
+        elif self.rb_synced.isChecked():
+            desc = "tutte le foto dei check-in già inviati a TeamSystem"
+            kwargs = {"only_synced": True}
+        else:
+            dt_iso = self.departed_date.date().toString("yyyy-MM-dd")
+            desc = f"tutte le foto delle camere con partenza <= {dt_iso}"
+            kwargs = {"departed_before": dt_iso}
+
+        ans = QMessageBox.question(
+            self,
+            "Conferma eliminazione manuale foto",
+            f"Vuoi eliminare definitivamente dal Server {desc}?\nL'operazione non può essere annullata.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            res = self._client.purge_media_manual(**kwargs)
+            QMessageBox.information(
+                self,
+                "Pulizia completata",
+                f"Eliminati {res.get('deleted_files', 0)} file "
+                f"({_format_bytes_mb(int(res.get('freed_bytes') or 0))}) "
+                f"su {res.get('sessions_affected', 0)} camere.",
+            )
+            self.accept()
+        except Exception as exc:
+            QMessageBox.critical(self, "Errore pulizia foto", str(exc))
+
+
+class CheckinDesktopDialog(QDialog):
+    """Finestra Desktop principale per gestire la Coda Check-in Mobile, rivedere foto/anagrafiche e inviare a TeamSystem (`CheckinDesktopDialog`).
+
+    Attributes:
+        _client (CheckinServicePort): Client HTTP verso il Server Unificato.
+        _sessions (list[dict[str, Any]]): Elenco corrente delle sessioni nella coda sinistra.
+        _current_session (Optional[dict[str, Any]]): Sessione attualmente aperta nell'editor.
+        _countries (list[dict[str, Any]]): Cache catalogo Paesi TeamSystem.
+        _doc_types (list[dict[str, Any]]): Cache catalogo Tipi Documento TeamSystem.
+        _guest_editors (dict[int, GuestSlotEditorWidget]): Mappa `slot_index -> widget editor`.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: Optional[CheckinServicePort] = None,
+        parent: Optional[QWidget] = None,
+        autoload: bool = True,
+    ) -> None:
+        """Inizializza la finestra Check-in Mobile Desktop (`__init__`).
+
+        Args:
+            client (Optional[CheckinServicePort]): Client HTTP opzionale (utile per iniezione in test).
+            parent (Optional[QWidget]): Widget padre PyQt6.
+            autoload (bool): Se `True`, carica subito stato GPU, cataloghi e coda sessioni dal Server.
+        """
+        super().__init__(parent)
+        self._client = client or get_checkin_service_client()
+        self._sessions: list[dict[str, Any]] = []
+        self._current_session: Optional[dict[str, Any]] = None
+        self._countries: list[dict[str, Any]] = []
+        self._doc_types: list[dict[str, Any]] = list(_FALLBACK_DOC_TYPES)
+        self._guest_editors: dict[int, GuestSlotEditorWidget] = {}
+
+        self.setWindowTitle("PaoloSoft — Check-in da Smartphone (Coda & Revisione)")
+        self.resize(1340, 820)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(8)
+
+        # Barra superiore
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Filtro stato:"))
+        self.filter_status_cb = QComboBox()
+        self.filter_status_cb.addItem("Tutte le sessioni", "")
+        self.filter_status_cb.addItem("In coda al PC", SESSION_STATUS_QUEUED_FOR_PC)
+        self.filter_status_cb.addItem("In bozza", SESSION_STATUS_DRAFT)
+        self.filter_status_cb.addItem("Inviate a TeamSystem", SESSION_STATUS_SYNCED_TO_PMS)
+        self.filter_status_cb.addItem("In errore", SESSION_STATUS_ERROR)
+        self.filter_status_cb.currentIndexChanged.connect(self.refresh_sessions)
+        top.addWidget(self.filter_status_cb)
+
+        self.only_media_cb = QCheckBox("Solo con foto su server")
+        self.only_media_cb.toggled.connect(self.refresh_sessions)
+        top.addWidget(self.only_media_cb)
+
+        btn_refresh = QPushButton("Aggiorna")
+        btn_refresh.clicked.connect(self.refresh_all)
+        top.addWidget(btn_refresh)
+
+        top.addStretch()
+
+        self.gpu_status_label = QLabel("AI GPU: ...")
+        self.gpu_status_label.setStyleSheet(
+            "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
+        )
+        top.addWidget(self.gpu_status_label)
+
+        btn_pair = QPushButton("Associa Smartphone (QR)")
+        btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 6px 12px;")
+        btn_pair.clicked.connect(self.open_pairing_dialog)
+        top.addWidget(btn_pair)
+
+        btn_purge = QPushButton("Gestione & Pulizia Foto...")
+        btn_purge.clicked.connect(self.open_media_purge_dialog)
+        top.addWidget(btn_purge)
+        root.addLayout(top)
+
+        # Splitter a 3 colonne: Coda | Editor Ospiti | Visualizzatore Foto
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Colonna 1: Coda Sessioni
+        left_w = QWidget()
+        left_l = QVBoxLayout(left_w)
+        left_l.setContentsMargins(0, 0, 0, 0)
+        left_l.addWidget(QLabel("<b>Coda Check-in Mobile</b>"))
+        self.queue_table = QTableWidget(0, 5)
+        self.queue_table.setHorizontalHeaderLabels(["Camera", "Prenotante", "Stato", "Ospiti", "Foto"])
+        self.queue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.queue_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.queue_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
+        left_l.addWidget(self.queue_table, 1)
+        splitter.addWidget(left_w)
+
+        # Colonna 2: Editor Revisione Ospiti
+        center_w = QWidget()
+        center_l = QVBoxLayout(center_w)
+        center_l.setContentsMargins(4, 0, 4, 0)
+
+        self.session_header_lbl = QLabel("Seleziona una camera dalla coda a sinistra.")
+        self.session_header_lbl.setStyleSheet(
+            "padding: 8px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #CBD5E1; font-weight: 700;"
+        )
+        self.session_header_lbl.setWordWrap(True)
+        center_l.addWidget(self.session_header_lbl)
+
+        slot_tools = QHBoxLayout()
+        self.btn_add_slot = QPushButton("+ Aggiungi Ospite")
+        self.btn_add_slot.setEnabled(False)
+        self.btn_add_slot.clicked.connect(self._add_guest_slot)
+        self.btn_del_slot = QPushButton("Rimuovi Ospite Corrente")
+        self.btn_del_slot.setEnabled(False)
+        self.btn_del_slot.clicked.connect(self._remove_current_guest_slot)
+        self.btn_save_slot = QPushButton("Salva Modifiche Ospite")
+        self.btn_save_slot.setEnabled(False)
+        self.btn_save_slot.clicked.connect(self._save_current_guest_slot)
+        slot_tools.addWidget(self.btn_add_slot)
+        slot_tools.addWidget(self.btn_del_slot)
+        slot_tools.addStretch()
+        slot_tools.addWidget(self.btn_save_slot)
+        center_l.addLayout(slot_tools)
+
+        self.guest_tabs = QTabWidget()
+        self.guest_tabs.currentChanged.connect(self._sync_viewer_for_current_tab)
+        center_l.addWidget(self.guest_tabs, 1)
+
+        pms_bar = QHBoxLayout()
+        self.upload_guarantee_cb = QCheckBox("Carica foto garanzia in Allegati TeamSystem")
+        self.upload_guarantee_cb.setChecked(True)
+        pms_bar.addWidget(self.upload_guarantee_cb)
+        pms_bar.addStretch()
+
+        self.btn_submit_pms = QPushButton("Invia a TeamSystem (Alloggi + Allegati)")
+        self.btn_submit_pms.setEnabled(False)
+        self.btn_submit_pms.setStyleSheet(
+            "background: #15803D; color: #FFFFFF; font-weight: 700; padding: 8px 16px; border-radius: 6px;"
+        )
+        self.btn_submit_pms.clicked.connect(self._submit_current_session_to_pms)
+        pms_bar.addWidget(self.btn_submit_pms)
+        center_l.addLayout(pms_bar)
+        splitter.addWidget(center_w)
+
+        # Colonna 3: Anteprima Foto Affiancata
+        right_w = QWidget()
+        right_l = QVBoxLayout(right_w)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.addWidget(QLabel("<b>Foto Acquisite (Documenti & Garanzia)</b>"))
+        self.photo_viewer = CheckinPhotoViewerWidget(
+            client=self._client,
+            on_delete_media=self._delete_single_media_manual,
+        )
+        right_l.addWidget(self.photo_viewer, 1)
+        splitter.addWidget(right_w)
+
+        splitter.setSizes([340, 560, 420])
+        root.addWidget(splitter, 1)
+
+        if autoload:
+            self.refresh_all()
+
+    def refresh_all(self) -> None:
+        """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni (`refresh_all`)."""
+        self._load_status()
+        self._load_lookups()
+        self.refresh_sessions()
+
+    def _load_status(self) -> None:
+        """Aggiorna il badge di stato del motore Ollama GPU sul Server (`_load_status`)."""
+        try:
+            st = self._client.get_status()
+            if st.get("ollama_reachable") and st.get("vlm_model_available"):
+                self.gpu_status_label.setText(f"AI GPU OK ({st.get('vlm_model')})")
+                self.gpu_status_label.setStyleSheet(
+                    "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
+                )
+            else:
+                self.gpu_status_label.setText("AI GPU Offline")
+                self.gpu_status_label.setStyleSheet(
+                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
+                )
+        except Exception:
+            self.gpu_status_label.setText("Server non raggiungibile")
+            self.gpu_status_label.setStyleSheet(
+                "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700;"
+            )
+
+    def _load_lookups(self) -> None:
+        """Carica in cache i cataloghi Paesi e Tipi Documento TeamSystem dal Server (`_load_lookups`)."""
+        try:
+            docs = self._client.lookup_documents()
+            if docs:
+                self._doc_types = docs
+        except Exception:
+            pass
+        try:
+            countries = self._client.lookup_countries(limit=300)
+            if countries:
+                self._countries = countries
+        except Exception:
+            pass
+
+    def refresh_sessions(self) -> None:
+        """Ricarica la tabella Coda Check-in Mobile applicando i filtri correnti (`refresh_sessions`)."""
+        selected_id = self._current_session.get("id") if self._current_session else None
+        status_filter = str(self.filter_status_cb.currentData() or "") or None
+        only_media = self.only_media_cb.isChecked()
+        try:
+            self._sessions = self._client.list_sessions(
+                status=status_filter,
+                only_with_media=only_media,
+                limit=200,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore caricamento coda", f"Impossibile caricare le sessioni:\n{exc}")
+            return
+
+        self.queue_table.blockSignals(True)
+        self.queue_table.setRowCount(len(self._sessions))
+        row_to_select = -1
+        for idx, s in enumerate(self._sessions):
+            guests = s.get("guests") or []
+            st_code = str(s.get("status") or "")
+            media_cnt = int(s.get("active_media_count") or 0)
+            media_mb = _format_bytes_mb(int(s.get("active_media_bytes") or 0))
+            room_item = QTableWidgetItem(str(s.get("room_number") or "N/A"))
+            room_item.setData(Qt.ItemDataRole.UserRole, s.get("id"))
+            self.queue_table.setItem(idx, 0, room_item)
+            self.queue_table.setItem(idx, 1, QTableWidgetItem(str(s.get("main_guest_name") or "")))
+            self.queue_table.setItem(idx, 2, QTableWidgetItem(_SESSION_STATUS_LABELS.get(st_code, st_code)))
+            self.queue_table.setItem(idx, 3, QTableWidgetItem(str(len(guests))))
+            self.queue_table.setItem(idx, 4, QTableWidgetItem(f"{media_cnt} ({media_mb})" if media_cnt else "0"))
+            if selected_id and s.get("id") == selected_id:
+                row_to_select = idx
+        self.queue_table.blockSignals(False)
+
+        if row_to_select >= 0:
+            self.queue_table.selectRow(row_to_select)
+            self._load_session_into_editor(self._sessions[row_to_select])
+        elif self._sessions:
+            self.queue_table.selectRow(0)
+            self._load_session_into_editor(self._sessions[0])
+        else:
+            self._clear_editor()
+
+    def _on_queue_selection_changed(self) -> None:
+        """Carica la sessione selezionata nella tabella di sinistra dentro l'editor centrale (`_on_queue_selection_changed`)."""
+        row = self.queue_table.currentRow()
+        if row < 0 or row >= len(self._sessions):
+            self._clear_editor()
+            return
+        sid = self._sessions[row].get("id")
+        try:
+            fresh = self._client.get_session(str(sid))
+            self._sessions[row] = fresh
+            self._load_session_into_editor(fresh)
+        except Exception:
+            self._load_session_into_editor(self._sessions[row])
+
+    def _clear_editor(self) -> None:
+        """Ripulisce l'editor centrale e il visualizzatore quando non vi è alcuna sessione selezionata (`_clear_editor`)."""
+        self._current_session = None
+        self._guest_editors.clear()
+        self.guest_tabs.clear()
+        self.session_header_lbl.setText("Nessuna sessione selezionata.")
+        self.btn_add_slot.setEnabled(False)
+        self.btn_del_slot.setEnabled(False)
+        self.btn_save_slot.setEnabled(False)
+        self.btn_submit_pms.setEnabled(False)
+        self.photo_viewer.set_media_items([])
+
+    def _load_session_into_editor(self, sess: dict[str, Any]) -> None:
+        """Popola le tab `Ospite 1..N` e il visualizzatore foto con la sessione corrente (`_load_session_into_editor`).
+
+        Args:
+            sess (dict[str, Any]): DTO completo della sessione.
+        """
+        prev_tab_idx = max(0, self.guest_tabs.currentIndex())
+        self._current_session = sess
+        st_lbl = _SESSION_STATUS_LABELS.get(str(sess.get("status") or ""), str(sess.get("status") or ""))
+        err_part = f"\nErrore: {sess['last_error']}" if sess.get("last_error") else ""
+        self.session_header_lbl.setText(
+            f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
+            f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
+            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{err_part}"
+        )
+
+        self.guest_tabs.blockSignals(True)
+        self.guest_tabs.clear()
+        self._guest_editors.clear()
+
+        guests = list(sess.get("guests") or [])
+        for g in guests:
+            slot_idx = int(g.get("slot_index") or 1)
+            editor = GuestSlotEditorWidget(
+                guest=g,
+                countries=self._countries,
+                doc_types=self._doc_types,
+                client=self._client,
+                on_minor_toggle=self._on_minor_toggle_changed,
+            )
+            self._guest_editors[slot_idx] = editor
+            d = g.get("data") or {}
+            short_name = f"{d.get('last_name') or ''}".strip()
+            tab_title = f"Ospite {slot_idx}" + (f" ({short_name})" if short_name else "")
+            self.guest_tabs.addTab(editor, tab_title)
+
+        if self.guest_tabs.count() > 0:
+            self.guest_tabs.setCurrentIndex(min(prev_tab_idx, self.guest_tabs.count() - 1))
+        self.guest_tabs.blockSignals(False)
+
+        self.btn_add_slot.setEnabled(True)
+        self.btn_del_slot.setEnabled(len(guests) > 1)
+        self.btn_save_slot.setEnabled(len(guests) > 0)
+        self.btn_submit_pms.setEnabled(len(guests) > 0)
+        self._sync_viewer_for_current_tab()
+
+    def _sync_viewer_for_current_tab(self) -> None:
+        """Aggiorna le foto visibili nel pannello destro dando priorità allo slot ospite attivo + garanzia camera (`_sync_viewer_for_current_tab`)."""
+        if not self._current_session:
+            self.photo_viewer.set_media_items([])
+            return
+        cur_widget = self.guest_tabs.currentWidget()
+        cur_slot = cur_widget.slot_index if isinstance(cur_widget, GuestSlotEditorWidget) else 1
+
+        ordered_media: list[dict[str, Any]] = []
+        # Prima le foto dello slot corrente
+        for g in self._current_session.get("guests") or []:
+            if int(g.get("slot_index") or 0) == cur_slot:
+                for m in g.get("media") or []:
+                    item = dict(m)
+                    item["slot_index"] = cur_slot
+                    ordered_media.append(item)
+        # Poi le foto garanzia della camera
+        for m in self._current_session.get("guarantee_media") or []:
+            ordered_media.append(dict(m))
+        # Infine eventuali foto degli altri slot
+        for g in self._current_session.get("guests") or []:
+            sidx = int(g.get("slot_index") or 0)
+            if sidx != cur_slot:
+                for m in g.get("media") or []:
+                    item = dict(m)
+                    item["slot_index"] = sidx
+                    ordered_media.append(item)
+
+        self.photo_viewer.set_media_items(ordered_media)
+
+    def _on_minor_toggle_changed(self, slot_index: int, is_minor: bool) -> None:
+        """Applica sul Server il toggle `Minore senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
+
+        Args:
+            slot_index (int): Indice 1-based dello slot ospite.
+            is_minor (bool): Nuovo stato dello switch.
+        """
+        if not self._current_session:
+            return
+        try:
+            updated = self._client.patch_guest_slot(
+                self._current_session["id"],
+                slot_index,
+                is_minor_without_document=is_minor,
+            )
+            self._load_session_into_editor(updated)
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore cambio tipo ospite", str(exc))
+
+    def _save_current_guest_slot(self) -> bool:
+        """Salva sul Server le modifiche correnti della tab ospite attiva (`_save_current_guest_slot`).
+
+        Returns:
+            bool: `True` se il salvataggio è riuscito, `False` in caso di errore.
+        """
+        if not self._current_session:
+            return False
+        widget = self.guest_tabs.currentWidget()
+        if not isinstance(widget, GuestSlotEditorWidget):
+            return False
+        gt, data = widget.collect_payload()
+        try:
+            updated = self._client.patch_guest_slot(
+                self._current_session["id"],
+                widget.slot_index,
+                guest_type=gt,
+                data=data,
+            )
+            self._load_session_into_editor(updated)
+            return True
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore salvataggio ospite", str(exc))
+            return False
+
+    def _save_all_guest_slots(self) -> bool:
+        """Salva in sequenza sul Server tutti gli slot ospiti prima di inviare a TeamSystem (`_save_all_guest_slots`).
+
+        Returns:
+            bool: `True` se tutti gli slot sono stati salvati correttamente.
+        """
+        if not self._current_session:
+            return False
+        sid = self._current_session["id"]
+        latest = self._current_session
+        for slot_idx in sorted(self._guest_editors.keys()):
+            editor = self._guest_editors[slot_idx]
+            gt, data = editor.collect_payload()
+            try:
+                latest = self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
+            except Exception as exc:
+                QMessageBox.warning(self, f"Errore salvataggio Ospite {slot_idx}", str(exc))
+                return False
+        self._current_session = latest
+        return True
+
+    def _add_guest_slot(self) -> None:
+        """Aggiunge uno slot ospite alla camera corrente (`_add_guest_slot`)."""
+        if not self._current_session:
+            return
+        try:
+            updated = self._client.add_guest_slot(self._current_session["id"])
+            self._load_session_into_editor(updated)
+            self.guest_tabs.setCurrentIndex(self.guest_tabs.count() - 1)
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore aggiunta ospite", str(exc))
+
+    def _remove_current_guest_slot(self) -> None:
+        """Rimuove lo slot ospite correntemente visualizzato previa conferma (`_remove_current_guest_slot`)."""
+        if not self._current_session:
+            return
+        widget = self.guest_tabs.currentWidget()
+        if not isinstance(widget, GuestSlotEditorWidget):
+            return
+        ans = QMessageBox.question(
+            self,
+            "Rimuovi Ospite",
+            f"Rimuovere Ospite {widget.slot_index} da questa camera?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            updated = self._client.delete_guest_slot(self._current_session["id"], widget.slot_index)
+            self._load_session_into_editor(updated)
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore rimozione ospite", str(exc))
+
+    def _submit_current_session_to_pms(self) -> None:
+        """Salva tutti gli slot e invia ospiti + allegati garanzia a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        if not self._current_session:
+            return
+        if not self._save_all_guest_slots():
+            return
+        sid = self._current_session["id"]
+        self.btn_submit_pms.setEnabled(False)
+        self.btn_submit_pms.setText("Invio a TeamSystem in corso...")
+        try:
+            res = self._client.submit_to_pms(
+                sid,
+                upload_guarantee=self.upload_guarantee_cb.isChecked(),
+            )
+            updated = res.get("session") or self._client.get_session(sid)
+            self._load_session_into_editor(updated)
+            self.refresh_sessions()
+            att = res.get("attachments") or {}
+            QMessageBox.information(
+                self,
+                "Inviato a TeamSystem",
+                f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
+                f"Allegati garanzia caricati: {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
+                "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Errore invio a TeamSystem", str(exc))
+            self.refresh_sessions()
+        finally:
+            self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
+            self.btn_submit_pms.setEnabled(self._current_session is not None)
+
+    def _delete_single_media_manual(self, media_id: str) -> None:
+        """Elimina manualmente dal Server una singola foto previa conferma dell'operatore (`_delete_single_media_manual`).
+
+        Args:
+            media_id (str): UUID del file immagine da eliminare.
+        """
+        ans = QMessageBox.question(
+            self,
+            "Elimina foto",
+            "Eliminare definitivamente questa foto dal Server?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._client.delete_media_manual(media_id)
+            self.photo_viewer.clear_cache(media_id)
+            self.refresh_sessions()
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore eliminazione foto", str(exc))
+
+    def open_pairing_dialog(self) -> None:
+        """Apre il dialogo di pairing QR Code 1-click per smartphone (`open_pairing_dialog`)."""
+        SmartphonePairingDialog(client=self._client, parent=self).exec()
+        self._load_status()
+
+    def open_media_purge_dialog(self) -> None:
+        """Apre il pannello di gestione e pulizia manuale delle foto archiviate sul Server (`open_media_purge_dialog`)."""
+        cur_id = self._current_session.get("id") if self._current_session else None
+        cur_room = str(self._current_session.get("room_number") or "") if self._current_session else ""
+        dlg = ManualMediaPurgeDialog(
+            client=self._client,
+            sessions=self._sessions,
+            current_session_id=cur_id,
+            current_room_label=cur_room,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.photo_viewer.clear_cache()
+            self.refresh_sessions()

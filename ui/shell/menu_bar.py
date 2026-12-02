@@ -76,6 +76,13 @@ class MenuBarController:
         )
         self._register_menu_action(
             file_menu,
+            "action_checkin_mobile",
+            lambda: tr("📱 Check-in da Smartphone..."),
+            self._window.show_checkin_mobile,
+            shortcut="Ctrl+K",
+        )
+        self._register_menu_action(
+            file_menu,
             "action_automations",
             lambda: tr("🤖 Automazioni & Task Scheduler..."),
             lambda: self._window.open_settings_section("scheduler"),
