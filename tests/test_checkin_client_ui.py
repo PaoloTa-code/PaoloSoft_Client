@@ -272,3 +272,186 @@ def test_checkin_dialogs_show_restart_hint_on_server_404(monkeypatch: pytest.Mon
         assert "http_client.py:" in msg
     finally:
         desk_dlg.close()
+
+
+def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switches_model() -> None:
+    """Verifica blocco completo UI durante `PROCESSING`, barra avanzamento live, sblocco automatico su polling, retry OCR 1-click e cambio/download modello AI live."""
+    _ensure_qapp()
+    state: dict[str, Any] = {
+        "ocr_status": "PROCESSING",
+        "progress_pct": 45,
+        "active_model": "qwen2.5vl:7b",
+        "installed_models": ["qwen2.5vl:7b"],
+        "pull_calls": [],
+        "config_updates": [],
+        "retry_calls": 0,
+    }
+
+    def _build_session() -> dict[str, Any]:
+        g1: dict[str, Any] = {
+            "id": "g-1",
+            "slot_index": 1,
+            "guest_type": "SINGLE_GUEST",
+            "ocr_status": state["ocr_status"],
+            "ocr_error": "Timeout Ollama" if state["ocr_status"] == "FAILED" else None,
+            "has_front_image": True,
+            "has_back_image": False,
+            "warnings": [],
+            "field_confidence": {},
+            "data": {
+                "guest_type": "SINGLE_GUEST",
+                "last_name": "ROSSI" if state["ocr_status"] == "READY" else "",
+                "first_name": "MARIO" if state["ocr_status"] == "READY" else "",
+            },
+            "media": [],
+        }
+        if state["ocr_status"] == "PROCESSING":
+            g1["ocr_progress"] = {
+                "stage": "VLM_INFERENCE",
+                "percent": state["progress_pct"],
+                "step": 3,
+                "total_steps": 4,
+                "message": "Lettura documento con modello 'qwen2.5vl:3b'...",
+                "model": state["active_model"],
+                "elapsed_sec": 8.4,
+            }
+        return {
+            "id": "sess-lock",
+            "room_number": "105",
+            "room_type_label": "DOUBLE",
+            "arrival_date": "2026-12-02",
+            "departure_date": "2026-12-04",
+            "main_guest_name": "ROSSI MARIO",
+            "status": "DRAFT",
+            "guarantee_media": [],
+            "active_media_count": 1,
+            "active_media_bytes": 120000,
+            "guests": [g1],
+        }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            active = state["active_model"]
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "ollama_reachable": True,
+                    "vlm_model_available": active in state["installed_models"],
+                    "vlm_model": active,
+                    "available_models": list(state["installed_models"]),
+                    "recommended_models": [
+                        {"id": "qwen2.5vl:3b", "label": "Qwen 2.5 VL 3B (Veloce / Dev)"},
+                        {"id": "qwen2.5vl:7b", "label": "Qwen 2.5 VL 7B (RTX 8GB+)"},
+                    ],
+                    "pull_status": {"active": False, "done": False},
+                },
+            )
+        if p == "/api/v1/checkin/config" and request.method == "PUT":
+            body = json.loads(request.content.decode("utf-8"))
+            state["config_updates"].append(body)
+            state["active_model"] = body["vlm_model"]
+            return httpx.Response(200, json={"ok": True, "config": {"vlm_model": state["active_model"]}})
+        if p == "/api/v1/checkin/models/pull" and request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            state["pull_calls"].append(body)
+            state["installed_models"].append(body["model"])
+            state["active_model"] = body["model"]
+            return httpx.Response(
+                202,
+                json={
+                    "ok": True,
+                    "pull": {
+                        "active": False,
+                        "done": True,
+                        "ok": True,
+                        "model": body["model"],
+                        "percent": 100,
+                        "status": "success",
+                    },
+                },
+            )
+        if p == "/api/v1/checkin/lookups/documents":
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/lookups/countries":
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "items": [_build_session()]})
+        if p == "/api/v1/checkin/sessions/sess-lock" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "session": _build_session()})
+        if p == "/api/v1/checkin/sessions/sess-lock/guests/1/retry-ocr" and request.method == "POST":
+            state["retry_calls"] += 1
+            state["ocr_status"] = "PROCESSING"
+            state["progress_pct"] = 10
+            return httpx.Response(202, json={"ok": True, "queued": True, "session": _build_session()})
+        return httpx.Response(404, json={"detail": "Not found"})
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        # 1. Mentre lo slot 1 è PROCESSING: form bloccato, barra visibile, pulsanti disabilitati, polling attivo!
+        ed = dlg._guest_editors[1]
+        assert ed.is_processing() is True
+        assert ed._form_content.isEnabled() is False
+        assert ed.minor_cb.isEnabled() is False
+        assert ed.ocr_progress_frame.isHidden() is False
+        assert ed.ocr_progress_bar.value() == 45
+        assert dlg.btn_save_slot.isEnabled() is False
+        assert dlg.btn_submit_pms.isEnabled() is False
+        assert dlg.btn_add_slot.isEnabled() is False
+        assert dlg._ocr_poll_timer.isActive() is True
+        assert dlg._save_current_guest_slot() is False
+
+        # 2. Avanzamento progressivo (45% -> 80%): aggiorna la barra senza perdere il blocco
+        state["progress_pct"] = 80
+        dlg._poll_active_session_ocr()
+        assert dlg._guest_editors[1].ocr_progress_bar.value() == 80
+        assert dlg._guest_editors[1]._form_content.isEnabled() is False
+
+        # 3. Completamento (PROCESSING -> READY): sblocca form, popola i campi estratti e ferma il polling!
+        state["ocr_status"] = "READY"
+        dlg._poll_active_session_ocr()
+        ed_ready = dlg._guest_editors[1]
+        assert ed_ready.is_processing() is False
+        assert ed_ready._form_content.isEnabled() is True
+        assert ed_ready.ocr_progress_frame.isHidden() is True
+        assert ed_ready.last_name_ed.text() == "ROSSI"
+        assert dlg.btn_save_slot.isEnabled() is True
+        assert dlg.btn_submit_pms.isEnabled() is True
+        assert dlg._ocr_poll_timer.isActive() is False
+
+        # 4. In stato FAILED: mostra il pulsante 1-click "Riprova OCR" che rilancia e riblocca lo slot
+        state["ocr_status"] = "FAILED"
+        dlg._load_session_into_editor(_build_session())
+        ed_fail = dlg._guest_editors[1]
+        assert ed_fail.btn_retry_ocr is not None
+        assert "Riprova OCR" in ed_fail.btn_retry_ocr.text()
+        ed_fail.btn_retry_ocr.click()
+        assert state["retry_calls"] == 1
+        assert dlg._guest_editors[1].is_processing() is True
+
+        # 5. Selettore live Modello AI: sceglie qwen2.5vl:3b (non installato -> "Scarica e Attiva"), poi switch diretto a 7b ("Usa Modello")
+        idx_3b = dlg.model_combo.findData("qwen2.5vl:3b")
+        assert idx_3b >= 0
+        dlg.model_combo.setCurrentIndex(idx_3b)
+        assert "Scarica" in dlg.btn_apply_model.text()
+        dlg.btn_apply_model.click()
+        assert len(state["pull_calls"]) == 1
+        assert state["pull_calls"][0]["model"] == "qwen2.5vl:3b"
+        assert "qwen2.5vl:3b" in dlg.gpu_status_label.text()
+
+        idx_7b = dlg.model_combo.findData("qwen2.5vl:7b")
+        dlg.model_combo.setCurrentIndex(idx_7b)
+        assert dlg.btn_apply_model.text() == "Usa Modello"
+        dlg.btn_apply_model.click()
+        assert len(state["config_updates"]) == 1
+        assert state["config_updates"][0]["vlm_model"] == "qwen2.5vl:7b"
+    finally:
+        dlg.close()
+        assert dlg._ocr_poll_timer.isActive() is False
+        assert dlg._pull_poll_timer.isActive() is False

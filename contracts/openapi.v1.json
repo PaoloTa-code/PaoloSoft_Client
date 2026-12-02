@@ -6346,6 +6346,136 @@
         }
       }
     },
+    "/api/v1/checkin/config": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Checkin Ai Config",
+        "description": "Restituisce la configurazione AI/OCR Check-in e l'elenco modelli disponibili su Ollama (`get_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Configurazione corrente, modelli installati e preset consigliati.",
+        "operationId": "get_checkin_ai_config_api_v1_checkin_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Checkin Ai Config Api V1 Checkin Config Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Update Checkin Ai Config",
+        "description": "Aggiorna a caldo modello VLM, timeout e impostazioni OCR in `config.json` senza riavviare il Server (`update_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinConfigUpdateSchema): Parametri opzionali da aggiornare.\n\nReturns:\n    dict[str, Any]: Configurazione aggiornata e stato verifica immediata del modello su Ollama.",
+        "operationId": "update_checkin_ai_config_api_v1_checkin_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinConfigUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Update Checkin Ai Config Api V1 Checkin Config Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/models/pull": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Pull Checkin Vlm Model",
+        "description": "Avvia in background il download di un modello VLM su Ollama locale (`pull_checkin_vlm_model`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinModelPullRequestSchema): Nome modello e flag di attivazione automatica al termine.\n\nReturns:\n    JSONResponse: Risposta `202 Accepted` con stato avanzamento iniziale del download.",
+        "operationId": "pull_checkin_vlm_model_api_v1_checkin_models_pull_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinModelPullRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/models/pull/status": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Checkin Model Pull Status",
+        "description": "Restituisce l'avanzamento live del download modello Ollama in corso o appena concluso (`get_checkin_model_pull_status`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Stato corrente del download (`active`, `percent`, `status`, `done`, `ok`, `error`).",
+        "operationId": "get_checkin_model_pull_status_api_v1_checkin_models_pull_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Checkin Model Pull Status Api V1 Checkin Models Pull Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/checkin/arrivals": {
       "get": {
         "tags": [
@@ -6933,6 +7063,73 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/GuestScanRequestSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/guests/{slot_index}/retry-ocr": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Retry Guest Document Ocr",
+        "description": "Riavvia l'estrazione OCR sulle foto fronte/retro già salvate per `Ospite N` usando il modello AI attivo (`retry_guest_document_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    slot_index (int): Indice 1-based dello slot ospite.\n    body (Optional[RetryOcrRequestSchema]): Suggerimento tipo documento opzionale.\n\nReturns:\n    JSONResponse: Stato `202 Accepted` con la sessione aggiornata in elaborazione.",
+        "operationId": "retry_guest_document_ocr_api_v1_checkin_sessions__session_id__guests__slot_index__retry_ocr_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "slot_index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Slot Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryOcrRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
           }
@@ -8632,6 +8829,79 @@
         ],
         "title": "CancelExpiredOptionsRequestSchema",
         "description": "Schema Pydantic `CancelExpiredOptionsRequestSchema` per la validazione e serializzazione di annullamento scadute opzioni richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    expired_options (list[dict[str, Any]]): Parametro relativo a scadute opzioni (`expired_options`).\n    headless (Optional[bool]): Se `True`, esegue il browser Chromium in modalità invisibile (headless).\n    unattended (bool): Se `True`, opera in modalità non presidiata (schedulata) senza aprire finestre interattive su sfida CAPTCHA/2FA.\n    operation_id (Optional[str]): Identificativo univoco relativo a operazione (`operation_id`)."
+      },
+      "CheckinConfigUpdateSchema": {
+        "properties": {
+          "vlm_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlm Model"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 300.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "ocr_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Enabled"
+          },
+          "ollama_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Base Url"
+          }
+        },
+        "type": "object",
+        "title": "CheckinConfigUpdateSchema",
+        "description": "Richiesta di aggiornamento configurazione AI/OCR Check-in a caldo senza riavvio server (`CheckinConfigUpdateSchema`).\n\nAttributes:\n    vlm_model (Optional[str]): Tag modello VLM Ollama da attivare (es. `'qwen2.5vl:3b'` o `'qwen2.5vl:7b'`).\n    timeout_seconds (Optional[float]): Timeout massimo in secondi per inferenza Ollama (`5..300`).\n    ocr_enabled (Optional[bool]): Abilitazione/disabilitazione pipeline OCR automatica.\n    ollama_base_url (Optional[str]): Eventuale URL base HTTP di Ollama."
+      },
+      "CheckinModelPullRequestSchema": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 2,
+            "title": "Model"
+          },
+          "set_active": {
+            "type": "boolean",
+            "title": "Set Active",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "CheckinModelPullRequestSchema",
+        "description": "Richiesta di download di un modello VLM su Ollama locale (`CheckinModelPullRequestSchema`).\n\nAttributes:\n    model (str): Tag modello Ollama da scaricare (es. `'qwen2.5vl:3b'`).\n    set_active (bool): Se `True` (default), imposta il modello come attivo al termine del download."
       },
       "CheckinSessionCreateRequestSchema": {
         "properties": {
@@ -13828,6 +14098,24 @@
         "type": "object",
         "title": "ReportDispatchesListResponse",
         "description": "Schema Pydantic `ReportDispatchesListResponse` per la validazione e serializzazione di report invii elenco risposta (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    ok (bool): Parametro relativo a esito positivo (`ok`).\n    dispatches (list[dict[str, Any]]): Parametro relativo a invii (`dispatches`)."
+      },
+      "RetryOcrRequestSchema": {
+        "properties": {
+          "hint_document_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Document Type"
+          }
+        },
+        "type": "object",
+        "title": "RetryOcrRequestSchema",
+        "description": "Richiesta di ri-esecuzione OCR sulle foto già caricate per uno slot ospite (`RetryOcrRequestSchema`).\n\nAttributes:\n    hint_document_type (Optional[str]): Eventuale suggerimento tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`)."
       },
       "SavePaymentVerificationRequestSchema": {
         "properties": {

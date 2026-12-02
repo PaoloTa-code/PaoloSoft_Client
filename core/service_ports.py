@@ -581,6 +581,74 @@ class CheckinServicePort(Protocol):
         """
         ...
 
+    def get_config(self) -> dict[str, Any]:
+        """Recupera la configurazione AI/OCR Check-in e i modelli disponibili (`get_config`).
+
+        Returns:
+            dict[str, Any]: Configurazione corrente e lista modelli Ollama.
+        """
+        ...
+
+    def update_config(
+        self,
+        *,
+        vlm_model: Optional[str] = None,
+        timeout_seconds: Optional[float] = None,
+        ocr_enabled: Optional[bool] = None,
+        ollama_base_url: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna a caldo modello VLM o parametri AI sul Server (`update_config`).
+
+        Args:
+            vlm_model (Optional[str]): Tag modello Ollama da attivare.
+            timeout_seconds (Optional[float]): Timeout massimo in secondi.
+            ocr_enabled (Optional[bool]): Abilitazione OCR.
+            ollama_base_url (Optional[str]): URL base Ollama.
+
+        Returns:
+            dict[str, Any]: Configurazione aggiornata e stato verifica modello.
+        """
+        ...
+
+    def pull_model(self, model: str, *, set_active: bool = True) -> dict[str, Any]:
+        """Avvia sul Server il download in background di un modello Ollama (`pull_model`).
+
+        Args:
+            model (str): Tag modello Ollama da scaricare.
+            set_active (bool): Se `True`, attiva il modello al termine.
+
+        Returns:
+            dict[str, Any]: Stato iniziale del download.
+        """
+        ...
+
+    def get_pull_status(self) -> dict[str, Any]:
+        """Interroga l'avanzamento live del download modello Ollama (`get_pull_status`).
+
+        Returns:
+            dict[str, Any]: Stato avanzamento download.
+        """
+        ...
+
+    def retry_guest_ocr(
+        self,
+        session_id: str,
+        slot_index: int,
+        *,
+        hint_document_type: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Riavvia l'elaborazione OCR sulle foto già salvate di uno slot ospite (`retry_guest_ocr`).
+
+        Args:
+            session_id (str): UUID sessione.
+            slot_index (int): Indice 1-based dello slot ospite.
+            hint_document_type (Optional[str]): Eventuale suggerimento tipo documento.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con slot in stato `PROCESSING`.
+        """
+        ...
+
     def purge_media_manual(
         self,
         *,

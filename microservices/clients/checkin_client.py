@@ -309,6 +309,97 @@ class CheckinServiceClient(BaseServiceClient):
         """
         return self._http().delete(f"/api/v1/checkin/media/{media_id}", timeout=30.0)
 
+    def get_config(self) -> dict[str, Any]:
+        """Recupera la configurazione AI/OCR Check-in e i modelli Ollama installati (`get_config`).
+
+        Returns:
+            dict[str, Any]: Configurazione corrente, modelli disponibili e preset consigliati.
+        """
+        return self._http().get("/api/v1/checkin/config", timeout=15.0)
+
+    def update_config(
+        self,
+        *,
+        vlm_model: Optional[str] = None,
+        timeout_seconds: Optional[float] = None,
+        ocr_enabled: Optional[bool] = None,
+        ollama_base_url: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna a caldo modello VLM o parametri AI sul Server senza riavvio (`update_config`).
+
+        Args:
+            vlm_model (Optional[str]): Tag modello Ollama da attivare (es. `'qwen2.5vl:3b'`).
+            timeout_seconds (Optional[float]): Timeout massimo in secondi per inferenza AI.
+            ocr_enabled (Optional[bool]): Abilitazione/disabilitazione OCR.
+            ollama_base_url (Optional[str]): URL base Ollama opzionale.
+
+        Returns:
+            dict[str, Any]: Configurazione salvata e stato verifica immediata del modello.
+        """
+        payload: dict[str, Any] = {}
+        if vlm_model is not None:
+            payload["vlm_model"] = vlm_model
+        if timeout_seconds is not None:
+            payload["timeout_seconds"] = float(timeout_seconds)
+        if ocr_enabled is not None:
+            payload["ocr_enabled"] = bool(ocr_enabled)
+        if ollama_base_url is not None:
+            payload["ollama_base_url"] = ollama_base_url
+        return self._http().put("/api/v1/checkin/config", json=payload, timeout=20.0)
+
+    def pull_model(self, model: str, *, set_active: bool = True) -> dict[str, Any]:
+        """Avvia in background il download di un modello VLM su Ollama locale (`pull_model`).
+
+        Args:
+            model (str): Tag modello Ollama da scaricare (es. `'qwen2.5vl:3b'`).
+            set_active (bool): Se `True`, attiva automaticamente il modello al termine del download.
+
+        Returns:
+            dict[str, Any]: Snapshot stato iniziale del download.
+        """
+        res = self._http().post(
+            "/api/v1/checkin/models/pull",
+            json={"model": str(model).strip(), "set_active": bool(set_active)},
+            timeout=20.0,
+        )
+        return dict(res.get("pull") or {})
+
+    def get_pull_status(self) -> dict[str, Any]:
+        """Interroga l'avanzamento live del download modello Ollama (`get_pull_status`).
+
+        Returns:
+            dict[str, Any]: Stato avanzamento download (`active`, `percent`, `status`, `done`, `ok`, `error`).
+        """
+        res = self._http().get("/api/v1/checkin/models/pull/status", timeout=15.0)
+        return dict(res.get("pull") or {})
+
+    def retry_guest_ocr(
+        self,
+        session_id: str,
+        slot_index: int,
+        *,
+        hint_document_type: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Riavvia l'estrazione OCR sulle foto già salvate per uno slot ospite (`retry_guest_ocr`).
+
+        Args:
+            session_id (str): UUID sessione.
+            slot_index (int): Indice 1-based dello slot ospite.
+            hint_document_type (Optional[str]): Eventuale suggerimento tipo documento.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con slot nuovamente in `PROCESSING`.
+        """
+        body: dict[str, Any] = {}
+        if hint_document_type:
+            body["hint_document_type"] = hint_document_type
+        res = self._http().post(
+            f"/api/v1/checkin/sessions/{session_id}/guests/{int(slot_index)}/retry-ocr",
+            json=body,
+            timeout=30.0,
+        )
+        return dict(res.get("session") or {})
+
     def purge_media_manual(
         self,
         *,

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QDate, Qt
+from PyQt6.QtCore import QDate, Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -60,6 +61,27 @@ _FALLBACK_DOC_TYPES: list[dict[str, Any]] = [
     {"id": "", "code_italian_ps": code, "name_it": label}
     for code, label in DOCUMENT_PS_LABELS_IT.items()
 ]
+
+_DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "qwen2.5vl:3b",
+        "label": "Qwen 2.5 VL 3B — Veloce (GPU 4 GB / Dev)",
+        "vram_hint": "~3 GB VRAM",
+    },
+    {
+        "id": "qwen2.5vl:7b",
+        "label": "Qwen 2.5 VL 7B — Massima precisione (GPU 8 GB+ RTX)",
+        "vram_hint": "~6 GB VRAM",
+    },
+]
+
+_OCR_BADGE_STYLES: dict[str, str] = {
+    "PROCESSING": "padding: 4px 8px; border-radius: 6px; background: #DBEAFE; color: #1D4ED8; font-weight: 700; font-size: 12px;",
+    "READY": "padding: 4px 8px; border-radius: 6px; background: #DCFCE7; color: #166534; font-weight: 700; font-size: 12px;",
+    "NEEDS_REVIEW": "padding: 4px 8px; border-radius: 6px; background: #FEF3C7; color: #92400E; font-weight: 700; font-size: 12px;",
+    "FAILED": "padding: 4px 8px; border-radius: 6px; background: #FEE2E2; color: #991B1B; font-weight: 700; font-size: 12px;",
+    "PENDING": "padding: 4px 8px; border-radius: 6px; background: #F1F5F9; color: #334155; font-weight: 700; font-size: 12px;",
+}
 
 
 def _format_bytes_mb(num_bytes: int) -> str:
@@ -237,6 +259,13 @@ class GuestSlotEditorWidget(QWidget):
         _countries (list[dict[str, Any]]): Catalogo Paesi TeamSystem.
         _doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
         _on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback attivata sul toggle minore senza documento.
+        _on_retry_ocr (Optional[Callable[[int], None]]): Callback per riavviare l'OCR sulle foto salvate.
+        _ocr_status (str): Stato OCR corrente dello slot (`PENDING`, `PROCESSING`, `READY`, `NEEDS_REVIEW`, `FAILED`).
+        _form_content (QWidget): Contenitore del form bloccato automaticamente durante `PROCESSING`.
+        ocr_progress_frame (QFrame): Pannello barra di avanzamento OCR visibile solo in stato `PROCESSING`.
+        ocr_progress_lbl (QLabel): Etichetta testuale della fase OCR corrente.
+        ocr_progress_bar (QProgressBar): Barra percentuale di avanzamento OCR live.
+        btn_retry_ocr (Optional[QPushButton]): Pulsante 1-click per rieseguire l'OCR sulla foto già caricata.
     """
 
     def __init__(
@@ -247,9 +276,10 @@ class GuestSlotEditorWidget(QWidget):
         doc_types: list[dict[str, Any]],
         client: CheckinServicePort,
         on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
+        on_retry_ocr: Optional[Callable[[int], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza e campi Auto (`__init__`).
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, stato OCR live e blocco durante elaborazione (`__init__`).
 
         Args:
             guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
@@ -257,6 +287,7 @@ class GuestSlotEditorWidget(QWidget):
             doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
             client (CheckinServicePort): Client HTTP per lookup comuni.
             on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per il toggle minore senza documento.
+            on_retry_ocr (Optional[Callable[[int], None]]): Callback opzionale per rilanciare l'estrazione OCR.
             parent (Optional[QWidget]): Widget padre PyQt6.
         """
         super().__init__(parent)
@@ -266,24 +297,38 @@ class GuestSlotEditorWidget(QWidget):
         self._countries = list(countries or [])
         self._doc_types = list(doc_types or _FALLBACK_DOC_TYPES)
         self._on_minor_toggle = on_minor_toggle
+        self._on_retry_ocr = on_retry_ocr
+        self._ocr_status = str(guest.get("ocr_status") or "PENDING").upper()
+        self.btn_retry_ocr: Optional[QPushButton] = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 4, 4, 4)
         outer.setSpacing(6)
 
-        # Header stato OCR + warnings
+        # Header stato OCR + retry + toggle minore
         status_row = QHBoxLayout()
-        ocr_st = str(guest.get("ocr_status") or "PENDING")
+        ocr_st = self._ocr_status
         badges = [f"OCR: {ocr_st}"]
         if guest.get("mrz_valid"):
             badges.append("MRZ ✓")
         if guest.get("fiscal_code_valid"):
             badges.append("CF ✓")
         self.ocr_badge = QLabel("  |  ".join(badges))
-        self.ocr_badge.setStyleSheet(
-            "padding: 4px 8px; border-radius: 6px; background: #EFF6FF; color: #1E40AF; font-weight: 700; font-size: 12px;"
-        )
+        self.ocr_badge.setStyleSheet(_OCR_BADGE_STYLES.get(ocr_st, _OCR_BADGE_STYLES["PENDING"]))
         status_row.addWidget(self.ocr_badge)
+
+        if guest.get("has_front_image") and ocr_st != "PROCESSING" and self._on_retry_ocr is not None:
+            btn_lbl = "↻ Riprova OCR" if ocr_st == "FAILED" else "↻ Riesegui OCR"
+            self.btn_retry_ocr = QPushButton(btn_lbl)
+            if ocr_st == "FAILED":
+                self.btn_retry_ocr.setStyleSheet(
+                    "background: #1D4ED8; color: #FFFFFF; font-weight: 700; padding: 4px 10px; border-radius: 6px;"
+                )
+            else:
+                self.btn_retry_ocr.setStyleSheet("padding: 3px 8px; font-size: 12px;")
+            self.btn_retry_ocr.clicked.connect(self._handle_retry_ocr_clicked)
+            status_row.addWidget(self.btn_retry_ocr)
+
         status_row.addStretch()
 
         self.minor_cb = QCheckBox("Minore senza documento (Membro Famiglia)")
@@ -292,14 +337,37 @@ class GuestSlotEditorWidget(QWidget):
         status_row.addWidget(self.minor_cb)
         outer.addLayout(status_row)
 
+        # Pannello di avanzamento OCR live (visibile solo in stato PROCESSING)
+        self.ocr_progress_frame = QFrame()
+        self.ocr_progress_frame.setStyleSheet(
+            "QFrame { background: #EFF6FF; border: 1px solid #93C5FD; border-radius: 8px; }"
+        )
+        prog_lay = QVBoxLayout(self.ocr_progress_frame)
+        prog_lay.setContentsMargins(10, 8, 10, 8)
+        prog_lay.setSpacing(5)
+        self.ocr_progress_lbl = QLabel("Estrazione OCR AI in corso...")
+        self.ocr_progress_lbl.setWordWrap(True)
+        self.ocr_progress_lbl.setStyleSheet("border: none; color: #1E3A8A; font-weight: 700; font-size: 12px;")
+        self.ocr_progress_bar = QProgressBar()
+        self.ocr_progress_bar.setRange(0, 100)
+        self.ocr_progress_bar.setValue(15)
+        self.ocr_progress_bar.setTextVisible(True)
+        self.ocr_progress_bar.setFixedHeight(18)
+        prog_lay.addWidget(self.ocr_progress_lbl)
+        prog_lay.addWidget(self.ocr_progress_bar)
+        self.ocr_progress_frame.setVisible(ocr_st == "PROCESSING")
+        outer.addWidget(self.ocr_progress_frame)
+
         warnings = list(guest.get("warnings") or [])
         if guest.get("ocr_error"):
             warnings.insert(0, f"Errore OCR: {guest['ocr_error']}")
         if warnings:
             warn_lbl = QLabel("\n".join(f"• {w}" for w in warnings))
             warn_lbl.setWordWrap(True)
+            warn_bg = "#FEE2E2" if ocr_st == "FAILED" else "#FEF3C7"
+            warn_fg = "#991B1B" if ocr_st == "FAILED" else "#92400E"
             warn_lbl.setStyleSheet(
-                "padding: 7px 9px; border-radius: 6px; background: #FEF3C7; color: #92400E; font-size: 12px;"
+                f"padding: 7px 9px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; font-size: 12px;"
             )
             outer.addWidget(warn_lbl)
 
@@ -307,6 +375,7 @@ class GuestSlotEditorWidget(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
+        self._form_content = content
         form = QFormLayout(content)
         form.setSpacing(7)
 
@@ -427,6 +496,55 @@ class GuestSlotEditorWidget(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
         self._refresh_conditional_state()
+        self.update_ocr_progress(guest)
+
+    def is_processing(self) -> bool:
+        """Indica se lo slot ospite è attualmente in fase di estrazione OCR sul Server (`is_processing`).
+
+        Returns:
+            bool: `True` quando `ocr_status == 'PROCESSING'`.
+        """
+        return self._ocr_status == "PROCESSING"
+
+    def update_ocr_progress(self, guest: dict[str, Any]) -> None:
+        """Aggiorna barra di avanzamento, etichetta di fase e blocco dei campi editabili dello slot (`update_ocr_progress`).
+
+        Args:
+            guest (dict[str, Any]): DTO dello slot ospite eventualmente arricchito con `ocr_progress`.
+        """
+        self._ocr_status = str(guest.get("ocr_status") or self._ocr_status or "PENDING").upper()
+        processing = self._ocr_status == "PROCESSING"
+
+        # Blocca tutti i controlli di modifica mentre il motore AI sta estraendo i dati
+        self._form_content.setEnabled(not processing)
+        self.minor_cb.setEnabled(not processing)
+        if self.btn_retry_ocr is not None:
+            self.btn_retry_ocr.setEnabled(not processing)
+            self.btn_retry_ocr.setVisible(not processing)
+
+        self.ocr_progress_frame.setVisible(processing)
+        if processing:
+            prog = guest.get("ocr_progress") if isinstance(guest.get("ocr_progress"), dict) else {}
+            pct = max(5, min(99, int(prog.get("percent") or 15)))
+            step = int(prog.get("step") or 1)
+            total_steps = int(prog.get("total_steps") or 4)
+            msg = str(prog.get("message") or "Analisi documento con AI locale in corso...")
+            model = str(prog.get("model") or "").strip()
+            elapsed = prog.get("elapsed_sec")
+            parts = [f"Fase {step}/{total_steps}", msg]
+            if model:
+                parts.append(f"Modello: {model}")
+            if isinstance(elapsed, (int, float)):
+                parts.append(f"{int(round(elapsed))}s")
+            self.ocr_progress_lbl.setText("  ·  ".join(parts))
+            self.ocr_progress_bar.setValue(pct)
+            self.ocr_badge.setText(f"OCR: PROCESSING ({pct}%)")
+            self.ocr_badge.setStyleSheet(_OCR_BADGE_STYLES["PROCESSING"])
+
+    def _handle_retry_ocr_clicked(self) -> None:
+        """Inoltra al dialogo genitore la richiesta di rilanciare l'estrazione OCR sullo slot corrente (`_handle_retry_ocr_clicked`)."""
+        if self._on_retry_ocr is not None and not self.is_processing():
+            self._on_retry_ocr(self.slot_index)
 
     @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:
@@ -768,7 +886,7 @@ class ManualMediaPurgeDialog(QDialog):
 
 
 class CheckinDesktopDialog(QDialog):
-    """Finestra Desktop principale per gestire la Coda Check-in Mobile, rivedere foto/anagrafiche e inviare a TeamSystem (`CheckinDesktopDialog`).
+    """Finestra Desktop principale per gestire la Coda Check-in Mobile, rivedere foto/anagrafiche, cambiare modello AI live e inviare a TeamSystem (`CheckinDesktopDialog`).
 
     Attributes:
         _client (CheckinServicePort): Client HTTP verso il Server Unificato.
@@ -777,6 +895,12 @@ class CheckinDesktopDialog(QDialog):
         _countries (list[dict[str, Any]]): Cache catalogo Paesi TeamSystem.
         _doc_types (list[dict[str, Any]]): Cache catalogo Tipi Documento TeamSystem.
         _guest_editors (dict[int, GuestSlotEditorWidget]): Mappa `slot_index -> widget editor`.
+        _installed_models (list[str]): Elenco dei modelli Ollama risultanti installati sul Server.
+        _active_model (str): Identificativo del modello VLM attivo sul Server.
+        _ollama_reachable (bool): Stato raggiungibilità del runtime Ollama sul Server.
+        _pulling_model (bool): `True` mentre è attivo il download di un modello AI dal Server.
+        _ocr_poll_timer (QTimer): Timer di polling live (1.5s) durante l'elaborazione OCR di uno slot.
+        _pull_poll_timer (QTimer): Timer di polling live (1.5s) durante il download di un modello Ollama.
     """
 
     def __init__(
@@ -800,6 +924,18 @@ class CheckinDesktopDialog(QDialog):
         self._countries: list[dict[str, Any]] = []
         self._doc_types: list[dict[str, Any]] = list(_FALLBACK_DOC_TYPES)
         self._guest_editors: dict[int, GuestSlotEditorWidget] = {}
+        self._installed_models: list[str] = []
+        self._active_model: str = ""
+        self._ollama_reachable: bool = False
+        self._pulling_model: bool = False
+
+        self._ocr_poll_timer = QTimer(self)
+        self._ocr_poll_timer.setInterval(1500)
+        self._ocr_poll_timer.timeout.connect(self._poll_active_session_ocr)
+
+        self._pull_poll_timer = QTimer(self)
+        self._pull_poll_timer.setInterval(1500)
+        self._pull_poll_timer.timeout.connect(self._poll_model_pull_status)
 
         self.setWindowTitle("PaoloSoft — Check-in da Smartphone (Coda & Revisione)")
         self.resize(1340, 820)
@@ -808,7 +944,7 @@ class CheckinDesktopDialog(QDialog):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        # Barra superiore
+        # Barra superiore filtri e azioni
         top = QHBoxLayout()
         top.addWidget(QLabel("Filtro stato:"))
         self.filter_status_cb = QComboBox()
@@ -830,12 +966,6 @@ class CheckinDesktopDialog(QDialog):
 
         top.addStretch()
 
-        self.gpu_status_label = QLabel("AI GPU: ...")
-        self.gpu_status_label.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
-        )
-        top.addWidget(self.gpu_status_label)
-
         btn_pair = QPushButton("Associa Smartphone (QR)")
         btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 6px 12px;")
         btn_pair.clicked.connect(self.open_pairing_dialog)
@@ -845,6 +975,50 @@ class CheckinDesktopDialog(QDialog):
         btn_purge.clicked.connect(self.open_media_purge_dialog)
         top.addWidget(btn_purge)
         root.addLayout(top)
+
+        # Barra runtime AI locale: stato GPU + selettore modello live (senza riavvio né script)
+        ai_bar_frame = QFrame()
+        ai_bar_frame.setStyleSheet(
+            "QFrame { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; }"
+        )
+        ai_bar = QHBoxLayout(ai_bar_frame)
+        ai_bar.setContentsMargins(10, 6, 10, 6)
+        ai_bar.setSpacing(8)
+
+        self.gpu_status_label = QLabel("AI GPU: ...")
+        self.gpu_status_label.setStyleSheet(
+            "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
+        )
+        ai_bar.addWidget(self.gpu_status_label)
+
+        model_lbl = QLabel("Modello AI:")
+        model_lbl.setStyleSheet("border: none; font-weight: 600; color: #334155;")
+        ai_bar.addWidget(model_lbl)
+
+        self.model_combo = QComboBox()
+        self.model_combo.setMinimumWidth(290)
+        self.model_combo.currentIndexChanged.connect(self._update_apply_model_button)
+        ai_bar.addWidget(self.model_combo)
+
+        self.btn_apply_model = QPushButton("Usa Modello")
+        self.btn_apply_model.setEnabled(False)
+        self.btn_apply_model.clicked.connect(self._apply_or_pull_selected_model)
+        ai_bar.addWidget(self.btn_apply_model)
+
+        self.model_pull_bar = QProgressBar()
+        self.model_pull_bar.setRange(0, 100)
+        self.model_pull_bar.setFixedWidth(150)
+        self.model_pull_bar.setFixedHeight(18)
+        self.model_pull_bar.setVisible(False)
+        ai_bar.addWidget(self.model_pull_bar)
+
+        self.model_pull_lbl = QLabel("")
+        self.model_pull_lbl.setStyleSheet("border: none; color: #1E40AF; font-size: 12px; font-weight: 600;")
+        self.model_pull_lbl.setVisible(False)
+        ai_bar.addWidget(self.model_pull_lbl)
+
+        ai_bar.addStretch()
+        root.addWidget(ai_bar_frame)
 
         # Splitter a 3 colonne: Coda | Editor Ospiti | Visualizzatore Foto
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -948,21 +1122,60 @@ class CheckinDesktopDialog(QDialog):
         """
         return getattr(exc, "status_code", None) == 404
 
+    def closeEvent(self, event: Any) -> None:
+        """Arresta i timer di polling live prima di chiudere la finestra Desktop (`closeEvent`).
+
+        Args:
+            event (Any): Evento Qt `QCloseEvent`.
+        """
+        self._ocr_poll_timer.stop()
+        self._pull_poll_timer.stop()
+        super().closeEvent(event)
+
     def _load_status(self) -> None:
-        """Aggiorna il badge di stato del motore Ollama GPU sul Server (`_load_status`)."""
+        """Aggiorna il badge di stato del motore Ollama GPU e il selettore live dei modelli AI sul Server (`_load_status`)."""
         try:
             st = self._client.get_status()
-            if st.get("ollama_reachable") and st.get("vlm_model_available"):
-                self.gpu_status_label.setText(f"AI GPU OK ({st.get('vlm_model')})")
+            self._ollama_reachable = bool(st.get("ollama_reachable"))
+            self._active_model = str(st.get("vlm_model") or "").strip()
+            avail_raw = st.get("available_models")
+            installed = [str(m).strip() for m in avail_raw if str(m).strip()] if isinstance(avail_raw, list) else []
+            if st.get("vlm_model_available") and self._active_model and self._active_model not in installed:
+                installed.append(self._active_model)
+            self._installed_models = installed
+
+            if self._ollama_reachable and st.get("vlm_model_available"):
+                self.gpu_status_label.setText(f"AI GPU OK ({self._active_model})")
                 self.gpu_status_label.setStyleSheet(
                     "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
+                )
+            elif self._ollama_reachable:
+                self.gpu_status_label.setText(f"Modello mancante ({self._active_model or '-'})")
+                self.gpu_status_label.setStyleSheet(
+                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
                 )
             else:
                 self.gpu_status_label.setText("AI GPU Offline")
                 self.gpu_status_label.setStyleSheet(
                     "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
                 )
+
+            rec = st.get("recommended_models")
+            self._populate_model_selector(
+                recommended=rec if isinstance(rec, list) and rec else _DEFAULT_RECOMMENDED_VLM_MODELS,
+                installed=self._installed_models,
+                active=self._active_model,
+            )
+
+            pull_st = st.get("pull_status") if isinstance(st.get("pull_status"), dict) else {}
+            if pull_st.get("active") or pull_st.get("running"):
+                self._apply_pull_status_ui(pull_st)
+                if not self._pull_poll_timer.isActive():
+                    self._pull_poll_timer.start()
         except Exception as exc:
+            self._ollama_reachable = False
+            self.model_combo.setEnabled(False)
+            self.btn_apply_model.setEnabled(False)
             if self._is_missing_checkin_endpoint_error(exc):
                 self.gpu_status_label.setText("Server da riavviare (modulo Check-in non attivo)")
             else:
@@ -970,6 +1183,175 @@ class CheckinDesktopDialog(QDialog):
             self.gpu_status_label.setStyleSheet(
                 "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700;"
             )
+
+    @staticmethod
+    def _is_model_installed(model_id: str, installed: list[str]) -> bool:
+        """Verifica se `model_id` corrisponde a un modello già scaricato in Ollama (`_is_model_installed`).
+
+        Args:
+            model_id (str): Nome modello (es. `'qwen2.5vl:3b'`).
+            installed (list[str]): Lista modelli installati restituiti dal Server.
+
+        Returns:
+            bool: `True` se il modello è già presente localmente sul Server.
+        """
+        target = str(model_id or "").strip().lower()
+        if not target:
+            return False
+        for item in installed:
+            cand = str(item or "").strip().lower()
+            if cand == target or cand.startswith(f"{target}:") or target.startswith(f"{cand}:"):
+                return True
+        return False
+
+    def _populate_model_selector(
+        self,
+        *,
+        recommended: list[dict[str, Any]],
+        installed: list[str],
+        active: str,
+    ) -> None:
+        """Popola la combobox dei modelli AI combinando profili consigliati e modelli già presenti in Ollama (`_populate_model_selector`).
+
+        Args:
+            recommended (list[dict[str, Any]]): Catalogo modelli consigliati dal Server.
+            installed (list[str]): Modelli attualmente scaricati in Ollama.
+            active (str): Modello correntemente attivo in `config.json`.
+        """
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        seen: set[str] = set()
+        selected_idx = 0
+
+        for item in recommended:
+            mid = str(item.get("id") or "").strip()
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            is_inst = self._is_model_installed(mid, installed)
+            lbl = str(item.get("label") or mid)
+            suffix = " [Installato ✓]" if is_inst else " [Da scaricare]"
+            self.model_combo.addItem(f"{lbl}{suffix}", mid)
+            if mid.lower() == active.lower():
+                selected_idx = self.model_combo.count() - 1
+
+        for mid in installed:
+            if mid in seen:
+                continue
+            seen.add(mid)
+            self.model_combo.addItem(f"{mid} [Installato ✓]", mid)
+            if mid.lower() == active.lower():
+                selected_idx = self.model_combo.count() - 1
+
+        if active and active not in seen:
+            is_inst = self._is_model_installed(active, installed)
+            suffix = " [Installato ✓]" if is_inst else " [Da scaricare]"
+            self.model_combo.addItem(f"{active}{suffix}", active)
+            selected_idx = self.model_combo.count() - 1
+
+        if self.model_combo.count() > 0:
+            self.model_combo.setCurrentIndex(selected_idx)
+        self.model_combo.setEnabled(not self._pulling_model and self.model_combo.count() > 0)
+        self.model_combo.blockSignals(False)
+        self._update_apply_model_button()
+
+    def _update_apply_model_button(self) -> None:
+        """Aggiorna etichetta e abilitazione del pulsante `Usa Modello / Scarica e Attiva` (`_update_apply_model_button`)."""
+        if self._pulling_model:
+            self.btn_apply_model.setEnabled(False)
+            self.btn_apply_model.setText("Download in corso...")
+            return
+        chosen = str(self.model_combo.currentData() or "").strip()
+        if not chosen:
+            self.btn_apply_model.setEnabled(False)
+            self.btn_apply_model.setText("Usa Modello")
+            return
+        is_inst = self._is_model_installed(chosen, self._installed_models)
+        is_active = chosen.lower() == self._active_model.lower()
+        if is_inst and is_active:
+            self.btn_apply_model.setText("Attivo ✓")
+            self.btn_apply_model.setEnabled(False)
+        elif is_inst:
+            self.btn_apply_model.setText("Usa Modello")
+            self.btn_apply_model.setEnabled(True)
+        else:
+            self.btn_apply_model.setText("Scarica e Attiva")
+            self.btn_apply_model.setEnabled(self._ollama_reachable)
+
+    def _apply_or_pull_selected_model(self) -> None:
+        """Attiva subito il modello AI selezionato se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
+        chosen = str(self.model_combo.currentData() or "").strip()
+        if not chosen or self._pulling_model:
+            return
+        if self._is_model_installed(chosen, self._installed_models):
+            try:
+                self._client.update_config(vlm_model=chosen)
+                self.model_pull_lbl.setText(f"Modello attivo: {chosen} (pronto subito, nessun riavvio)")
+                self.model_pull_lbl.setStyleSheet("border: none; color: #166534; font-size: 12px; font-weight: 700;")
+                self.model_pull_lbl.setVisible(True)
+                self._load_status()
+            except Exception as exc:
+                QMessageBox.warning(self, "Errore cambio modello AI", str(exc))
+            return
+
+        # Modello non ancora installato: avvia pull asincrono su Ollama e attiva automaticamente al termine
+        try:
+            st = self._client.pull_model(chosen, set_active=True)
+            self._apply_pull_status_ui(st)
+            if st.get("active") or st.get("running"):
+                self._pull_poll_timer.start()
+            elif st.get("done"):
+                self._load_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore download modello AI", str(exc))
+
+    def _apply_pull_status_ui(self, st: dict[str, Any]) -> None:
+        """Aggiorna la barra di avanzamento download modello AI nella toolbar superiore (`_apply_pull_status_ui`).
+
+        Args:
+            st (dict[str, Any]): Dizionario di stato restituito da `/api/v1/checkin/models/pull*`.
+        """
+        running = bool(st.get("active") or st.get("running"))
+        self._pulling_model = running
+        model_name = str(st.get("model") or "").strip()
+        pct = max(0, min(100, int(st.get("percent") or 0)))
+        status_txt = str(st.get("status") or "download").strip()
+        completed_b = int(st.get("completed_bytes") or 0)
+        total_b = int(st.get("total_bytes") or 0)
+
+        self.model_combo.setEnabled(not running)
+        self._update_apply_model_button()
+
+        if running:
+            self.model_pull_bar.setVisible(True)
+            self.model_pull_bar.setValue(pct)
+            size_part = (
+                f" ({_format_bytes_mb(completed_b)} / {_format_bytes_mb(total_b)})"
+                if total_b > 0
+                else ""
+            )
+            self.model_pull_lbl.setText(f"Scaricamento {model_name}: {pct}%{size_part} · {status_txt}")
+            self.model_pull_lbl.setStyleSheet("border: none; color: #1D4ED8; font-size: 12px; font-weight: 700;")
+            self.model_pull_lbl.setVisible(True)
+        else:
+            self.model_pull_bar.setVisible(False)
+            if st.get("done") and not st.get("error"):
+                self.model_pull_lbl.setText(f"Modello '{model_name}' scaricato e attivato!")
+                self.model_pull_lbl.setStyleSheet("border: none; color: #166534; font-size: 12px; font-weight: 700;")
+                self.model_pull_lbl.setVisible(True)
+
+    def _poll_model_pull_status(self) -> None:
+        """Interroga periodicamente lo stato del download modello AI su Ollama finché non termina (`_poll_model_pull_status`)."""
+        try:
+            st = self._client.get_pull_status()
+        except Exception:
+            return
+        self._apply_pull_status_ui(st)
+        if not (st.get("active") or st.get("running")):
+            self._pull_poll_timer.stop()
+            if st.get("error"):
+                QMessageBox.warning(self, "Errore download modello AI", str(st["error"]))
+            self._load_status()
 
     def _load_lookups(self) -> None:
         """Carica in cache i cataloghi Paesi e Tipi Documento TeamSystem dal Server (`_load_lookups`)."""
@@ -1018,13 +1400,15 @@ class CheckinDesktopDialog(QDialog):
         for idx, s in enumerate(self._sessions):
             guests = s.get("guests") or []
             st_code = str(s.get("status") or "")
+            any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
+            st_text = _SESSION_STATUS_LABELS.get(st_code, st_code) + (" (OCR...)" if any_proc else "")
             media_cnt = int(s.get("active_media_count") or 0)
             media_mb = _format_bytes_mb(int(s.get("active_media_bytes") or 0))
             room_item = QTableWidgetItem(str(s.get("room_number") or "N/A"))
             room_item.setData(Qt.ItemDataRole.UserRole, s.get("id"))
             self.queue_table.setItem(idx, 0, room_item)
             self.queue_table.setItem(idx, 1, QTableWidgetItem(str(s.get("main_guest_name") or "")))
-            self.queue_table.setItem(idx, 2, QTableWidgetItem(_SESSION_STATUS_LABELS.get(st_code, st_code)))
+            self.queue_table.setItem(idx, 2, QTableWidgetItem(st_text))
             self.queue_table.setItem(idx, 3, QTableWidgetItem(str(len(guests))))
             self.queue_table.setItem(idx, 4, QTableWidgetItem(f"{media_cnt} ({media_mb})" if media_cnt else "0"))
             if selected_id and s.get("id") == selected_id:
@@ -1056,6 +1440,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _clear_editor(self) -> None:
         """Ripulisce l'editor centrale e il visualizzatore quando non vi è alcuna sessione selezionata (`_clear_editor`)."""
+        self._ocr_poll_timer.stop()
         self._current_session = None
         self._guest_editors.clear()
         self.guest_tabs.clear()
@@ -1064,10 +1449,11 @@ class CheckinDesktopDialog(QDialog):
         self.btn_del_slot.setEnabled(False)
         self.btn_save_slot.setEnabled(False)
         self.btn_submit_pms.setEnabled(False)
+        self.upload_guarantee_cb.setEnabled(False)
         self.photo_viewer.set_media_items([])
 
     def _load_session_into_editor(self, sess: dict[str, Any]) -> None:
-        """Popola le tab `Ospite 1..N` e il visualizzatore foto con la sessione corrente (`_load_session_into_editor`).
+        """Popola le tab `Ospite 1..N` e il visualizzatore foto con la sessione corrente, bloccando eventuali slot in elaborazione OCR (`_load_session_into_editor`).
 
         Args:
             sess (dict[str, Any]): DTO completo della sessione.
@@ -1075,18 +1461,20 @@ class CheckinDesktopDialog(QDialog):
         prev_tab_idx = max(0, self.guest_tabs.currentIndex())
         self._current_session = sess
         st_lbl = _SESSION_STATUS_LABELS.get(str(sess.get("status") or ""), str(sess.get("status") or ""))
+        guests = list(sess.get("guests") or [])
+        any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
+        ocr_note = " | OCR AI IN CORSO..." if any_proc else ""
         err_part = f"\nErrore: {sess['last_error']}" if sess.get("last_error") else ""
         self.session_header_lbl.setText(
             f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
             f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
-            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{err_part}"
+            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{err_part}"
         )
 
         self.guest_tabs.blockSignals(True)
         self.guest_tabs.clear()
         self._guest_editors.clear()
 
-        guests = list(sess.get("guests") or [])
         for g in guests:
             slot_idx = int(g.get("slot_index") or 1)
             editor = GuestSlotEditorWidget(
@@ -1095,22 +1483,133 @@ class CheckinDesktopDialog(QDialog):
                 doc_types=self._doc_types,
                 client=self._client,
                 on_minor_toggle=self._on_minor_toggle_changed,
+                on_retry_ocr=self._retry_slot_ocr,
             )
             self._guest_editors[slot_idx] = editor
             d = g.get("data") or {}
             short_name = f"{d.get('last_name') or ''}".strip()
-            tab_title = f"Ospite {slot_idx}" + (f" ({short_name})" if short_name else "")
+            ocr_st = str(g.get("ocr_status") or "").upper()
+            if ocr_st == "PROCESSING":
+                tab_title = f"Ospite {slot_idx} (OCR...)"
+            elif ocr_st == "FAILED":
+                tab_title = f"Ospite {slot_idx} (Errore OCR)"
+            elif short_name:
+                tab_title = f"Ospite {slot_idx} ({short_name})"
+            else:
+                tab_title = f"Ospite {slot_idx}"
             self.guest_tabs.addTab(editor, tab_title)
 
         if self.guest_tabs.count() > 0:
             self.guest_tabs.setCurrentIndex(min(prev_tab_idx, self.guest_tabs.count() - 1))
         self.guest_tabs.blockSignals(False)
 
-        self.btn_add_slot.setEnabled(True)
-        self.btn_del_slot.setEnabled(len(guests) > 1)
-        self.btn_save_slot.setEnabled(len(guests) > 0)
-        self.btn_submit_pms.setEnabled(len(guests) > 0)
         self._sync_viewer_for_current_tab()
+        self._update_action_buttons_for_ocr_state()
+        self._ensure_ocr_polling()
+
+    def _update_action_buttons_for_ocr_state(self) -> None:
+        """Abilita o blocca tutti i pulsanti di modifica e invio PMS in base allo stato OCR live della sessione (`_update_action_buttons_for_ocr_state`)."""
+        if not self._current_session:
+            self.btn_add_slot.setEnabled(False)
+            self.btn_del_slot.setEnabled(False)
+            self.btn_save_slot.setEnabled(False)
+            self.btn_submit_pms.setEnabled(False)
+            self.upload_guarantee_cb.setEnabled(False)
+            return
+
+        guests = list(self._current_session.get("guests") or [])
+        any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
+        cur_widget = self.guest_tabs.currentWidget()
+        cur_proc = isinstance(cur_widget, GuestSlotEditorWidget) and cur_widget.is_processing()
+
+        lock_tip = "Estrazione OCR AI in corso: attendere il completamento." if any_proc else ""
+        cur_tip = "Estrazione OCR AI in corso per questo ospite: attendere il completamento." if cur_proc else ""
+
+        self.btn_add_slot.setEnabled(not any_proc)
+        self.btn_add_slot.setToolTip(lock_tip)
+        self.btn_del_slot.setEnabled(len(guests) > 1 and not any_proc)
+        self.btn_del_slot.setToolTip(lock_tip)
+        self.btn_save_slot.setEnabled(len(guests) > 0 and not cur_proc)
+        self.btn_save_slot.setToolTip(cur_tip)
+        self.btn_submit_pms.setEnabled(len(guests) > 0 and not any_proc)
+        self.btn_submit_pms.setToolTip(lock_tip)
+        self.upload_guarantee_cb.setEnabled(not any_proc)
+
+    def _ensure_ocr_polling(self) -> None:
+        """Avvia o arresta il polling live (1.5s) in base alla presenza di slot in stato `PROCESSING` (`_ensure_ocr_polling`)."""
+        guests = list((self._current_session or {}).get("guests") or [])
+        any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
+        if any_proc:
+            if not self._ocr_poll_timer.isActive():
+                self._ocr_poll_timer.start()
+        else:
+            self._ocr_poll_timer.stop()
+
+    def _poll_active_session_ocr(self) -> None:
+        """Interroga il Server per aggiornare la barra di avanzamento OCR e sbloccare automaticamente il form al termine (`_poll_active_session_ocr`)."""
+        if not self._current_session:
+            self._ocr_poll_timer.stop()
+            return
+        sid = str(self._current_session.get("id") or "")
+        if not sid:
+            self._ocr_poll_timer.stop()
+            return
+
+        prev_statuses = {
+            int(g.get("slot_index") or 0): str(g.get("ocr_status") or "").upper()
+            for g in (self._current_session.get("guests") or [])
+        }
+        try:
+            fresh = self._client.get_session(sid)
+        except Exception:
+            return
+
+        # Aggiorna copia in cache nella lista sinistra e la cella stato
+        for idx, s in enumerate(self._sessions):
+            if s.get("id") == sid:
+                self._sessions[idx] = fresh
+                st_code = str(fresh.get("status") or "")
+                any_proc_fresh = any(
+                    str(g.get("ocr_status") or "").upper() == "PROCESSING"
+                    for g in (fresh.get("guests") or [])
+                )
+                st_text = _SESSION_STATUS_LABELS.get(st_code, st_code) + (" (OCR...)" if any_proc_fresh else "")
+                if idx < self.queue_table.rowCount():
+                    self.queue_table.setItem(idx, 2, QTableWidgetItem(st_text))
+                break
+
+        fresh_statuses = {
+            int(g.get("slot_index") or 0): str(g.get("ocr_status") or "").upper()
+            for g in (fresh.get("guests") or [])
+        }
+        if fresh_statuses == prev_statuses:
+            # Nessun cambio di stato: aggiorna solo barre di avanzamento senza ricostruire le tab
+            self._current_session = fresh
+            for g in fresh.get("guests") or []:
+                sidx = int(g.get("slot_index") or 0)
+                ed = self._guest_editors.get(sidx)
+                if ed is not None:
+                    ed.update_ocr_progress(g)
+            self._update_action_buttons_for_ocr_state()
+            self._ensure_ocr_polling()
+            return
+
+        # Almeno uno slot è cambiato (es. PROCESSING -> READY/NEEDS_REVIEW/FAILED): ricarica e sblocca!
+        self._load_session_into_editor(fresh)
+
+    def _retry_slot_ocr(self, slot_index: int) -> None:
+        """Riavvia l'estrazione OCR sulle foto già caricate per lo slot indicato usando il modello AI attivo (`_retry_slot_ocr`).
+
+        Args:
+            slot_index (int): Indice 1-based dello slot ospite.
+        """
+        if not self._current_session:
+            return
+        try:
+            updated = self._client.retry_guest_ocr(str(self._current_session["id"]), slot_index)
+            self._load_session_into_editor(updated)
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore riavvio OCR", str(exc))
 
     def _sync_viewer_for_current_tab(self) -> None:
         """Aggiorna le foto visibili nel pannello destro dando priorità allo slot ospite attivo + garanzia camera (`_sync_viewer_for_current_tab`)."""
@@ -1141,6 +1640,7 @@ class CheckinDesktopDialog(QDialog):
                     ordered_media.append(item)
 
         self.photo_viewer.set_media_items(ordered_media)
+        self._update_action_buttons_for_ocr_state()
 
     def _on_minor_toggle_changed(self, slot_index: int, is_minor: bool) -> None:
         """Applica sul Server il toggle `Minore senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
@@ -1165,12 +1665,12 @@ class CheckinDesktopDialog(QDialog):
         """Salva sul Server le modifiche correnti della tab ospite attiva (`_save_current_guest_slot`).
 
         Returns:
-            bool: `True` se il salvataggio è riuscito, `False` in caso di errore.
+            bool: `True` se il salvataggio è riuscito, `False` in caso di errore o slot bloccato in OCR.
         """
         if not self._current_session:
             return False
         widget = self.guest_tabs.currentWidget()
-        if not isinstance(widget, GuestSlotEditorWidget):
+        if not isinstance(widget, GuestSlotEditorWidget) or widget.is_processing():
             return False
         gt, data = widget.collect_payload()
         try:
@@ -1194,6 +1694,8 @@ class CheckinDesktopDialog(QDialog):
         """
         if not self._current_session:
             return False
+        if any(ed.is_processing() for ed in self._guest_editors.values()):
+            return False
         sid = self._current_session["id"]
         latest = self._current_session
         for slot_idx in sorted(self._guest_editors.keys()):
@@ -1209,7 +1711,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _add_guest_slot(self) -> None:
         """Aggiunge uno slot ospite alla camera corrente (`_add_guest_slot`)."""
-        if not self._current_session:
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         try:
             updated = self._client.add_guest_slot(self._current_session["id"])
@@ -1220,7 +1722,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _remove_current_guest_slot(self) -> None:
         """Rimuove lo slot ospite correntemente visualizzato previa conferma (`_remove_current_guest_slot`)."""
-        if not self._current_session:
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         widget = self.guest_tabs.currentWidget()
         if not isinstance(widget, GuestSlotEditorWidget):
@@ -1242,7 +1744,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _submit_current_session_to_pms(self) -> None:
         """Salva tutti gli slot e invia ospiti + allegati garanzia a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
-        if not self._current_session:
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         if not self._save_all_guest_slots():
             return
@@ -1270,7 +1772,7 @@ class CheckinDesktopDialog(QDialog):
             self.refresh_sessions()
         finally:
             self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
-            self.btn_submit_pms.setEnabled(self._current_session is not None)
+            self._update_action_buttons_for_ocr_state()
 
     def _delete_single_media_manual(self, media_id: str) -> None:
         """Elimina manualmente dal Server una singola foto previa conferma dell'operatore (`_delete_single_media_manual`).
