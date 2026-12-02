@@ -102,17 +102,20 @@ class CheckinPhotoViewerWidget(QWidget):
 
         # Lista foto disponibili per la camera / ospite
         self.media_list = QListWidget()
-        self.media_list.setMaximumHeight(96)
+        self.media_list.setMinimumHeight(44)
+        self.media_list.setMaximumHeight(76)
         self.media_list.currentRowChanged.connect(self._on_row_changed)
         root.addWidget(self.media_list)
 
         # Area scrollabile anteprima ad alta risoluzione
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setMinimumHeight(140)
         self.scroll.setStyleSheet("background: #0F172A; border: 1px solid #CBD5E1; border-radius: 8px;")
         self.image_label = QLabel("Nessuna foto acquisita.")
+        self.image_label.setMinimumSize(1, 1)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setStyleSheet("color: #94A3B8; padding: 16px;")
+        self.image_label.setStyleSheet("color: #94A3B8; padding: 12px;")
         self.scroll.setWidget(self.image_label)
         root.addWidget(self.scroll, 1)
 

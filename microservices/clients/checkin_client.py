@@ -189,6 +189,41 @@ class CheckinServiceClient(BaseServiceClient):
         res = self._http().get(f"/api/v1/checkin/sessions/{session_id}", timeout=30.0)
         return dict(res.get("session") or {})
 
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        """Elimina definitivamente una singola sessione check-in e le sue foto dal Server (`delete_session`).
+
+        Args:
+            session_id (str): UUID della sessione da eliminare.
+
+        Returns:
+            dict[str, Any]: Riepilogo `deleted`, `deleted_files` e `freed_bytes`.
+        """
+        return self._http().delete(f"/api/v1/checkin/sessions/{session_id}", timeout=30.0)
+
+    def purge_sessions(
+        self,
+        *,
+        session_ids: Optional[list[str]] = None,
+        only_synced: bool = False,
+        delete_all: bool = False,
+    ) -> dict[str, Any]:
+        """Elimina manualmente in blocco una o più sessioni check-in (e relative foto) sul Server (`purge_sessions`).
+
+        Args:
+            session_ids (Optional[list[str]]): Eventuali ID sessione specifici da eliminare.
+            only_synced (bool): Se `True`, elimina solo sessioni già inviate a TeamSystem.
+            delete_all (bool): Se `True`, elimina tutte le sessioni presenti per ripartire da zero.
+
+        Returns:
+            dict[str, Any]: Riepilogo `deleted_sessions`, `deleted_files` e `freed_bytes`.
+        """
+        body: dict[str, Any] = {
+            "session_ids": list(session_ids or []),
+            "only_synced": bool(only_synced),
+            "delete_all": bool(delete_all),
+        }
+        return self._http().post("/api/v1/checkin/sessions/purge", json=body, timeout=60.0)
+
     def add_guest_slot(self, session_id: str) -> dict[str, Any]:
         """Aggiunge uno slot ospite (`+ Aggiungi Ospite`) alla sessione indicata (`add_guest_slot`).
 

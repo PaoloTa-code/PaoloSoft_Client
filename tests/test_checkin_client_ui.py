@@ -470,3 +470,101 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         dlg.close()
         assert dlg._ocr_poll_timer.isActive() is False
         assert dlg._pull_poll_timer.isActive() is False
+
+
+def test_checkin_desktop_delete_purge_sessions_and_responsive_geometry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica il dimensionamento responsivo entro lo schermo disponibile e i pulsanti `Elimina Sessione` / `Svuota Coda` (`test_checkin_desktop_delete_purge_sessions_and_responsive_geometry`)."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QMessageBox
+
+    _ensure_qapp()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *_a, **_k: QMessageBox.StandardButton.Ok)
+
+    sessions_store: list[dict[str, Any]] = [
+        {
+            "id": "sess-a",
+            "room_number": "101",
+            "room_type_label": "DOUBLE",
+            "arrival_date": "2026-12-02",
+            "departure_date": "2026-12-04",
+            "main_guest_name": "ROSSI MARIO",
+            "status": "DRAFT",
+            "guarantee_media": [],
+            "active_media_count": 1,
+            "active_media_bytes": 50000,
+            "guests": [{"id": "g-a", "slot_index": 1, "guest_type": "SINGLE_GUEST", "ocr_status": "READY", "data": {}, "media": []}],
+        },
+        {
+            "id": "sess-b",
+            "room_number": "102",
+            "room_type_label": "SINGLE",
+            "arrival_date": "2026-12-02",
+            "departure_date": "2026-12-03",
+            "main_guest_name": "BIANCHI LUCA",
+            "status": "DRAFT",
+            "guarantee_media": [],
+            "active_media_count": 0,
+            "active_media_bytes": 0,
+            "guests": [{"id": "g-b", "slot_index": 1, "guest_type": "SINGLE_GUEST", "ocr_status": "PENDING", "data": {}, "media": []}],
+        },
+    ]
+    deleted_ids: list[str] = []
+    purge_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False, "vlm_model": "qwen3-vl:2b-instruct"})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "items": list(sessions_store)})
+        if p.startswith("/api/v1/checkin/sessions/") and request.method == "GET":
+            sid = p.rsplit("/", 1)[-1]
+            found = next((s for s in sessions_store if s["id"] == sid), None)
+            return httpx.Response(200, json={"ok": True, "session": found}) if found else httpx.Response(404)
+        if p.startswith("/api/v1/checkin/sessions/") and request.method == "DELETE":
+            sid = p.rsplit("/", 1)[-1]
+            deleted_ids.append(sid)
+            sessions_store[:] = [s for s in sessions_store if s["id"] != sid]
+            return httpx.Response(200, json={"ok": True, "session_id": sid, "deleted": True, "deleted_files": 1, "freed_bytes": 50000})
+        if p == "/api/v1/checkin/sessions/purge" and request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            purge_bodies.append(body)
+            cnt = len(sessions_store)
+            sessions_store.clear()
+            return httpx.Response(200, json={"ok": True, "deleted_sessions": cnt, "deleted_files": 0, "freed_bytes": 0})
+        return httpx.Response(404)
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            assert dlg.height() <= avail.height()
+            assert dlg.width() <= avail.width()
+        assert bool(dlg.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint)
+        assert dlg.queue_table.rowCount() == 2
+        assert dlg.btn_delete_session.isEnabled() is True
+        assert dlg.btn_purge_sessions.isEnabled() is True
+
+        # Elimina la prima sessione selezionata
+        dlg.btn_delete_session.click()
+        assert deleted_ids == ["sess-a"]
+        assert dlg.queue_table.rowCount() == 1
+
+        # Svuota il resto della coda
+        dlg.btn_purge_sessions.click()
+        assert purge_bodies and purge_bodies[0].get("delete_all") is True
+        assert dlg.queue_table.rowCount() == 0
+        assert dlg.btn_delete_session.isEnabled() is False
+        assert dlg.btn_purge_sessions.isEnabled() is False
+    finally:
+        dlg.close()

@@ -494,6 +494,36 @@ class CheckinServicePort(Protocol):
         """
         ...
 
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        """Elimina definitivamente una sessione check-in e tutte le sue foto dal Server (`delete_session`).
+
+        Args:
+            session_id (str): UUID sessione.
+
+        Returns:
+            dict[str, Any]: Riepilogo eliminazione.
+        """
+        ...
+
+    def purge_sessions(
+        self,
+        *,
+        session_ids: Optional[list[str]] = None,
+        only_synced: bool = False,
+        delete_all: bool = False,
+    ) -> dict[str, Any]:
+        """Elimina manualmente in blocco sessioni check-in e relative foto dal Server (`purge_sessions`).
+
+        Args:
+            session_ids (Optional[list[str]]): Eventuali UUID sessione specifici.
+            only_synced (bool): Solo sessioni già sincronizzate su TeamSystem.
+            delete_all (bool): Elimina tutte le sessioni check-in salvate.
+
+        Returns:
+            dict[str, Any]: Riepilogo sessioni e file eliminati.
+        """
+        ...
+
     def add_guest_slot(self, session_id: str) -> dict[str, Any]:
         """Aggiunge uno slot ospite alla sessione (`add_guest_slot`).
 

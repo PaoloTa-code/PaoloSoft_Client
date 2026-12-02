@@ -5,6 +5,7 @@ from datetime import date
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QDate, Qt, QTimer
+from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,6 +24,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -65,8 +67,13 @@ _FALLBACK_DOC_TYPES: list[dict[str, Any]] = [
 
 _DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
     {
+        "id": "qwen3-vl:2b-instruct",
+        "label": "Qwen 3 VL 2B Instruct — Ultra-veloce, diretto (~1.9 GB · GPU 4 GB / Dev)",
+        "vram_hint": "~1.9 GB VRAM",
+    },
+    {
         "id": "qwen3-vl:2b",
-        "label": "Qwen 3 VL 2B — Ultra-veloce (~1.9 GB · GPU 4 GB / Dev)",
+        "label": "Qwen 3 VL 2B — Leggero (~1.9 GB · GPU 4 GB / Dev)",
         "vram_hint": "~1.9 GB VRAM",
     },
     {
@@ -75,8 +82,8 @@ _DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
         "vram_hint": "~3.2 GB VRAM",
     },
     {
-        "id": "qwen3-vl:4b",
-        "label": "Qwen 3 VL 4B — Bilanciato (~3.3 GB · GPU 6-8 GB)",
+        "id": "qwen3-vl:4b-instruct",
+        "label": "Qwen 3 VL 4B Instruct — Bilanciato, diretto (~3.3 GB · GPU 6-8 GB)",
         "vram_hint": "~3.3 GB VRAM",
     },
     {
@@ -318,8 +325,8 @@ class GuestSlotEditorWidget(QWidget):
         self.btn_extract_ai: Optional[QPushButton] = None
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
-        outer.setSpacing(6)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(4)
 
         # Header stato OCR + retry classico + estrazione opzionale AI + toggle minore
         status_row = QHBoxLayout()
@@ -390,6 +397,17 @@ class GuestSlotEditorWidget(QWidget):
         self.ocr_progress_frame.setVisible(ocr_st == "PROCESSING")
         outer.addWidget(self.ocr_progress_frame)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setMinimumHeight(140)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        content = QWidget()
+        self._form_content = content
+        form = QFormLayout(content)
+        form.setContentsMargins(2, 2, 6, 4)
+        form.setSpacing(5)
+
         warnings = list(guest.get("warnings") or [])
         if guest.get("ocr_error"):
             warnings.insert(0, f"Errore OCR: {guest['ocr_error']}")
@@ -399,17 +417,9 @@ class GuestSlotEditorWidget(QWidget):
             warn_bg = "#FEE2E2" if ocr_st == "FAILED" else "#FEF3C7"
             warn_fg = "#991B1B" if ocr_st == "FAILED" else "#92400E"
             warn_lbl.setStyleSheet(
-                f"padding: 7px 9px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; font-size: 12px;"
+                f"padding: 6px 8px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; font-size: 11.5px;"
             )
-            outer.addWidget(warn_lbl)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        self._form_content = content
-        form = QFormLayout(content)
-        form.setSpacing(7)
+            form.addRow(warn_lbl)
 
         conf = guest.get("field_confidence") if isinstance(guest.get("field_confidence"), dict) else {}
 
@@ -945,6 +955,8 @@ class CheckinDesktopDialog(QDialog):
         _pull_poll_timer (QTimer): Timer di polling live (1.5s) durante il download di un modello Ollama.
         classic_ocr_label (QLabel): Pillola di stato del motore OCR classico (default, senza LLM).
         timeout_spin (QSpinBox): Selettore timeout OCR modificabile live dalla toolbar AI.
+        btn_delete_session (QPushButton): Pulsante per eliminare definitivamente la sessione selezionata e le sue foto.
+        btn_purge_sessions (QPushButton): Pulsante per svuotare la coda di sessioni e ripartire da zero.
     """
 
     def __init__(
@@ -984,14 +996,20 @@ class CheckinDesktopDialog(QDialog):
         self._pull_poll_timer.timeout.connect(self._poll_model_pull_status)
 
         self.setWindowTitle("PaoloSoft — Check-in da Smartphone (Coda & Revisione)")
-        self.resize(1340, 820)
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(8, 6, 8, 6)
+        root.setSpacing(6)
 
         # Barra superiore filtri e azioni
         top = QHBoxLayout()
+        top.setSpacing(6)
         top.addWidget(QLabel("Filtro stato:"))
         self.filter_status_cb = QComboBox()
         self.filter_status_cb.addItem("Tutte le sessioni", "")
@@ -1013,7 +1031,7 @@ class CheckinDesktopDialog(QDialog):
         top.addStretch()
 
         btn_pair = QPushButton("Associa Smartphone (QR)")
-        btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 6px 12px;")
+        btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 5px 10px;")
         btn_pair.clicked.connect(self.open_pairing_dialog)
         top.addWidget(btn_pair)
 
@@ -1028,19 +1046,19 @@ class CheckinDesktopDialog(QDialog):
             "QFrame { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; }"
         )
         ai_bar = QHBoxLayout(ai_bar_frame)
-        ai_bar.setContentsMargins(10, 6, 10, 6)
-        ai_bar.setSpacing(8)
+        ai_bar.setContentsMargins(8, 4, 8, 4)
+        ai_bar.setSpacing(6)
 
         self.classic_ocr_label = QLabel("OCR Classico: Pronto")
         self.classic_ocr_label.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
+            "padding: 3px 9px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
         )
         self.classic_ocr_label.setToolTip("Motore OCR classico su CPU eseguito di default ad ogni scansione (zero LLM).")
         ai_bar.addWidget(self.classic_ocr_label)
 
         self.gpu_status_label = QLabel("AI GPU: ...")
         self.gpu_status_label.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
+            "padding: 3px 9px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
         )
         ai_bar.addWidget(self.gpu_status_label)
 
@@ -1049,7 +1067,7 @@ class CheckinDesktopDialog(QDialog):
         ai_bar.addWidget(model_lbl)
 
         self.model_combo = QComboBox()
-        self.model_combo.setMinimumWidth(290)
+        self.model_combo.setMinimumWidth(210)
         self.model_combo.currentIndexChanged.connect(self._update_apply_model_button)
         ai_bar.addWidget(self.model_combo)
 
@@ -1073,13 +1091,13 @@ class CheckinDesktopDialog(QDialog):
 
         self.model_pull_bar = QProgressBar()
         self.model_pull_bar.setRange(0, 100)
-        self.model_pull_bar.setFixedWidth(150)
-        self.model_pull_bar.setFixedHeight(18)
+        self.model_pull_bar.setFixedWidth(130)
+        self.model_pull_bar.setFixedHeight(16)
         self.model_pull_bar.setVisible(False)
         ai_bar.addWidget(self.model_pull_bar)
 
         self.model_pull_lbl = QLabel("")
-        self.model_pull_lbl.setStyleSheet("border: none; color: #1E40AF; font-size: 12px; font-weight: 600;")
+        self.model_pull_lbl.setStyleSheet("border: none; color: #1E40AF; font-size: 11.5px; font-weight: 600;")
         self.model_pull_lbl.setVisible(False)
         ai_bar.addWidget(self.model_pull_lbl)
 
@@ -1093,6 +1111,7 @@ class CheckinDesktopDialog(QDialog):
         left_w = QWidget()
         left_l = QVBoxLayout(left_w)
         left_l.setContentsMargins(0, 0, 0, 0)
+        left_l.setSpacing(5)
         left_l.addWidget(QLabel("<b>Coda Check-in Mobile</b>"))
         self.queue_table = QTableWidget(0, 5)
         self.queue_table.setHorizontalHeaderLabels(["Camera", "Prenotante", "Stato", "Ospiti", "Foto"])
@@ -1102,21 +1121,51 @@ class CheckinDesktopDialog(QDialog):
         self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
         left_l.addWidget(self.queue_table, 1)
+
+        queue_actions = QHBoxLayout()
+        queue_actions.setSpacing(6)
+        self.btn_delete_session = QPushButton("Elimina Sessione")
+        self.btn_delete_session.setEnabled(False)
+        self.btn_delete_session.setToolTip(
+            "Elimina definitivamente la sessione selezionata e tutte le relative foto per ricominciare daccapo."
+        )
+        self.btn_delete_session.setStyleSheet(
+            "QPushButton { background: #FFF5F5; color: #B91C1C; border: 1px solid #FECACA; font-weight: 700; padding: 5px 10px; border-radius: 6px; }"
+            "QPushButton:disabled { background: #F8FAFC; color: #94A3B8; border-color: #E2E8F0; }"
+        )
+        self.btn_delete_session.clicked.connect(self._delete_selected_session)
+        queue_actions.addWidget(self.btn_delete_session)
+
+        self.btn_purge_sessions = QPushButton("Svuota Coda")
+        self.btn_purge_sessions.setEnabled(False)
+        self.btn_purge_sessions.setToolTip(
+            "Elimina tutte le sessioni visualizzate (e relative foto) dal Server per ripartire da zero."
+        )
+        self.btn_purge_sessions.setStyleSheet(
+            "QPushButton { background: #FFFFFF; color: #991B1B; border: 1px solid #FCA5A5; font-weight: 600; padding: 5px 10px; border-radius: 6px; }"
+            "QPushButton:disabled { background: #F8FAFC; color: #94A3B8; border-color: #E2E8F0; }"
+        )
+        self.btn_purge_sessions.clicked.connect(self._purge_visible_or_all_sessions)
+        queue_actions.addWidget(self.btn_purge_sessions)
+        queue_actions.addStretch()
+        left_l.addLayout(queue_actions)
         splitter.addWidget(left_w)
 
         # Colonna 2: Editor Revisione Ospiti
         center_w = QWidget()
         center_l = QVBoxLayout(center_w)
         center_l.setContentsMargins(4, 0, 4, 0)
+        center_l.setSpacing(5)
 
         self.session_header_lbl = QLabel("Seleziona una camera dalla coda a sinistra.")
         self.session_header_lbl.setStyleSheet(
-            "padding: 8px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #CBD5E1; font-weight: 700;"
+            "padding: 5px 8px; border-radius: 6px; background: #F8FAFC; border: 1px solid #CBD5E1; font-weight: 700; font-size: 12px;"
         )
         self.session_header_lbl.setWordWrap(True)
         center_l.addWidget(self.session_header_lbl)
 
         slot_tools = QHBoxLayout()
+        slot_tools.setSpacing(6)
         self.btn_add_slot = QPushButton("+ Aggiungi Ospite")
         self.btn_add_slot.setEnabled(False)
         self.btn_add_slot.clicked.connect(self._add_guest_slot)
@@ -1137,6 +1186,7 @@ class CheckinDesktopDialog(QDialog):
         center_l.addWidget(self.guest_tabs, 1)
 
         pms_bar = QHBoxLayout()
+        pms_bar.setSpacing(6)
         self.upload_guarantee_cb = QCheckBox("Carica foto garanzia in Allegati TeamSystem")
         self.upload_guarantee_cb.setChecked(True)
         pms_bar.addWidget(self.upload_guarantee_cb)
@@ -1145,7 +1195,7 @@ class CheckinDesktopDialog(QDialog):
         self.btn_submit_pms = QPushButton("Invia a TeamSystem (Alloggi + Allegati)")
         self.btn_submit_pms.setEnabled(False)
         self.btn_submit_pms.setStyleSheet(
-            "background: #15803D; color: #FFFFFF; font-weight: 700; padding: 8px 16px; border-radius: 6px;"
+            "background: #15803D; color: #FFFFFF; font-weight: 700; padding: 6px 14px; border-radius: 6px;"
         )
         self.btn_submit_pms.clicked.connect(self._submit_current_session_to_pms)
         pms_bar.addWidget(self.btn_submit_pms)
@@ -1156,6 +1206,7 @@ class CheckinDesktopDialog(QDialog):
         right_w = QWidget()
         right_l = QVBoxLayout(right_w)
         right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.setSpacing(5)
         right_l.addWidget(QLabel("<b>Foto Acquisite (Documenti & Garanzia)</b>"))
         self.photo_viewer = CheckinPhotoViewerWidget(
             client=self._client,
@@ -1164,11 +1215,45 @@ class CheckinDesktopDialog(QDialog):
         right_l.addWidget(self.photo_viewer, 1)
         splitter.addWidget(right_w)
 
-        splitter.setSizes([340, 560, 420])
+        splitter.setSizes([310, 540, 390])
         root.addWidget(splitter, 1)
+
+        self._apply_responsive_window_geometry(parent)
 
         if autoload:
             self.refresh_all()
+
+    def _apply_responsive_window_geometry(self, parent: Optional[QWidget] = None) -> None:
+        """Adatta dimensioni e posizione della finestra all'area schermo disponibile evitando il taglio dei pulsanti in basso (`_apply_responsive_window_geometry`).
+
+        Args:
+            parent (Optional[QWidget]): Eventuale finestra genitore da cui rilevare il monitor attivo.
+        """
+        screen = None
+        if parent is not None:
+            try:
+                screen = parent.screen()
+            except Exception:
+                screen = None
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
+
+        if screen is not None:
+            avail = screen.availableGeometry()
+            max_w = max(720, avail.width() - 36)
+            max_h = max(460, avail.height() - 48)
+            target_w = min(1280, max_w)
+            target_h = min(720, max_h)
+            min_w = min(820, max_w)
+            min_h = min(460, max_h)
+            self.setMinimumSize(min_w, min_h)
+            self.resize(target_w, target_h)
+            x = avail.x() + max(0, (avail.width() - target_w) // 2)
+            y = avail.y() + max(0, (avail.height() - target_h) // 2)
+            self.move(x, y)
+        else:
+            self.setMinimumSize(820, 480)
+            self.resize(1240, 700)
 
     def refresh_all(self) -> None:
         """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni (`refresh_all`)."""
@@ -1537,6 +1622,8 @@ class CheckinDesktopDialog(QDialog):
                 row_to_select = idx
         self.queue_table.blockSignals(False)
 
+        self.btn_purge_sessions.setEnabled(bool(self._sessions))
+
         if row_to_select >= 0:
             self.queue_table.selectRow(row_to_select)
             self._load_session_into_editor(self._sessions[row_to_select])
@@ -1572,6 +1659,7 @@ class CheckinDesktopDialog(QDialog):
         self.btn_save_slot.setEnabled(False)
         self.btn_submit_pms.setEnabled(False)
         self.upload_guarantee_cb.setEnabled(False)
+        self.btn_delete_session.setEnabled(False)
         self.photo_viewer.set_media_items([])
 
     def _load_session_into_editor(self, sess: dict[str, Any]) -> None:
@@ -1638,7 +1726,10 @@ class CheckinDesktopDialog(QDialog):
             self.btn_save_slot.setEnabled(False)
             self.btn_submit_pms.setEnabled(False)
             self.upload_guarantee_cb.setEnabled(False)
+            self.btn_delete_session.setEnabled(False)
             return
+
+        self.btn_delete_session.setEnabled(True)
 
         guests = list(self._current_session.get("guests") or [])
         any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
@@ -1943,3 +2034,75 @@ class CheckinDesktopDialog(QDialog):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.photo_viewer.clear_cache()
             self.refresh_sessions()
+
+    def _delete_selected_session(self) -> None:
+        """Elimina definitivamente la sessione check-in attualmente selezionata (e relative foto) previa conferma (`_delete_selected_session`)."""
+        if not self._current_session:
+            return
+        sid = str(self._current_session.get("id") or "").strip()
+        if not sid:
+            return
+        room_lbl = str(self._current_session.get("room_number") or "N/A")
+        guest_lbl = str(self._current_session.get("main_guest_name") or "").strip()
+        media_cnt = int(self._current_session.get("active_media_count") or 0)
+        desc = f"Camera {room_lbl}" + (f" ({guest_lbl})" if guest_lbl else "")
+        ans = QMessageBox.question(
+            self,
+            "Elimina sessione check-in",
+            f"Vuoi eliminare definitivamente la sessione di {desc} "
+            f"(incluse {media_cnt} foto salvate sul Server) per ricominciare daccapo?\n\n"
+            "Eventuali dati già inviati a TeamSystem non verranno modificati.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._ocr_poll_timer.stop()
+            self._client.delete_session(sid)
+            self.photo_viewer.clear_cache()
+            self._current_session = None
+            self.refresh_sessions()
+        except Exception as exc:
+            self._show_checkin_api_warning("Errore eliminazione sessione", exc)
+
+    def _purge_visible_or_all_sessions(self) -> None:
+        """Elimina tutte le sessioni visualizzate (o l'intera coda) e le relative foto per ripartire da zero (`_purge_visible_or_all_sessions`)."""
+        if not self._sessions:
+            return
+        is_filtered = bool(str(self.filter_status_cb.currentData() or "")) or self.only_media_cb.isChecked()
+        count = len(self._sessions)
+        scope_desc = (
+            f"le {count} sessioni attualmente filtrate"
+            if is_filtered
+            else f"TUTTE le {count} sessioni in coda"
+        )
+        ans = QMessageBox.question(
+            self,
+            "Svuota coda check-in",
+            f"Vuoi eliminare definitivamente {scope_desc} e tutte le relative foto dal Server "
+            "per ricominciare daccapo?\n\n"
+            "L'operazione non può essere annullata (i dati già salvati su TeamSystem restano intatti).",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._ocr_poll_timer.stop()
+            if is_filtered:
+                res = self._client.purge_sessions(session_ids=[str(s["id"]) for s in self._sessions if s.get("id")])
+            else:
+                res = self._client.purge_sessions(delete_all=True)
+            self.photo_viewer.clear_cache()
+            self._current_session = None
+            self.refresh_sessions()
+            QMessageBox.information(
+                self,
+                "Coda svuotata",
+                f"Eliminate {res.get('deleted_sessions', 0)} sessioni e "
+                f"{res.get('deleted_files', 0)} foto "
+                f"({_format_bytes_mb(int(res.get('freed_bytes') or 0))}).",
+            )
+        except Exception as exc:
+            self._show_checkin_api_warning("Errore svuotamento coda", exc)
