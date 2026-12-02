@@ -188,7 +188,12 @@ class SmartphonePairingDialog(QDialog):
                     "padding: 8px 10px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600;"
                 )
         except Exception as exc:
-            self.status_label.setText(f"Server PaoloSoft non raggiungibile: {exc}")
+            if getattr(exc, "status_code", None) == 404:
+                self.status_label.setText(
+                    "Modulo Check-in non attivo sul Server in esecuzione (HTTP 404): riavvia o aggiorna PaoloSoft Server."
+                )
+            else:
+                self.status_label.setText(f"Server PaoloSoft non raggiungibile: {exc}")
             self.status_label.setStyleSheet(
                 "padding: 8px 10px; border-radius: 8px; background: #FEE2E2; color: #991B1B; font-weight: 600;"
             )
@@ -210,7 +215,14 @@ class SmartphonePairingDialog(QDialog):
             self._countdown_timer.start()
         except Exception as exc:
             self._countdown_timer.stop()
-            self.qr_label.setText(f"Errore generazione QR:\n{exc}")
+            if getattr(exc, "status_code", None) == 404:
+                self.qr_label.setText(
+                    "Il Server connesso non espone ancora le rotte Check-in (HTTP 404).\n"
+                    "Riavvia o aggiorna PaoloSoft Server ('Aggiorna-Server.bat' / 'Avvia-Server.bat').\n\n"
+                    f"{exc}"
+                )
+            else:
+                self.qr_label.setText(f"Errore generazione QR:\n{exc}")
             self.code_label.setText("ERRORE")
 
     def _on_tick(self) -> None:

@@ -235,3 +235,40 @@ def test_checkin_service_client_and_desktop_dialogs_pure_http() -> None:
     assert "/api/v1/checkin/pair/code" in paths
     assert "/api/v1/checkin/sessions/sess-1/guests/1" in paths
     assert "/api/v1/checkin/media/med-doc-1" in paths
+
+
+def test_checkin_dialogs_show_restart_hint_on_server_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica che un `HTTP 404` sulle rotte check-in (Server non ancora riavviato) mostri una diagnosi chiara."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    _ensure_qapp()
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda _parent, title, text, *_a, **_k: warnings.append((str(title), str(text))) or QMessageBox.StandardButton.Ok,
+    )
+
+    transport = httpx.MockTransport(lambda _req: httpx.Response(404, json={"detail": "Not Found"}))
+    reg = ServiceClientRegistry(transports={"core_api": transport}, unified_base_url="http://test.local", api_token="tok")
+    cli = reg.checkin
+
+    pair_dlg = SmartphonePairingDialog(client=cli)
+    try:
+        assert "HTTP 404" in pair_dlg.status_label.text()
+        assert "riavvia" in pair_dlg.status_label.text().lower()
+        assert "HTTP 404" in pair_dlg.qr_label.text()
+    finally:
+        pair_dlg._countdown_timer.stop()
+        pair_dlg.close()
+
+    desk_dlg = CheckinDesktopDialog(client=cli)
+    try:
+        assert "riavviare" in desk_dlg.gpu_status_label.text().lower()
+        assert warnings
+        title, msg = warnings[0]
+        assert "Modulo Check-in non attivo" in title
+        assert "Avvia-Server.bat" in msg
+        assert "http_client.py:" in msg
+    finally:
+        desk_dlg.close()

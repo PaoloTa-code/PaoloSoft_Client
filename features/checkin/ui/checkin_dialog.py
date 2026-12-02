@@ -936,6 +936,18 @@ class CheckinDesktopDialog(QDialog):
         self._load_lookups()
         self.refresh_sessions()
 
+    @staticmethod
+    def _is_missing_checkin_endpoint_error(exc: Exception) -> bool:
+        """Verifica se l'eccezione HTTP indica che il Server in esecuzione non espone ancora le API Check-in (`_is_missing_checkin_endpoint_error`).
+
+        Args:
+            exc (Exception): Eccezione catturata da `CheckinServiceClient`.
+
+        Returns:
+            bool: `True` se il Server ha risposto `HTTP 404` sulle rotte `/api/v1/checkin/*`.
+        """
+        return getattr(exc, "status_code", None) == 404
+
     def _load_status(self) -> None:
         """Aggiorna il badge di stato del motore Ollama GPU sul Server (`_load_status`)."""
         try:
@@ -950,8 +962,11 @@ class CheckinDesktopDialog(QDialog):
                 self.gpu_status_label.setStyleSheet(
                     "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
                 )
-        except Exception:
-            self.gpu_status_label.setText("Server non raggiungibile")
+        except Exception as exc:
+            if self._is_missing_checkin_endpoint_error(exc):
+                self.gpu_status_label.setText("Server da riavviare (modulo Check-in non attivo)")
+            else:
+                self.gpu_status_label.setText("Server non raggiungibile")
             self.gpu_status_label.setStyleSheet(
                 "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700;"
             )
@@ -983,7 +998,18 @@ class CheckinDesktopDialog(QDialog):
                 limit=200,
             )
         except Exception as exc:
-            QMessageBox.warning(self, "Errore caricamento coda", f"Impossibile caricare le sessioni:\n{exc}")
+            if self._is_missing_checkin_endpoint_error(exc):
+                QMessageBox.warning(
+                    self,
+                    "Modulo Check-in non attivo sul Server",
+                    "Il Server PaoloSoft attualmente in esecuzione non ha ancora caricato gli endpoint "
+                    "del Check-in da Smartphone (HTTP 404).\n\n"
+                    "Aggiorna o riavvia il Server (es. 'Ferma-Server.bat' + 'Avvia-Server.bat' oppure "
+                    "'Aggiorna-Server.bat') e riprova.\n\n"
+                    f"Dettaglio tecnico:\n{exc}",
+                )
+            else:
+                QMessageBox.warning(self, "Errore caricamento coda", f"Impossibile caricare le sessioni:\n{exc}")
             return
 
         self.queue_table.blockSignals(True)
