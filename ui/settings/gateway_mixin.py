@@ -20,8 +20,10 @@ from PyQt6.QtWidgets import (
 )
 from api_sdk.client_config import is_http_thin_client
 from core.config import is_local_service_url
+from core.exceptions import ConfigurationFormatError
 from core.paths import resource_path
 from microservices.clients.payments_client import PaymentsServiceClient
+from ui.settings.headers_editor import BrowserHeadersEditorWidget
 from ui.shell.async_runner import BackgroundTask
 
 
@@ -119,6 +121,10 @@ class SettingsGatewayMixin:
 
         layout.addWidget(defaults_group)
 
+        # 2b. Custom Playwright / API Request Headers Group
+        self.teya_headers_editor = BrowserHeadersEditorWidget("Teya Business", parent=container)
+        layout.addWidget(self.teya_headers_editor)
+
         # 3. Actions & Status
         from ui.button_styles import apply_button_style
 
@@ -181,6 +187,8 @@ class SettingsGatewayMixin:
             if idx >= 0:
                 self.teya_default_target_combo.setCurrentIndex(idx)
             self.teya_default_enabled_cb.setChecked(bool(cfg.get("payment_link_enabled_by_default", False)))
+            if hasattr(self, "teya_headers_editor"):
+                self.teya_headers_editor.set_headers(cfg.get("teya_request_headers") or {})
             return
         except Exception as exc:
             import logging
@@ -219,12 +227,32 @@ class SettingsGatewayMixin:
                 if idx >= 0:
                     self.teya_default_target_combo.setCurrentIndex(idx)
                 self.teya_default_enabled_cb.setChecked(bool(getattr(settings, "payment_link_enabled_by_default", False)))
+            if hasattr(self, "teya_headers_editor"):
+                from services.browser_headers_store import get_provider_request_headers
+
+                self.teya_headers_editor.set_headers(get_provider_request_headers("teya"))
         finally:
             session.close()
 
     def save_payment_gateway_settings(self):
         """Salva in modo persistente pagamento gateway di pagamento impostazioni (`save_payment_gateway_settings`) di `SettingsGatewayMixin`.
         """
+        custom_headers: Optional[dict[str, str]] = None
+        if hasattr(self, "teya_headers_editor"):
+            try:
+                custom_headers = self.teya_headers_editor.validate_and_get_headers()
+            except ConfigurationFormatError as exc:
+                self.gw_status_lbl.setText(
+                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc))
+                )
+                self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+                QMessageBox.warning(
+                    self,
+                    self.tr("Header HTTP Teya non validi"),
+                    str(exc),
+                )
+                return
+
         client = PaymentsServiceClient()
         try:
             client.save_config(
@@ -238,6 +266,7 @@ class SettingsGatewayMixin:
                 ),
                 payment_link_default_target=self.teya_default_target_combo.currentData() or "total",
                 payment_link_enabled_by_default=self.teya_default_enabled_cb.isChecked(),
+                teya_request_headers=custom_headers,
             )
             if self.teya_password_input.text():
                 self._has_saved_teya_password = True
@@ -275,6 +304,23 @@ class SettingsGatewayMixin:
             )
             return
 
+        preview_headers: Optional[dict[str, str]] = None
+        if hasattr(self, "teya_headers_editor"):
+            try:
+                preview_headers = self.teya_headers_editor.validate_and_get_headers()
+            except ConfigurationFormatError as exc:
+                self.gw_status_lbl.setText(
+                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc))
+                )
+                self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+                QMessageBox.warning(
+                    self,
+                    self.tr("Header HTTP Teya non validi"),
+                    str(exc),
+                )
+                return
+        self._last_teya_preview_headers = preview_headers
+
         self.gw_status_lbl.setText(self.tr("⏳ Verifica accesso a Teya in corso..."))
         self.gw_status_lbl.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 11px;")
         self.test_teya_btn.setEnabled(False)
@@ -288,6 +334,7 @@ class SettingsGatewayMixin:
                 username=user,
                 password=pwd or None,
                 provider_id=prov_id,
+                request_headers=preview_headers,
             )
             self._on_teya_verify_finished(ok, msg)
             return
@@ -300,6 +347,7 @@ class SettingsGatewayMixin:
                 username=user,
                 password=pwd or None,
                 provider_id=prov_id,
+                request_headers=preview_headers,
             ),
             error_fallback=lambda exc: (False, str(exc)),
             parent=self,
@@ -340,6 +388,9 @@ class SettingsGatewayMixin:
                 if reply == QMessageBox.StandardButton.Yes:
                     from ui.payments.teya_auth_dialog import TeyaAuthDialog
 
-                    TeyaAuthDialog(parent=self).exec()
+                    TeyaAuthDialog(
+                        request_headers=getattr(self, "_last_teya_preview_headers", None),
+                        parent=self,
+                    ).exec()
                 return
             QMessageBox.warning(self, self.tr("Verifica Connessione Teya"), msg)

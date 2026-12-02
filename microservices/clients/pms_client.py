@@ -297,6 +297,7 @@ class PmsServiceClient(BaseServiceClient):
         headless: Optional[bool] = True,
         unattended: bool = False,
         config: Optional[Any] = None,
+        request_headers: Optional[dict[str, str]] = None,
         progress_cb: Optional[PmsProgressCallback] = None,
     ) -> tuple[bool, str]:
         """Verifica e valida sessione (`verify_session`) di `PmsServiceClient`.
@@ -305,22 +306,36 @@ class PmsServiceClient(BaseServiceClient):
             headless (Optional[bool]): Se `True`, esegue il browser Chromium in modalità invisibile (headless).
             unattended (bool): Se `True`, opera in modalità non presidiata (schedulata) senza aprire finestre interattive su sfida CAPTCHA/2FA.
             config (Optional[Any]): Oggetto di configurazione del servizio (Email, PMS, Teya o App).
+            request_headers (Optional[dict[str, str]]): Eventuali header HTTP personalizzati in anteprima da usare durante la verifica.
             progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per notificare l'avanzamento dell'operazione.
 
         Returns:
             tuple[bool, str]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
         """
         try:
-            payload = None
-            if config is not None:
+            payload: Optional[dict[str, Any]] = None
+            eff_headers = request_headers
+            if eff_headers is None and config is not None:
+                cfg_hdrs = getattr(config, "request_headers_dict", None)
+                if cfg_hdrs is None:
+                    raw_hdrs = getattr(config, "request_headers", None)
+                    if isinstance(raw_hdrs, dict):
+                        cfg_hdrs = raw_hdrs
+                    elif isinstance(raw_hdrs, (list, tuple)) and raw_hdrs:
+                        cfg_hdrs = dict(raw_hdrs)
+                if isinstance(cfg_hdrs, dict):
+                    eff_headers = dict(cfg_hdrs)
+            if config is not None or eff_headers is not None:
                 payload = {
-                    "provider": getattr(config, "provider", None),
-                    "login_url": getattr(config, "login_url", None),
-                    "username": getattr(config, "username", None),
-                    "password": getattr(config, "password", None) or None,
-                    "headless": getattr(config, "headless", headless),
+                    "provider": getattr(config, "provider", None) if config is not None else None,
+                    "login_url": getattr(config, "login_url", None) if config is not None else None,
+                    "username": getattr(config, "username", None) if config is not None else None,
+                    "password": (getattr(config, "password", None) or None) if config is not None else None,
+                    "headless": getattr(config, "headless", headless) if config is not None else headless,
                     "unattended": bool(unattended),
                 }
+                if eff_headers is not None:
+                    payload["request_headers"] = dict(eff_headers)
             params: dict[str, Any] = {}
             if headless is not None:
                 params["headless"] = headless
@@ -337,6 +352,25 @@ class PmsServiceClient(BaseServiceClient):
             return bool(res.get("ok")), str(res.get("message") or "")
         except ServiceClientError as exc:
             return False, str(exc)
+
+    def get_request_headers(self) -> dict[str, Any]:
+        """Recupera dal Server gli header HTTP personalizzati di TeamSystem PMS (`get_request_headers`) di `PmsServiceClient`.
+
+        Returns:
+            dict[str, Any]: Risposta strutturata con `headers`, `fingerprint`, `count` e `headers_changed_since_session`.
+        """
+        return self._http().get("/api/v1/pms/headers")
+
+    def save_request_headers(self, headers: dict[str, str]) -> dict[str, Any]:
+        """Salva sul Server gli header HTTP personalizzati di TeamSystem PMS (`save_request_headers`) di `PmsServiceClient`.
+
+        Args:
+            headers (dict[str, str]): Mappa chiave-valore degli header HTTP personalizzati.
+
+        Returns:
+            dict[str, Any]: Risposta strutturata con gli header salvati e normalizzati.
+        """
+        return self._http().put("/api/v1/pms/headers", json={"headers": dict(headers or {})})
 
     def session_status(self) -> dict[str, Any]:
         """Esegue l'operazione di sessione stato (`session_status`) di `PmsServiceClient`.

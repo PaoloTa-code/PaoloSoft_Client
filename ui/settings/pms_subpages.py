@@ -25,6 +25,7 @@ from core.paths import resource_path
 from core.property_profile import DEFAULT_PROPERTY_PROFILE
 from services.contracts.pms import DEFAULT_OPTION_RELEASE_NOTE_TEMPLATE
 from .common import _get_supported_languages
+from .headers_editor import BrowserHeadersEditorWidget
 
 DEFAULT_TEAMSYSTEM_PMS_URL = DEFAULT_PROPERTY_PROFILE.default_pms_url
 
@@ -200,6 +201,9 @@ def build_pms_connection_page(owner: Any) -> QScrollArea:
     owner.pms_headless_cb.setChecked(True)
     pms_layout.addRow("", owner.pms_headless_cb)
     layout.addWidget(pms_group)
+
+    owner.pms_headers_editor = BrowserHeadersEditorWidget("TeamSystem PMS", parent=scroll)
+    layout.addWidget(owner.pms_headers_editor)
 
     verify_group = QGroupBox(owner.tr("Verifica & Stato Connessione"))
     verify_group.setStyleSheet("font-weight: bold;")

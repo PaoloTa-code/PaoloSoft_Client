@@ -1,6 +1,6 @@
 """Modulo `ui/settings/pms_mixin.py` dedicato a PMS TeamSystem mixin (del pannello Impostazioni dell'interfaccia PyQt6)."""
 from __future__ import annotations
-from core.exceptions import SettingsPortNotRegisteredError
+from core.exceptions import ConfigurationFormatError, SettingsPortNotRegisteredError
 
 import logging
 import sys
@@ -345,6 +345,8 @@ class SettingsPmsMixin:
             idx = self.pms_provider_combo.findData(provider_val)
             if idx >= 0:
                 self.pms_provider_combo.setCurrentIndex(idx)
+            if hasattr(self, "pms_headers_editor"):
+                self.pms_headers_editor.set_headers(getattr(settings, "pms_request_headers", None) or {})
 
             tpl = getattr(settings, "pms_reservation_note_template", None) or pms_port.preset_clean_2_lines
             self.pms_note_template_edit.setPlainText(tpl)
@@ -406,6 +408,8 @@ class SettingsPmsMixin:
             idx = self.pms_provider_combo.findData(cfg.provider)
             if idx >= 0:
                 self.pms_provider_combo.setCurrentIndex(idx)
+            if hasattr(self, "pms_headers_editor"):
+                self.pms_headers_editor.set_headers(cfg.request_headers_dict)
 
             tpl = cfg.reservation_note_template or pms_port.preset_clean_2_lines
             self.pms_note_template_edit.setPlainText(tpl)
@@ -599,6 +603,22 @@ class SettingsPmsMixin:
         """Salva in modo persistente PMS TeamSystem impostazioni (`save_pms_settings`) di `SettingsPmsMixin`.
         """
         raw_url = _normalize_pms_login_url(self.pms_url_input.text())
+        custom_headers: Optional[dict[str, str]] = None
+        if hasattr(self, "pms_headers_editor"):
+            try:
+                custom_headers = self.pms_headers_editor.validate_and_get_headers()
+            except ConfigurationFormatError as exc:
+                self._update_pms_status(
+                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc)),
+                    "color: #dc2626; font-weight: bold; font-size: 11px;",
+                )
+                QMessageBox.warning(
+                    self,
+                    self.tr("Header HTTP TeamSystem non validi"),
+                    str(exc),
+                )
+                return
+
         if is_http_thin_client():
             try:
                 settings = CatalogHttpCache.get_system_settings()
@@ -612,6 +632,8 @@ class SettingsPmsMixin:
                     "pms_cleaning_note_template": self.pms_cleaning_note_template_edit.text().strip(),
                     "pms_meal_note_template": self.pms_meal_note_template_edit.text().strip(),
                 }
+                if custom_headers is not None:
+                    payload["pms_request_headers"] = custom_headers
                 raw_pwd = self.pms_password_input.text()
                 if raw_pwd:
                     payload["pms_password"] = raw_pwd
@@ -700,6 +722,10 @@ class SettingsPmsMixin:
                     settings.set_localized("option_expired_whatsapp_text", lang_code, inputs["whatsapp_text"].toPlainText().strip())
 
             session.commit()
+            if custom_headers is not None:
+                from services.browser_headers_store import set_provider_request_headers
+
+                set_provider_request_headers("teamsystem", custom_headers)
             if hasattr(self, "run_save_hooks"):
                 self.run_save_hooks("pms")
             else:
@@ -779,12 +805,30 @@ class SettingsPmsMixin:
             )
             return
 
+        preview_headers: Optional[dict[str, str]] = None
+        if hasattr(self, "pms_headers_editor"):
+            try:
+                preview_headers = self.pms_headers_editor.validate_and_get_headers()
+            except ConfigurationFormatError as exc:
+                self._update_pms_status(
+                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc)),
+                    "color: #dc2626; font-weight: bold; font-size: 11px;",
+                )
+                QMessageBox.warning(
+                    self,
+                    self.tr("Header HTTP TeamSystem non validi"),
+                    str(exc),
+                )
+                return
+
         cfg = SimpleNamespace(
             provider=self.pms_provider_combo.currentData() or "teamsystem",
             login_url=url,
             username=user,
             password=pwd,
             headless=self.pms_headless_cb.isChecked(),
+            request_headers=tuple((preview_headers or {}).items()),
+            request_headers_dict=dict(preview_headers or {}),
         )
 
         self._update_pms_status(
@@ -796,9 +840,16 @@ class SettingsPmsMixin:
         if use_http:
             pms_client = PmsServiceClient()
             self._start_pms_verify_task(
-                lambda: pms_client.verify_session(headless=cfg.headless, config=cfg),
+                lambda: pms_client.verify_session(
+                    headless=cfg.headless,
+                    config=cfg,
+                    request_headers=preview_headers,
+                ),
                 lambda progress_cb: pms_client.verify_session(
-                    headless=cfg.headless, config=cfg, progress_cb=progress_cb
+                    headless=cfg.headless,
+                    config=cfg,
+                    request_headers=preview_headers,
+                    progress_cb=progress_cb,
                 ),
             )
             return

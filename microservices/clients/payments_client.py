@@ -71,6 +71,25 @@ class PaymentsServiceClient(BaseServiceClient):
             },
         )
 
+    def get_request_headers(self) -> dict[str, Any]:
+        """Recupera dal Server gli header HTTP personalizzati di Teya Business (`get_request_headers`) di `PaymentsServiceClient`.
+
+        Returns:
+            dict[str, Any]: Risposta strutturata con `headers`, `fingerprint`, `count` e `headers_changed_since_session`.
+        """
+        return self._http().get("/api/v1/payments/headers")
+
+    def save_request_headers(self, headers: dict[str, str]) -> dict[str, Any]:
+        """Salva sul Server gli header HTTP personalizzati di Teya Business (`save_request_headers`) di `PaymentsServiceClient`.
+
+        Args:
+            headers (dict[str, str]): Mappa chiave-valore degli header HTTP personalizzati.
+
+        Returns:
+            dict[str, Any]: Risposta strutturata con gli header salvati e normalizzati.
+        """
+        return self._http().put("/api/v1/payments/headers", json={"headers": dict(headers or {})})
+
     def verify_session(
         self,
         *,
@@ -81,6 +100,7 @@ class PaymentsServiceClient(BaseServiceClient):
         username: Optional[str] = None,
         password: Optional[str] = None,
         provider_id: Optional[str] = None,
+        request_headers: Optional[dict[str, str]] = None,
     ) -> tuple[bool, str]:
         """Verifica o rinnova silenziosamente la sessione del gateway pagamenti (`verify_session`) di `PaymentsServiceClient`.
 
@@ -92,13 +112,22 @@ class PaymentsServiceClient(BaseServiceClient):
             username (Optional[str]): Parametro relativo a nome utente (`username`).
             password (Optional[str]): Parametro relativo a password (`password`).
             provider_id (Optional[str]): Identificativo univoco relativo a provider (`provider_id`).
+            request_headers (Optional[dict[str, str]]): Eventuali header HTTP personalizzati in anteprima da usare durante la verifica.
 
         Returns:
             tuple[bool, str]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
         """
         try:
-            payload = None
-            if portal_url or username or password or provider_id or unattended or silent_only:
+            payload: Optional[dict[str, Any]] = None
+            if (
+                portal_url
+                or username
+                or password
+                or provider_id
+                or unattended
+                or silent_only
+                or request_headers is not None
+            ):
                 payload = {
                     "provider_id": provider_id,
                     "portal_url": portal_url,
@@ -108,6 +137,8 @@ class PaymentsServiceClient(BaseServiceClient):
                     "unattended": bool(unattended),
                     "silent_only": bool(silent_only),
                 }
+                if request_headers is not None:
+                    payload["request_headers"] = dict(request_headers)
             res = self._http().post(
                 "/api/v1/payments/session/verify",
                 params={
@@ -374,6 +405,7 @@ class PaymentsServiceClient(BaseServiceClient):
         teya_default_description_template: str = "",
         payment_link_default_target: str = "total",
         payment_link_enabled_by_default: bool = False,
+        teya_request_headers: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
         """Salva in modo persistente configurazione (`save_config`) di `PaymentsServiceClient`.
 
@@ -385,25 +417,26 @@ class PaymentsServiceClient(BaseServiceClient):
             teya_default_description_template (str): Parametro relativo a Teya Business predefinito descrizione modello (template) (`teya_default_description_template`).
             payment_link_default_target (str): Parametro relativo a pagamento link predefinito destinazione / target (`payment_link_default_target`).
             payment_link_enabled_by_default (bool): Parametro relativo a pagamento link abilitato per predefinito (`payment_link_enabled_by_default`).
+            teya_request_headers (Optional[dict[str, str]]): Eventuali header HTTP personalizzati per Teya Business.
 
         Returns:
             dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
         """
-        return self._http().put(
-            "/api/v1/payments/config",
-            json={
-                "payment_gateway_provider": payment_gateway_provider or "teya",
-                "teya_url": teya_url or "https://business.teya.com",
-                "teya_username": teya_username or "",
-                "teya_password": teya_password if teya_password else None,
-                "teya_default_description_template": (
-                    teya_default_description_template
-                    or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
-                ),
-                "payment_link_default_target": payment_link_default_target or "total",
-                "payment_link_enabled_by_default": bool(payment_link_enabled_by_default),
-            },
-        )
+        body: dict[str, Any] = {
+            "payment_gateway_provider": payment_gateway_provider or "teya",
+            "teya_url": teya_url or "https://business.teya.com",
+            "teya_username": teya_username or "",
+            "teya_password": teya_password if teya_password else None,
+            "teya_default_description_template": (
+                teya_default_description_template
+                or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
+            ),
+            "payment_link_default_target": payment_link_default_target or "total",
+            "payment_link_enabled_by_default": bool(payment_link_enabled_by_default),
+        }
+        if teya_request_headers is not None:
+            body["teya_request_headers"] = dict(teya_request_headers)
+        return self._http().put("/api/v1/payments/config", json=body)
 
     def get_active_provider_display_name(self, session: Any = None) -> str:
         """Recupera e restituisce attivo provider visualizzazione nome (`get_active_provider_display_name`) di `PaymentsServiceClient`.

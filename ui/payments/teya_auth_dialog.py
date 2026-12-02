@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from api_sdk.client import PaoloSoftApiClient
+from core.browser_headers import normalize_and_validate_headers, split_playwright_headers
 from core.exceptions import PaoloSoftRuntimeError
 from core.paths import data_path
 
@@ -103,6 +104,91 @@ def _extract_tokens_from_origins(origins: list[dict[str, Any]]) -> dict[str, Opt
     }
 
 
+def _is_teya_host(host: str) -> bool:
+    """Verifica se l'hostname di una richiesta appartiene al dominio `teya.com` (`_is_teya_host`).
+
+    Args:
+        host (str): Hostname estratto dall'URL della richiesta WebEngine.
+
+    Returns:
+        bool: `True` se l'host è `teya.com` oppure un suo sottodominio.
+    """
+    clean = str(host or "").strip().lower()
+    return clean == "teya.com" or clean.endswith(".teya.com")
+
+
+def apply_headers_to_webengine_profile(
+    profile: Any,
+    request_headers: Optional[dict[str, str]],
+    parent: Optional[QWidget] = None,
+) -> Any:
+    """Applica gli header HTTP personalizzati di Teya a un `QWebEngineProfile` (`apply_headers_to_webengine_profile`).
+
+    Configura `User-Agent` e `Accept-Language` direttamente sul profilo e registra un
+    `QWebEngineUrlRequestInterceptor` limitato ai soli host `*.teya.com` per eventuali header extra.
+
+    Args:
+        profile (Any): Istanza `QWebEngineProfile` (o mock compatibile nei test).
+        request_headers (Optional[dict[str, str]]): Mappa di header HTTP personalizzati per Teya.
+        parent (Optional[QWidget]): Oggetto Qt proprietario per il ciclo di vita dell'interceptor.
+
+    Returns:
+        Any: Istanza dell'interceptor installato (da mantenere referenziata) oppure `None`.
+    """
+    if profile is None or not request_headers:
+        return None
+    clean_headers = normalize_and_validate_headers(request_headers)
+    user_agent, extra_headers, accept_language = split_playwright_headers(clean_headers)
+    if user_agent and hasattr(profile, "setHttpUserAgent"):
+        profile.setHttpUserAgent(user_agent)
+    if accept_language and hasattr(profile, "setHttpAcceptLanguage"):
+        profile.setHttpAcceptLanguage(accept_language)
+    if not extra_headers or not hasattr(profile, "setUrlRequestInterceptor"):
+        return None
+
+    try:
+        from PyQt6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+
+        class _TeyaHeadersInterceptor(QWebEngineUrlRequestInterceptor):
+            """Interceptor QtWebEngine che allega header HTTP personalizzati alle sole richieste verso `*.teya.com` (`_TeyaHeadersInterceptor`).
+
+            Attributes:
+                _headers (dict[str, str]): Mappa degli header HTTP extra da applicare.
+            """
+
+            def __init__(self, headers_map: dict[str, str], owner: Optional[QWidget] = None) -> None:
+                """Inizializza l'interceptor con la mappa di header extra (`_TeyaHeadersInterceptor`).
+
+                Args:
+                    headers_map (dict[str, str]): Header extra da iniettare verso host Teya.
+                    owner (Optional[QWidget]): Genitore Qt opzionale.
+                """
+                super().__init__(owner)
+                self._headers = dict(headers_map)
+
+            def interceptRequest(self, info: Any) -> None:
+                """Allega gli header personalizzati solo alle richieste destinate a host `*.teya.com` (`interceptRequest`).
+
+                Args:
+                    info (Any): Oggetto `QWebEngineUrlRequestInfo` della richiesta intercettata.
+                """
+                try:
+                    url = info.requestUrl()
+                    host = str(url.host() if hasattr(url, "host") else "").strip()
+                    if not _is_teya_host(host):
+                        return
+                    for h_name, h_val in self._headers.items():
+                        info.setHttpHeader(h_name.encode("latin-1"), h_val.encode("latin-1"))
+                except Exception:
+                    pass
+
+        interceptor = _TeyaHeadersInterceptor(extra_headers, parent)
+        profile.setUrlRequestInterceptor(interceptor)
+        return interceptor
+    except Exception:
+        return None
+
+
 class TeyaAuthDialog(QDialog):
     """Dialog con browser QtWebEngine integrato per risolvere CAPTCHA Teya e sincronizzare la sessione sul Server (`TeyaAuthDialog`).
 
@@ -118,6 +204,7 @@ class TeyaAuthDialog(QDialog):
         portal_url: str = _DEFAULT_TEYA_PORTAL_URL,
         api_client: Optional[PaoloSoftApiClient] = None,
         client_factory: Optional[Callable[[], PaoloSoftApiClient]] = None,
+        request_headers: Optional[dict[str, str]] = None,
         create_webview: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
@@ -127,6 +214,7 @@ class TeyaAuthDialog(QDialog):
             portal_url (str): URL iniziale del portale Teya Business da aprire.
             api_client (Optional[PaoloSoftApiClient]): Client SDK condiviso opzionale.
             client_factory (Optional[Callable[[], PaoloSoftApiClient]]): Factory opzionale per test SDK.
+            request_headers (Optional[dict[str, str]]): Eventuali header HTTP personalizzati da applicare al profilo WebView.
             create_webview (bool): Se `False`, salta la creazione del widget Chromium (utile nei test headless).
             parent (Optional[QWidget]): Widget genitore opzionale.
         """
@@ -138,14 +226,37 @@ class TeyaAuthDialog(QDialog):
         self._owns_client = api_client is None
         self._api_client = api_client
         self._client_factory = client_factory or PaoloSoftApiClient.from_active_config
+        self._request_headers: dict[str, str] = (
+            normalize_and_validate_headers(request_headers) if request_headers is not None else {}
+        )
+        self._explicit_request_headers = request_headers is not None
         self._cookies: dict[tuple[str, str, str], dict[str, Any]] = {}
         self._origins: dict[str, dict[str, Any]] = {}
         self._uploaded_result: Optional[dict[str, Any]] = None
         self._upload_in_flight = False
         self.webview: Any = None
         self._profile: Any = None
+        self._headers_interceptor: Any = None
 
         self._setup_ui(create_webview=create_webview)
+
+    def _resolve_active_request_headers(self) -> dict[str, str]:
+        """Recupera gli header HTTP personalizzati di Teya da applicare al WebView (`_resolve_active_request_headers`).
+
+        Returns:
+            dict[str, str]: Mappa normalizzata degli header HTTP attivi per Teya.
+        """
+        if self._explicit_request_headers:
+            return dict(self._request_headers)
+        try:
+            res = self._get_client().payments.get_request_headers()
+            raw = res.get("headers") if isinstance(res, dict) else None
+            if isinstance(raw, dict):
+                self._request_headers = normalize_and_validate_headers(raw)
+                return dict(self._request_headers)
+        except Exception:
+            pass
+        return dict(self._request_headers)
 
     def _get_client(self) -> PaoloSoftApiClient:
         """Restituisce l'istanza `PaoloSoftApiClient` verso il Server (`_get_client`).
@@ -196,6 +307,13 @@ class TeyaAuthDialog(QDialog):
                 self._profile.setPersistentCookiesPolicy(
                     QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies
                 )
+                active_headers = self._resolve_active_request_headers()
+                if active_headers:
+                    self._headers_interceptor = apply_headers_to_webengine_profile(
+                        self._profile,
+                        active_headers,
+                        parent=self,
+                    )
                 cookie_store = self._profile.cookieStore()
                 cookie_store.cookieAdded.connect(self._on_qt_cookie_added)
                 cookie_store.loadAllCookies()
