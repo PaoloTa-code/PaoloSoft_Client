@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -64,13 +65,23 @@ _FALLBACK_DOC_TYPES: list[dict[str, Any]] = [
 
 _DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
     {
+        "id": "qwen3-vl:2b",
+        "label": "Qwen 3 VL 2B — Ultra-veloce (~1.9 GB · GPU 4 GB / Dev)",
+        "vram_hint": "~1.9 GB VRAM",
+    },
+    {
         "id": "qwen2.5vl:3b",
-        "label": "Qwen 2.5 VL 3B — Veloce (GPU 4 GB / Dev)",
-        "vram_hint": "~3 GB VRAM",
+        "label": "Qwen 2.5 VL 3B — Veloce (~3.2 GB · GPU 6 GB)",
+        "vram_hint": "~3.2 GB VRAM",
+    },
+    {
+        "id": "qwen3-vl:4b",
+        "label": "Qwen 3 VL 4B — Bilanciato (~3.3 GB · GPU 6-8 GB)",
+        "vram_hint": "~3.3 GB VRAM",
     },
     {
         "id": "qwen2.5vl:7b",
-        "label": "Qwen 2.5 VL 7B — Massima precisione (GPU 8 GB+ RTX)",
+        "label": "Qwen 2.5 VL 7B — Massima precisione (~6.0 GB · RTX 8+ GB)",
         "vram_hint": "~6 GB VRAM",
     },
 ]
@@ -259,13 +270,14 @@ class GuestSlotEditorWidget(QWidget):
         _countries (list[dict[str, Any]]): Catalogo Paesi TeamSystem.
         _doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
         _on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback attivata sul toggle minore senza documento.
-        _on_retry_ocr (Optional[Callable[[int], None]]): Callback per riavviare l'OCR sulle foto salvate.
+        _on_retry_ocr (Optional[Callable[[int, str], None]]): Callback per riavviare l'OCR (`'classic'` o `'ai'`) sulle foto salvate.
         _ocr_status (str): Stato OCR corrente dello slot (`PENDING`, `PROCESSING`, `READY`, `NEEDS_REVIEW`, `FAILED`).
         _form_content (QWidget): Contenitore del form bloccato automaticamente durante `PROCESSING`.
         ocr_progress_frame (QFrame): Pannello barra di avanzamento OCR visibile solo in stato `PROCESSING`.
         ocr_progress_lbl (QLabel): Etichetta testuale della fase OCR corrente.
         ocr_progress_bar (QProgressBar): Barra percentuale di avanzamento OCR live.
-        btn_retry_ocr (Optional[QPushButton]): Pulsante 1-click per rieseguire l'OCR sulla foto già caricata.
+        btn_retry_ocr (Optional[QPushButton]): Pulsante 1-click per rieseguire l'OCR classico sulla foto già caricata.
+        btn_extract_ai (Optional[QPushButton]): Pulsante 1-click per migliorare/estrarre i campi con l'AI Ollama locale.
     """
 
     def __init__(
@@ -276,10 +288,11 @@ class GuestSlotEditorWidget(QWidget):
         doc_types: list[dict[str, Any]],
         client: CheckinServicePort,
         on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
-        on_retry_ocr: Optional[Callable[[int], None]] = None,
+        on_retry_ocr: Optional[Callable[[int, str], None]] = None,
+        ai_available: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
-        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, stato OCR live e blocco durante elaborazione (`__init__`).
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, stato OCR live, blocco durante elaborazione e scelta Classico/AI (`__init__`).
 
         Args:
             guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
@@ -287,7 +300,8 @@ class GuestSlotEditorWidget(QWidget):
             doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
             client (CheckinServicePort): Client HTTP per lookup comuni.
             on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per il toggle minore senza documento.
-            on_retry_ocr (Optional[Callable[[int], None]]): Callback opzionale per rilanciare l'estrazione OCR.
+            on_retry_ocr (Optional[Callable[[int, str], None]]): Callback `(slot_index, ocr_mode)` per rilanciare OCR classico o AI.
+            ai_available (bool): Indica se Ollama AI è raggiungibile e pronto per l'estrazione opzionale.
             parent (Optional[QWidget]): Widget padre PyQt6.
         """
         super().__init__(parent)
@@ -298,17 +312,21 @@ class GuestSlotEditorWidget(QWidget):
         self._doc_types = list(doc_types or _FALLBACK_DOC_TYPES)
         self._on_minor_toggle = on_minor_toggle
         self._on_retry_ocr = on_retry_ocr
+        self._ai_available = bool(ai_available)
         self._ocr_status = str(guest.get("ocr_status") or "PENDING").upper()
         self.btn_retry_ocr: Optional[QPushButton] = None
+        self.btn_extract_ai: Optional[QPushButton] = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 4, 4, 4)
         outer.setSpacing(6)
 
-        # Header stato OCR + retry + toggle minore
+        # Header stato OCR + retry classico + estrazione opzionale AI + toggle minore
         status_row = QHBoxLayout()
         ocr_st = self._ocr_status
-        badges = [f"OCR: {ocr_st}"]
+        eng = str(guest.get("ocr_engine") or "").lower()
+        eng_prefix = "OCR Classico" if eng == "classic" else ("OCR AI" if eng == "ai" else "OCR")
+        badges = [f"{eng_prefix}: {ocr_st}"]
         if guest.get("mrz_valid"):
             badges.append("MRZ ✓")
         if guest.get("fiscal_code_valid"):
@@ -318,7 +336,7 @@ class GuestSlotEditorWidget(QWidget):
         status_row.addWidget(self.ocr_badge)
 
         if guest.get("has_front_image") and ocr_st != "PROCESSING" and self._on_retry_ocr is not None:
-            btn_lbl = "↻ Riprova OCR" if ocr_st == "FAILED" else "↻ Riesegui OCR"
+            btn_lbl = "↻ Riprova OCR" if ocr_st == "FAILED" else "↻ OCR Classico"
             self.btn_retry_ocr = QPushButton(btn_lbl)
             if ocr_st == "FAILED":
                 self.btn_retry_ocr.setStyleSheet(
@@ -328,6 +346,20 @@ class GuestSlotEditorWidget(QWidget):
                 self.btn_retry_ocr.setStyleSheet("padding: 3px 8px; font-size: 12px;")
             self.btn_retry_ocr.clicked.connect(self._handle_retry_ocr_clicked)
             status_row.addWidget(self.btn_retry_ocr)
+
+            ai_lbl = "✨ Estrai con AI" if ocr_st == "FAILED" else "✨ Migliora con AI"
+            self.btn_extract_ai = QPushButton(ai_lbl)
+            self.btn_extract_ai.setStyleSheet(
+                "background: #6D28D9; color: #FFFFFF; font-weight: 700; padding: 4px 10px; border-radius: 6px; font-size: 12px;"
+            )
+            self.btn_extract_ai.setEnabled(self._ai_available)
+            self.btn_extract_ai.setToolTip(
+                "Esegue l'estrazione sulle foto salvate usando il modello AI Ollama selezionato nella barra in alto."
+                if self._ai_available
+                else "AI Ollama non attiva o modello mancante: compila i campi manualmente oppure attiva un modello AI nella barra in alto."
+            )
+            self.btn_extract_ai.clicked.connect(self._handle_extract_ai_clicked)
+            status_row.addWidget(self.btn_extract_ai)
 
         status_row.addStretch()
 
@@ -521,6 +553,9 @@ class GuestSlotEditorWidget(QWidget):
         if self.btn_retry_ocr is not None:
             self.btn_retry_ocr.setEnabled(not processing)
             self.btn_retry_ocr.setVisible(not processing)
+        if self.btn_extract_ai is not None:
+            self.btn_extract_ai.setEnabled((not processing) and self._ai_available)
+            self.btn_extract_ai.setVisible(not processing)
 
         self.ocr_progress_frame.setVisible(processing)
         if processing:
@@ -528,12 +563,12 @@ class GuestSlotEditorWidget(QWidget):
             pct = max(5, min(99, int(prog.get("percent") or 15)))
             step = int(prog.get("step") or 1)
             total_steps = int(prog.get("total_steps") or 4)
-            msg = str(prog.get("message") or "Analisi documento con AI locale in corso...")
+            msg = str(prog.get("message") or "Lettura documento in corso...")
             model = str(prog.get("model") or "").strip()
             elapsed = prog.get("elapsed_sec")
             parts = [f"Fase {step}/{total_steps}", msg]
             if model:
-                parts.append(f"Modello: {model}")
+                parts.append(f"Motore: {model}")
             if isinstance(elapsed, (int, float)):
                 parts.append(f"{int(round(elapsed))}s")
             self.ocr_progress_lbl.setText("  ·  ".join(parts))
@@ -542,9 +577,14 @@ class GuestSlotEditorWidget(QWidget):
             self.ocr_badge.setStyleSheet(_OCR_BADGE_STYLES["PROCESSING"])
 
     def _handle_retry_ocr_clicked(self) -> None:
-        """Inoltra al dialogo genitore la richiesta di rilanciare l'estrazione OCR sullo slot corrente (`_handle_retry_ocr_clicked`)."""
+        """Inoltra al dialogo genitore la richiesta di rilanciare l'estrazione OCR classica sullo slot corrente (`_handle_retry_ocr_clicked`)."""
         if self._on_retry_ocr is not None and not self.is_processing():
-            self._on_retry_ocr(self.slot_index)
+            self._on_retry_ocr(self.slot_index, "classic")
+
+    def _handle_extract_ai_clicked(self) -> None:
+        """Inoltra al dialogo genitore la richiesta di migliorare/estrarre i dati dello slot tramite AI Ollama (`_handle_extract_ai_clicked`)."""
+        if self._on_retry_ocr is not None and not self.is_processing():
+            self._on_retry_ocr(self.slot_index, "ai")
 
     @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:
@@ -897,10 +937,14 @@ class CheckinDesktopDialog(QDialog):
         _guest_editors (dict[int, GuestSlotEditorWidget]): Mappa `slot_index -> widget editor`.
         _installed_models (list[str]): Elenco dei modelli Ollama risultanti installati sul Server.
         _active_model (str): Identificativo del modello VLM attivo sul Server.
+        _active_timeout_seconds (int): Timeout inferenza OCR attualmente configurato sul Server (secondi).
         _ollama_reachable (bool): Stato raggiungibilità del runtime Ollama sul Server.
+        _ai_model_ready (bool): `True` se Ollama è raggiungibile e il modello AI selezionato è disponibile.
         _pulling_model (bool): `True` mentre è attivo il download di un modello AI dal Server.
         _ocr_poll_timer (QTimer): Timer di polling live (1.5s) durante l'elaborazione OCR di uno slot.
         _pull_poll_timer (QTimer): Timer di polling live (1.5s) durante il download di un modello Ollama.
+        classic_ocr_label (QLabel): Pillola di stato del motore OCR classico (default, senza LLM).
+        timeout_spin (QSpinBox): Selettore timeout OCR modificabile live dalla toolbar AI.
     """
 
     def __init__(
@@ -926,7 +970,9 @@ class CheckinDesktopDialog(QDialog):
         self._guest_editors: dict[int, GuestSlotEditorWidget] = {}
         self._installed_models: list[str] = []
         self._active_model: str = ""
+        self._active_timeout_seconds: int = 120
         self._ollama_reachable: bool = False
+        self._ai_model_ready: bool = False
         self._pulling_model: bool = False
 
         self._ocr_poll_timer = QTimer(self)
@@ -985,6 +1031,13 @@ class CheckinDesktopDialog(QDialog):
         ai_bar.setContentsMargins(10, 6, 10, 6)
         ai_bar.setSpacing(8)
 
+        self.classic_ocr_label = QLabel("OCR Classico: Pronto")
+        self.classic_ocr_label.setStyleSheet(
+            "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
+        )
+        self.classic_ocr_label.setToolTip("Motore OCR classico su CPU eseguito di default ad ogni scansione (zero LLM).")
+        ai_bar.addWidget(self.classic_ocr_label)
+
         self.gpu_status_label = QLabel("AI GPU: ...")
         self.gpu_status_label.setStyleSheet(
             "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700;"
@@ -999,6 +1052,19 @@ class CheckinDesktopDialog(QDialog):
         self.model_combo.setMinimumWidth(290)
         self.model_combo.currentIndexChanged.connect(self._update_apply_model_button)
         ai_bar.addWidget(self.model_combo)
+
+        timeout_lbl = QLabel("Timeout:")
+        timeout_lbl.setStyleSheet("border: none; font-weight: 600; color: #334155;")
+        ai_bar.addWidget(timeout_lbl)
+
+        self.timeout_spin = QSpinBox()
+        self.timeout_spin.setRange(15, 300)
+        self.timeout_spin.setSingleStep(15)
+        self.timeout_spin.setSuffix(" s")
+        self.timeout_spin.setValue(120)
+        self.timeout_spin.setToolTip("Timeout massimo inferenza AI Ollama (consigliato: 120 s)")
+        self.timeout_spin.valueChanged.connect(self._update_apply_model_button)
+        ai_bar.addWidget(self.timeout_spin)
 
         self.btn_apply_model = QPushButton("Usa Modello")
         self.btn_apply_model.setEnabled(False)
@@ -1137,7 +1203,33 @@ class CheckinDesktopDialog(QDialog):
         try:
             st = self._client.get_status()
             self._ollama_reachable = bool(st.get("ollama_reachable"))
+            self._ai_model_ready = bool(self._ollama_reachable and st.get("vlm_model_available"))
+            for ed in self._guest_editors.values():
+                ed._ai_available = self._ai_model_ready
+                if ed.btn_extract_ai is not None and not ed.is_processing():
+                    ed.btn_extract_ai.setEnabled(self._ai_model_ready)
             self._active_model = str(st.get("vlm_model") or "").strip()
+            classic_ok = st.get("classic_ocr_available", True)
+            classic_eng = str(st.get("classic_ocr_engine") or "classic:rapidocr").replace("classic:", "")
+            if classic_ok:
+                self.classic_ocr_label.setText(f"OCR Classico OK ({classic_eng})")
+                self.classic_ocr_label.setStyleSheet(
+                    "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
+                )
+            else:
+                self.classic_ocr_label.setText("OCR Classico: Non disponibile")
+                self.classic_ocr_label.setStyleSheet(
+                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
+                )
+            if st.get("timeout_seconds") is not None:
+                try:
+                    self._active_timeout_seconds = max(15, min(300, int(round(float(st["timeout_seconds"])))))
+                except (TypeError, ValueError):
+                    pass
+            self.timeout_spin.blockSignals(True)
+            self.timeout_spin.setValue(self._active_timeout_seconds)
+            self.timeout_spin.setEnabled(not self._pulling_model)
+            self.timeout_spin.blockSignals(False)
             avail_raw = st.get("available_models")
             installed = [str(m).strip() for m in avail_raw if str(m).strip()] if isinstance(avail_raw, list) else []
             if st.get("vlm_model_available") and self._active_model and self._active_model not in installed:
@@ -1174,6 +1266,7 @@ class CheckinDesktopDialog(QDialog):
                     self._pull_poll_timer.start()
         except Exception as exc:
             self._ollama_reachable = False
+            self._ai_model_ready = False
             self.model_combo.setEnabled(False)
             self.btn_apply_model.setEnabled(False)
             if self._is_missing_checkin_endpoint_error(exc):
@@ -1268,9 +1361,13 @@ class CheckinDesktopDialog(QDialog):
             return
         is_inst = self._is_model_installed(chosen, self._installed_models)
         is_active = chosen.lower() == self._active_model.lower()
-        if is_inst and is_active:
+        timeout_changed = int(self.timeout_spin.value()) != int(self._active_timeout_seconds)
+        if is_inst and is_active and not timeout_changed:
             self.btn_apply_model.setText("Attivo ✓")
             self.btn_apply_model.setEnabled(False)
+        elif is_inst and is_active and timeout_changed:
+            self.btn_apply_model.setText("Salva Timeout")
+            self.btn_apply_model.setEnabled(True)
         elif is_inst:
             self.btn_apply_model.setText("Usa Modello")
             self.btn_apply_model.setEnabled(True)
@@ -1279,23 +1376,30 @@ class CheckinDesktopDialog(QDialog):
             self.btn_apply_model.setEnabled(self._ollama_reachable)
 
     def _apply_or_pull_selected_model(self) -> None:
-        """Attiva subito il modello AI selezionato se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
+        """Attiva subito il modello AI selezionato (e l'eventuale timeout) se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
         chosen = str(self.model_combo.currentData() or "").strip()
         if not chosen or self._pulling_model:
             return
+        new_timeout = float(self.timeout_spin.value())
         if self._is_model_installed(chosen, self._installed_models):
             try:
-                self._client.update_config(vlm_model=chosen)
-                self.model_pull_lbl.setText(f"Modello attivo: {chosen} (pronto subito, nessun riavvio)")
+                self._client.update_config(vlm_model=chosen, timeout_seconds=new_timeout)
+                self._active_timeout_seconds = int(new_timeout)
+                self.model_pull_lbl.setText(
+                    f"Configurazione attiva: {chosen} · timeout {int(new_timeout)}s (nessun riavvio)"
+                )
                 self.model_pull_lbl.setStyleSheet("border: none; color: #166534; font-size: 12px; font-weight: 700;")
                 self.model_pull_lbl.setVisible(True)
                 self._load_status()
             except Exception as exc:
-                QMessageBox.warning(self, "Errore cambio modello AI", str(exc))
+                self._show_checkin_api_warning("Errore cambio modello AI", exc)
             return
 
-        # Modello non ancora installato: avvia pull asincrono su Ollama e attiva automaticamente al termine
+        # Modello non ancora installato: salva eventuale nuovo timeout e avvia pull asincrono su Ollama
         try:
+            if int(new_timeout) != int(self._active_timeout_seconds):
+                self._client.update_config(timeout_seconds=new_timeout)
+                self._active_timeout_seconds = int(new_timeout)
             st = self._client.pull_model(chosen, set_active=True)
             self._apply_pull_status_ui(st)
             if st.get("active") or st.get("running"):
@@ -1303,7 +1407,25 @@ class CheckinDesktopDialog(QDialog):
             elif st.get("done"):
                 self._load_status()
         except Exception as exc:
-            QMessageBox.warning(self, "Errore download modello AI", str(exc))
+            self._show_checkin_api_warning("Errore download modello AI", exc)
+
+    def _show_checkin_api_warning(self, title: str, exc: Exception) -> None:
+        """Mostra un avviso diagnostico chiaro distinguendo il caso `HTTP 404` (Server da riavviare) dagli altri errori (`_show_checkin_api_warning`).
+
+        Args:
+            title (str): Titolo del dialogo di avviso.
+            exc (Exception): Eccezione catturata dal client HTTP.
+        """
+        if self._is_missing_checkin_endpoint_error(exc):
+            QMessageBox.warning(
+                self,
+                "Server PaoloSoft da riavviare",
+                "Il Server attualmente in esecuzione non ha ancora caricato questo endpoint Check-in (HTTP 404).\n\n"
+                "Esegui 'Ferma-Server.bat' e poi 'Avvia-Server.bat' nella cartella del Server e riprova.\n\n"
+                f"Dettaglio tecnico:\n{exc}",
+            )
+            return
+        QMessageBox.warning(self, title, str(exc))
 
     def _apply_pull_status_ui(self, st: dict[str, Any]) -> None:
         """Aggiorna la barra di avanzamento download modello AI nella toolbar superiore (`_apply_pull_status_ui`).
@@ -1484,6 +1606,7 @@ class CheckinDesktopDialog(QDialog):
                 client=self._client,
                 on_minor_toggle=self._on_minor_toggle_changed,
                 on_retry_ocr=self._retry_slot_ocr,
+                ai_available=self._ai_model_ready,
             )
             self._guest_editors[slot_idx] = editor
             d = g.get("data") or {}
@@ -1597,19 +1720,24 @@ class CheckinDesktopDialog(QDialog):
         # Almeno uno slot è cambiato (es. PROCESSING -> READY/NEEDS_REVIEW/FAILED): ricarica e sblocca!
         self._load_session_into_editor(fresh)
 
-    def _retry_slot_ocr(self, slot_index: int) -> None:
-        """Riavvia l'estrazione OCR sulle foto già caricate per lo slot indicato usando il modello AI attivo (`_retry_slot_ocr`).
+    def _retry_slot_ocr(self, slot_index: int, ocr_mode: str = "classic") -> None:
+        """Riavvia l'estrazione OCR (`classic` senza LLM oppure `ai` via Ollama) sulle foto già caricate per lo slot indicato (`_retry_slot_ocr`).
 
         Args:
             slot_index (int): Indice 1-based dello slot ospite.
+            ocr_mode (str): Modalità richiesta (`'classic'` oppure `'ai'`).
         """
         if not self._current_session:
             return
         try:
-            updated = self._client.retry_guest_ocr(str(self._current_session["id"]), slot_index)
+            updated = self._client.retry_guest_ocr(
+                str(self._current_session["id"]),
+                slot_index,
+                ocr_mode=ocr_mode,
+            )
             self._load_session_into_editor(updated)
         except Exception as exc:
-            QMessageBox.warning(self, "Errore riavvio OCR", str(exc))
+            self._show_checkin_api_warning("Errore riavvio OCR", exc)
 
     def _sync_viewer_for_current_tab(self) -> None:
         """Aggiorna le foto visibili nel pannello destro dando priorità allo slot ospite attivo + garanzia camera (`_sync_viewer_for_current_tab`)."""

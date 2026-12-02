@@ -379,18 +379,21 @@ class CheckinServiceClient(BaseServiceClient):
         slot_index: int,
         *,
         hint_document_type: Optional[str] = None,
+        ocr_mode: str = "classic",
     ) -> dict[str, Any]:
-        """Riavvia l'estrazione OCR sulle foto già salvate per uno slot ospite (`retry_guest_ocr`).
+        """Riavvia l'estrazione OCR (classica o AI) sulle foto già salvate per uno slot ospite (`retry_guest_ocr`).
 
         Args:
             session_id (str): UUID sessione.
             slot_index (int): Indice 1-based dello slot ospite.
             hint_document_type (Optional[str]): Eventuale suggerimento tipo documento.
+            ocr_mode (str): Modalità richiesta (`'classic'` senza LLM oppure `'ai'` tramite Ollama VLM).
 
         Returns:
             dict[str, Any]: Sessione aggiornata con slot nuovamente in `PROCESSING`.
         """
-        body: dict[str, Any] = {}
+        mode = "ai" if str(ocr_mode or "").strip().lower() == "ai" else "classic"
+        body: dict[str, Any] = {"ocr_mode": mode}
         if hint_document_type:
             body["hint_document_type"] = hint_document_type
         res = self._http().post(

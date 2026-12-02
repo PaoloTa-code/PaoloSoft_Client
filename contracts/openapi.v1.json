@@ -7095,7 +7095,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Retry Guest Document Ocr",
-        "description": "Riavvia l'estrazione OCR sulle foto fronte/retro già salvate per `Ospite N` usando il modello AI attivo (`retry_guest_document_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    slot_index (int): Indice 1-based dello slot ospite.\n    body (Optional[RetryOcrRequestSchema]): Suggerimento tipo documento opzionale.\n\nReturns:\n    JSONResponse: Stato `202 Accepted` con la sessione aggiornata in elaborazione.",
+        "description": "Riavvia l'estrazione OCR (classica o AI on-demand) sulle foto fronte/retro già salvate per `Ospite N` (`retry_guest_document_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    slot_index (int): Indice 1-based dello slot ospite.\n    body (Optional[RetryOcrRequestSchema]): Modalità desiderata (`'classic'` o `'ai'`) e suggerimento tipo documento opzionale.\n\nReturns:\n    JSONResponse: Stato `202 Accepted` con la sessione aggiornata in elaborazione.",
         "operationId": "retry_guest_document_ocr_api_v1_checkin_sessions__session_id__guests__slot_index__retry_ocr_post",
         "parameters": [
           {
@@ -9658,6 +9658,15 @@
               }
             ],
             "title": "Hint Document Type"
+          },
+          "ocr_mode": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "ai"
+            ],
+            "title": "Ocr Mode",
+            "default": "classic"
           }
         },
         "type": "object",
@@ -9665,7 +9674,7 @@
           "front_image_b64"
         ],
         "title": "GuestScanRequestSchema",
-        "description": "Payload JSON con foto Base64 fronte (e opzionale retro) di un documento ospite (`GuestScanRequestSchema`).\n\nAttributes:\n    front_image_b64 (str): Immagine fronte in Base64 (accetta eventuale prefisso `data:image/...;base64,`).\n    back_image_b64 (Optional[str]): Immagine retro opzionale in Base64.\n    hint_document_type (Optional[str]): Suggerimento opzionale sul tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`)."
+        "description": "Payload JSON con foto Base64 fronte (e opzionale retro) di un documento ospite (`GuestScanRequestSchema`).\n\nAttributes:\n    front_image_b64 (str): Immagine fronte in Base64 (accetta eventuale prefisso `data:image/...;base64,`).\n    back_image_b64 (Optional[str]): Immagine retro opzionale in Base64.\n    hint_document_type (Optional[str]): Suggerimento opzionale sul tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`).\n    ocr_mode (Literal['classic', 'ai']): Modalità OCR richiesta (`'classic'` di default senza LLM, oppure `'ai'` on-demand)."
       },
       "HTTPValidationError": {
         "properties": {
@@ -14111,11 +14120,20 @@
               }
             ],
             "title": "Hint Document Type"
+          },
+          "ocr_mode": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "ai"
+            ],
+            "title": "Ocr Mode",
+            "default": "classic"
           }
         },
         "type": "object",
         "title": "RetryOcrRequestSchema",
-        "description": "Richiesta di ri-esecuzione OCR sulle foto già caricate per uno slot ospite (`RetryOcrRequestSchema`).\n\nAttributes:\n    hint_document_type (Optional[str]): Eventuale suggerimento tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`)."
+        "description": "Richiesta di ri-esecuzione OCR (classico o con AI) sulle foto già caricate per uno slot ospite (`RetryOcrRequestSchema`).\n\nAttributes:\n    hint_document_type (Optional[str]): Eventuale suggerimento tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`).\n    ocr_mode (Literal['classic', 'ai']): Motore desiderato (`'classic'` veloce senza LLM oppure `'ai'` tramite Ollama VLM)."
       },
       "SavePaymentVerificationRequestSchema": {
         "properties": {

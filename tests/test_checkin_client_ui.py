@@ -284,7 +284,7 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         "installed_models": ["qwen2.5vl:7b"],
         "pull_calls": [],
         "config_updates": [],
-        "retry_calls": 0,
+        "retry_modes": [],
     }
 
     def _build_session() -> dict[str, Any]:
@@ -381,7 +381,8 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         if p == "/api/v1/checkin/sessions/sess-lock" and request.method == "GET":
             return httpx.Response(200, json={"ok": True, "session": _build_session()})
         if p == "/api/v1/checkin/sessions/sess-lock/guests/1/retry-ocr" and request.method == "POST":
-            state["retry_calls"] += 1
+            body = json.loads(request.content.decode("utf-8")) if request.content else {}
+            state["retry_modes"].append(body.get("ocr_mode", "classic"))
             state["ocr_status"] = "PROCESSING"
             state["progress_pct"] = 10
             return httpx.Response(202, json={"ok": True, "queued": True, "session": _build_session()})
@@ -425,14 +426,26 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         assert dlg.btn_submit_pms.isEnabled() is True
         assert dlg._ocr_poll_timer.isActive() is False
 
-        # 4. In stato FAILED: mostra il pulsante 1-click "Riprova OCR" che rilancia e riblocca lo slot
+        # 4. In stato FAILED: mostra sia "Riprova OCR" (classic) sia "Estrai con AI" (ai)
         state["ocr_status"] = "FAILED"
         dlg._load_session_into_editor(_build_session())
         ed_fail = dlg._guest_editors[1]
         assert ed_fail.btn_retry_ocr is not None
         assert "Riprova OCR" in ed_fail.btn_retry_ocr.text()
+        assert ed_fail.btn_extract_ai is not None
+        assert "AI" in ed_fail.btn_extract_ai.text()
         ed_fail.btn_retry_ocr.click()
-        assert state["retry_calls"] == 1
+        assert state["retry_modes"] == ["classic"]
+        assert dlg._guest_editors[1].is_processing() is True
+
+        # Verifica anche il pulsante 1-click "Migliora con AI" su uno slot già pronto da OCR classico
+        state["ocr_status"] = "READY"
+        dlg._load_session_into_editor(_build_session())
+        ed_classic = dlg._guest_editors[1]
+        assert ed_classic.btn_extract_ai is not None
+        assert ed_classic.btn_extract_ai.isEnabled() is True
+        ed_classic.btn_extract_ai.click()
+        assert state["retry_modes"] == ["classic", "ai"]
         assert dlg._guest_editors[1].is_processing() is True
 
         # 5. Selettore live Modello AI: sceglie qwen2.5vl:3b (non installato -> "Scarica e Attiva"), poi switch diretto a 7b ("Usa Modello")
@@ -448,9 +461,11 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         idx_7b = dlg.model_combo.findData("qwen2.5vl:7b")
         dlg.model_combo.setCurrentIndex(idx_7b)
         assert dlg.btn_apply_model.text() == "Usa Modello"
+        dlg.timeout_spin.setValue(150)
         dlg.btn_apply_model.click()
         assert len(state["config_updates"]) == 1
         assert state["config_updates"][0]["vlm_model"] == "qwen2.5vl:7b"
+        assert state["config_updates"][0]["timeout_seconds"] == 150.0
     finally:
         dlg.close()
         assert dlg._ocr_poll_timer.isActive() is False
