@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDialog,
+    QDoubleSpinBox,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -413,60 +414,104 @@ class PmsInsertDialog(QDialog):
         options_vbox.setContentsMargins(10, 6, 10, 6)
         options_vbox.setSpacing(6)
 
+        self.deposit_row_container = QWidget()
+        deposit_row = QHBoxLayout(self.deposit_row_container)
+        deposit_row.setContentsMargins(0, 0, 0, 0)
+        deposit_row.setSpacing(10)
+
+        verified_amount = float(self.request.payment_verified_amount or 0.0)
+        manual_amount = float(getattr(self.request, "deposit_amount", 0.0) or 0.0)
+        initial_amount = manual_amount if manual_amount > 0 else verified_amount
+        initial_checked = bool(
+            (not self.request.is_optioned)
+            and self.request.register_deposit
+            and initial_amount > 0
+        )
+
+        self.register_deposit_cb = QPushButton(self.tr("Inserisci Caparra Confirmatoria"))
+        self.register_deposit_cb.setCheckable(True)
+        self.register_deposit_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.register_deposit_cb.setToolTip(
+            self.tr(
+                "Attiva la registrazione della caparra confirmatoria sul conto della prenotazione PMS.\n"
+                "Modalità Assistita (predefinita): compila e verifica la maschera 'Nuovo deposito' "
+                "senza premere 'Emetti documento' per evitare emissioni fiscali involontarie."
+            )
+        )
+        self.register_deposit_cb.setChecked(initial_checked)
+        self.register_deposit_cb.setEnabled(not bool(self.request.is_optioned))
+        self.register_deposit_cb.setStyleSheet(
+            "QPushButton { color: #166534; font-weight: bold; background-color: #f0fdf4; "
+            "border: 1px solid #86efac; border-radius: 5px; padding: 4px 10px; } "
+            "QPushButton:hover { background-color: #dcfce7; border-color: #4ade80; } "
+            "QPushButton:checked { color: #ffffff; background-color: #15803d; border: 1px solid #166534; } "
+            "QPushButton:checked:hover { background-color: #166534; } "
+            "QPushButton:disabled { color: #94a3b8; background-color: #f1f5f9; border-color: #cbd5e1; }"
+        )
+        self.register_deposit_btn = self.register_deposit_cb
+
+        self.deposit_amount_lbl = QLabel(self.tr("Importo:"))
+        self.deposit_amount_lbl.setStyleSheet("color: #334155; font-weight: normal;")
+        self.deposit_amount_spin = QDoubleSpinBox()
+        self.deposit_amount_spin.setDecimals(2)
+        self.deposit_amount_spin.setRange(0.0, 999999.99)
+        self.deposit_amount_spin.setSingleStep(10.0)
+        self.deposit_amount_spin.setSuffix(" €")
+        self.deposit_amount_spin.setValue(initial_amount)
+        self.deposit_amount_spin.setMaximumWidth(125)
+        self.deposit_amount_spin.setEnabled(initial_checked)
+        self.deposit_amount_spin.setToolTip(
+            self.tr("Importo della caparra confirmatoria da registrare sul conto della prenotazione.")
+        )
+        self.deposit_amount_spin.valueChanged.connect(lambda _v: self._update_estimated_steps())
+
+        self.auto_emit_deposit_cb = QCheckBox(
+            self.tr("Emetti documento automaticamente (conferma fiscale)")
+        )
+        self.auto_emit_deposit_cb.setToolTip(
+            self.tr(
+                "Disattivato di default per tutela fiscale: attiva solo se confermi "
+                "l'emissione automatica immediata del documento di caparra sul PMS."
+            )
+        )
+        self.auto_emit_deposit_cb.setChecked(
+            bool(
+                initial_checked
+                and self.request.auto_confirm_deposit
+                and getattr(self.request, "operator_confirmed_fiscal_emission", False)
+            )
+        )
+        self.auto_emit_deposit_cb.setEnabled(initial_checked)
+        self.auto_emit_deposit_cb.setStyleSheet("color: #9a3412; font-weight: normal;")
+
+        def _on_register_deposit_toggled(checked: bool) -> None:
+            """Gestisce l'evento o il callback relativo a registrazione caparra toggled (`_on_register_deposit_toggled`) di `PmsInsertDialog`.
+
+            Args:
+                checked (bool): Parametro relativo a checked (`checked`).
+            """
+            if self.auto_emit_deposit_cb is not None:
+                self.auto_emit_deposit_cb.setEnabled(checked)
+                if not checked:
+                    self.auto_emit_deposit_cb.setChecked(False)
+            if self.deposit_amount_spin is not None:
+                self.deposit_amount_spin.setEnabled(checked)
+                if checked and self.deposit_amount_spin.value() <= 0.0:
+                    self.deposit_amount_spin.setFocus()
+                    self.deposit_amount_spin.selectAll()
+            self._update_estimated_steps()
+
+        self.register_deposit_cb.toggled.connect(_on_register_deposit_toggled)
+        deposit_row.addWidget(self.register_deposit_cb)
+        deposit_row.addWidget(self.deposit_amount_lbl)
+        deposit_row.addWidget(self.deposit_amount_spin)
+        deposit_row.addWidget(self.auto_emit_deposit_cb)
+        deposit_row.addStretch()
+        self.deposit_row_container.setVisible(not bool(self.request.is_optioned))
+        options_vbox.addWidget(self.deposit_row_container)
+
         flags_row = QHBoxLayout()
         flags_row.setSpacing(14)
-
-        if not self.request.is_optioned and self.request.payment_verified_amount and self.request.payment_verified_amount > 0:
-            self.register_deposit_cb = QCheckBox(
-                self.tr("Inserisci Caparra (€ {amount:.2f})").format(
-                    amount=self.request.payment_verified_amount
-                )
-            )
-            self.register_deposit_cb.setToolTip(
-                self.tr(
-                    "Modalità Assistita (predefinita): compila e verifica la maschera 'Nuovo deposito' "
-                    "senza premere 'Emetti documento' per evitare emissioni fiscali involontarie."
-                )
-            )
-            self.register_deposit_cb.setChecked(bool(self.request.register_deposit))
-            self.register_deposit_cb.setStyleSheet(
-                "QCheckBox { color: #15803d; font-weight: bold; background-color: #f0fdf4; "
-                "border: 1px solid #86efac; border-radius: 4px; padding: 3px 8px; }"
-            )
-            self.auto_emit_deposit_cb = QCheckBox(
-                self.tr("Emetti documento automaticamente (conferma fiscale)")
-            )
-            self.auto_emit_deposit_cb.setToolTip(
-                self.tr(
-                    "Disattivato di default per tutela fiscale: attiva solo se confermi "
-                    "l'emissione automatica immediata del documento di caparra sul PMS."
-                )
-            )
-            self.auto_emit_deposit_cb.setChecked(
-                bool(
-                    self.request.register_deposit
-                    and self.request.auto_confirm_deposit
-                    and getattr(self.request, "operator_confirmed_fiscal_emission", False)
-                )
-            )
-            self.auto_emit_deposit_cb.setEnabled(self.register_deposit_cb.isChecked())
-            self.auto_emit_deposit_cb.setStyleSheet("color: #9a3412; font-weight: normal;")
-
-            def _on_register_deposit_toggled(checked: bool) -> None:
-                """Gestisce l'evento o il callback relativo a registrazione caparra toggled (`_on_register_deposit_toggled`) di `PmsInsertDialog`.
-
-                Args:
-                    checked (bool): Parametro relativo a checked (`checked`).
-                """
-                if self.auto_emit_deposit_cb is not None:
-                    self.auto_emit_deposit_cb.setEnabled(checked)
-                    if not checked:
-                        self.auto_emit_deposit_cb.setChecked(False)
-                self._update_estimated_steps()
-
-            self.register_deposit_cb.toggled.connect(_on_register_deposit_toggled)
-            flags_row.addWidget(self.register_deposit_cb)
-            flags_row.addWidget(self.auto_emit_deposit_cb)
 
         self.is_optioned_cb = QCheckBox(self.tr("Inserisci come Prenotazione Opzionata"))
         self.is_optioned_cb.setChecked(bool(self.request.is_optioned))
@@ -669,12 +714,12 @@ class PmsInsertDialog(QDialog):
             if reg_dep_cb is not None
             else bool(self.request.register_deposit)
         )
-        has_dep = bool(
-            not is_opt
-            and reg_dep
-            and self.request.payment_verified_amount
-            and self.request.payment_verified_amount > 0
-        )
+        dep_spin = getattr(self, "deposit_amount_spin", None)
+        if dep_spin is not None:
+            dep_amount = float(dep_spin.value())
+        else:
+            dep_amount = float(getattr(self.request, "effective_deposit_amount", 0.0) or 0.0)
+        has_dep = bool(not is_opt and reg_dep and dep_amount > 0)
         return TOTAL_PMS_STEPS + (1 if has_rn else 0) + (1 if has_dep else 0)
 
     def _update_estimated_steps(self) -> None:
@@ -729,9 +774,14 @@ class PmsInsertDialog(QDialog):
             self.opt_date_edit.setEnabled(is_opt)
         if hasattr(self, "opt_time_edit"):
             self.opt_time_edit.setEnabled(is_opt)
+        if hasattr(self, "deposit_row_container"):
+            self.deposit_row_container.setVisible(not is_opt)
         reg_dep_cb = getattr(self, "register_deposit_cb", None)
         if reg_dep_cb is not None:
             reg_dep_cb.setEnabled(not is_opt)
+        dep_spin = getattr(self, "deposit_amount_spin", None)
+        if dep_spin is not None:
+            dep_spin.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         if auto_emit_cb is not None:
             auto_emit_cb.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
@@ -826,6 +876,22 @@ class PmsInsertDialog(QDialog):
             else bool(self.request.register_deposit)
         )
         reg_dep = bool(raw_insert_dep and not is_opt)
+        dep_spin = getattr(self, "deposit_amount_spin", None)
+        manual_deposit_amount: Optional[float] = None
+        if reg_dep and dep_spin is not None:
+            spin_amount = round(float(dep_spin.value()), 2)
+            if spin_amount > 0:
+                manual_deposit_amount = spin_amount
+        if reg_dep and dep_spin is not None and manual_deposit_amount is None:
+            QMessageBox.warning(
+                self,
+                self.tr("Importo Caparra Mancante"),
+                self.tr(
+                    "Indica un importo maggiore di zero per la caparra confirmatoria "
+                    "oppure disattiva 'Inserisci Caparra Confirmatoria'."
+                ),
+            )
+            return
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         raw_auto_emit = (
             auto_emit_cb.isChecked()
@@ -837,7 +903,7 @@ class PmsInsertDialog(QDialog):
         )
         auto_emit = bool(reg_dep and raw_auto_emit)
         if auto_emit:
-            eff_amount = float(self.request.payment_verified_amount or 0.0)
+            eff_amount = float(manual_deposit_amount or self.request.payment_verified_amount or 0.0)
             confirm_fiscal = QMessageBox.question(
                 self,
                 self.tr("Conferma Emissione Fiscale Caparra"),
@@ -901,6 +967,7 @@ class PmsInsertDialog(QDialog):
             option_expiration_date=opt_date,
             option_expiration_time=opt_time,
             register_deposit=reg_dep,
+            deposit_amount=manual_deposit_amount,
             convert_existing_option=conv_opt,
         )
         self._active_request = active_request
@@ -915,7 +982,7 @@ class PmsInsertDialog(QDialog):
             edits["cleaning"].setReadOnly(True)
             edits["meal"].setReadOnly(True)
         self.show_browser_cb.setEnabled(False)
-        for attr_name in ("auto_emit_deposit_cb", "register_deposit_cb", "convert_option_cb"):
+        for attr_name in ("auto_emit_deposit_cb", "register_deposit_cb", "convert_option_cb", "deposit_amount_spin"):
             w = getattr(self, attr_name, None)
             if w is not None:
                 w.setEnabled(False)
@@ -934,8 +1001,8 @@ class PmsInsertDialog(QDialog):
         )
         has_deposit = bool(
             active_request.register_deposit
-            and active_request.payment_verified_amount
-            and active_request.payment_verified_amount > 0
+            and not active_request.is_optioned
+            and active_request.effective_deposit_amount > 0
         )
         total_steps = TOTAL_PMS_STEPS + (1 if has_room_notes else 0) + (1 if has_deposit else 0)
         self.step_log.clear()
@@ -1057,6 +1124,9 @@ class PmsInsertDialog(QDialog):
         reg_dep_cb = getattr(self, "register_deposit_cb", None)
         if reg_dep_cb is not None:
             reg_dep_cb.setEnabled(not is_opt_now)
+        dep_spin = getattr(self, "deposit_amount_spin", None)
+        if dep_spin is not None:
+            dep_spin.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         if auto_emit_cb is not None:
             auto_emit_cb.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))

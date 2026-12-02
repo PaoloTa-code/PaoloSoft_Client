@@ -3,6 +3,14 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from core.error_location import (
+    SourceLocation,
+    append_source_location,
+    capture_caller_location,
+    extract_traceback_location,
+    parse_source_location_tag,
+)
+
 
 class PaoloSoftError(Exception):
     """Errore applicativo strutturato di PaoloSoft con codice identificativo e contesto diagnostico (Codice errore: `PS-GEN-000`).
@@ -12,6 +20,10 @@ class PaoloSoftError(Exception):
         description (str): Descrizione testuale completa.
         message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.
         details (dict[str, Any]): Dizionario opzionale con metadati diagnostici aggiuntivi.
+        source_location (Optional[SourceLocation]): Coordinate sorgente (`file`, `line`, `column`) del punto di origine dell'errore.
+        source_file (str): Percorso normalizzato del file sorgente in cui si è verificato l'errore.
+        source_line (int): Numero di riga (1-based) in cui si è verificato l'errore.
+        source_column (int): Numero di carattere/colonna (1-based) in cui si è verificato l'errore.
     """
 
     code: str = "PS-GEN-000"
@@ -26,6 +38,7 @@ class PaoloSoftError(Exception):
         code: Optional[str] = None,
         description: Optional[str] = None,
         details: Optional[dict[str, Any]] = None,
+        source_location: Optional[SourceLocation] = None,
     ) -> None:
         """Inizializza una nuova istanza di `PaoloSoftError` configurando lo stato interno e le dipendenze.
 
@@ -34,12 +47,56 @@ class PaoloSoftError(Exception):
             code (Optional[str]): Codice identificativo univoco dell'errore o dell'entità.
             description (Optional[str]): Descrizione testuale completa.
             details (Optional[dict[str, Any]]): Dizionario opzionale con metadati diagnostici aggiuntivi.
+            source_location (Optional[SourceLocation]): Coordinate sorgente esplicite (opzionale; rilevate automaticamente dallo stack se omesse).
         """
         self.code: str = (code or self.__class__.code).strip()
         self.description: str = (description or self.__class__.description).strip()
         self.message: str = (str(message).strip() if message else self.description)
         self.details: dict[str, Any] = dict(details) if isinstance(details, dict) else {}
+        loc = source_location
+        if loc is None and isinstance(self.details.get("source_location"), dict):
+            loc = SourceLocation.from_dict(self.details.get("source_location"))
+        if loc is None:
+            loc = parse_source_location_tag(self.message)
+        if loc is None:
+            loc = capture_caller_location(skip_files=(__file__,))
+        self.source_location: Optional[SourceLocation] = loc
+        self.source_file: str = loc.file if loc is not None else ""
+        self.source_line: int = loc.line if loc is not None else 0
+        self.source_column: int = loc.column if loc is not None else 0
+        if loc is not None and "source_location" not in self.details:
+            self.details["source_location"] = loc.to_dict()
         super().__init__(self.message)
+
+    def get_source_location(self) -> Optional[SourceLocation]:
+        """Restituisce le coordinate sorgente più accurate per questa eccezione (`get_source_location`).
+
+        Mantiene le coordinate remote se propagate da un microservizio HTTP; altrimenti privilegia
+        il punto di `raise` nel traceback se disponibile, ricadendo sulla posizione di istanziazione.
+
+        Returns:
+            Optional[SourceLocation]: Coordinate `file:riga:carattere` oppure `None`.
+        """
+        if self.details.get("source_location_remote"):
+            remote_loc = SourceLocation.from_dict(self.details.get("source_location"))
+            if remote_loc is not None:
+                return remote_loc
+        parsed = parse_source_location_tag(self.message)
+        if parsed is not None:
+            return parsed
+        if self.__traceback__ is not None:
+            tb_loc = extract_traceback_location(self.__traceback__, skip_files=(__file__,))
+            if tb_loc is not None:
+                return tb_loc
+        return self.source_location
+
+    def __str__(self) -> str:
+        """Restituisce il messaggio di errore comprensivo di `[file:riga:carattere]` (`__str__`).
+
+        Returns:
+            str: Messaggio diagnostico leggibile con coordinate sorgente.
+        """
+        return append_source_location(self.message, self.get_source_location())
 
     def format_debug(self) -> str:
         """Formatta e genera l'output per debug (`format_debug`) di `PaoloSoftError`.
@@ -47,8 +104,10 @@ class PaoloSoftError(Exception):
         Returns:
             str: Stringa formattata o percorso risultante dall'elaborazione.
         """
+        loc = self.get_source_location()
+        loc_part = f" {loc.format_tag()}" if loc is not None else ""
         ctx = f" | details={self.details}" if self.details else ""
-        return f"[{self.code}] {self.__class__.__name__}: {self.message} ({self.description}){ctx}"
+        return f"[{self.code}] {self.__class__.__name__}: {self.message}{loc_part} ({self.description}){ctx}"
 
     def to_dict(self) -> dict[str, Any]:
         """Esegue l'operazione di a dizionario (`to_dict`) di `PaoloSoftError`.
@@ -56,11 +115,14 @@ class PaoloSoftError(Exception):
         Returns:
             dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
         """
+        loc = self.get_source_location()
         return {
             "exception": self.__class__.__name__,
             "code": self.code,
             "message": self.message,
+            "formatted_message": str(self),
             "description": self.description,
+            "source_location": loc.to_dict() if loc is not None else None,
             "details": dict(self.details),
         }
 
@@ -143,9 +205,9 @@ class PaoloSoftLookupError(PaoloSoftError, KeyError):
         """Restituisce la rappresentazione testuale leggibile dell'istanza di `PaoloSoftLookupError`.
 
         Returns:
-            str: Stringa formattata o percorso risultante dall'elaborazione.
+            str: Stringa formattata comprensiva di `[file:riga:carattere]`.
         """
-        return self.message
+        return PaoloSoftError.__str__(self)
 
 
 class PaoloSoftNotImplementedError(PaoloSoftError, NotImplementedError):

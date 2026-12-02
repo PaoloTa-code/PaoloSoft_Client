@@ -9,7 +9,57 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
+from core.error_location import (
+    append_source_location,
+    extract_exception_location,
+    format_exception_with_location,
+)
+
 logger = logging.getLogger(__name__)
+
+
+def _enrich_error_fallback_result(result: Any, exc: BaseException) -> Any:
+    """Garantisce che il valore restituito da `error_fallback` contenga `[file:riga:carattere]` dell'eccezione (`_enrich_error_fallback_result`).
+
+    Args:
+        result (Any): Risultato restituito dal callback `error_fallback(exc)`.
+        exc (BaseException): Eccezione catturata nel thread worker.
+
+    Returns:
+        Any: Risultato arricchito con le coordinate sorgente dell'eccezione.
+    """
+    loc = extract_exception_location(exc, skip_files=(__file__,))
+    if loc is None or result is None:
+        return result
+    if isinstance(result, dict):
+        enriched = dict(result)
+        is_err = (
+            enriched.get("ok") is False
+            or str(enriched.get("status") or "").upper() == "ERROR"
+            or bool(enriched.get("error_message"))
+            or bool(enriched.get("error"))
+        )
+        if is_err:
+            for key in ("error_message", "error", "message", "summary"):
+                val = enriched.get(key)
+                if isinstance(val, str) and val.strip():
+                    enriched[key] = append_source_location(val, loc)
+            enriched.setdefault("source_location", loc.to_dict())
+        return enriched
+    if isinstance(result, tuple) and len(result) >= 2 and result[0] is False and isinstance(result[1], str):
+        return (False, append_source_location(result[1], loc), *result[2:])
+    for attr in ("error_message", "error", "message"):
+        val = getattr(result, attr, None)
+        if isinstance(val, str) and val.strip():
+            if attr == "message" and getattr(result, "success", False) is True:
+                continue
+            new_val = append_source_location(val, loc)
+            if new_val != val:
+                try:
+                    object.__setattr__(result, attr, new_val)
+                except Exception:
+                    pass
+    return result
 
 _ACTIVE_TASKS_LOCK = threading.Lock()
 _ACTIVE_TASKS: set["BackgroundTask"] = set()
@@ -204,16 +254,18 @@ class BackgroundTask(QThread):
             if self._should_emit() and not self._cancel_event.is_set():
                 self.result_ready.emit(result)
         except Exception as exc:
-            logger.exception("Unhandled error in BackgroundTask: %s", exc)
+            formatted_err = format_exception_with_location(exc, skip_files=(__file__,))
+            logger.exception("Unhandled error in BackgroundTask: %s", formatted_err)
             if not self._should_emit() or self._cancel_event.is_set():
                 return
             if self._error_fallback is not None:
                 try:
-                    self.result_ready.emit(self._error_fallback(exc))
+                    fallback_result = self._error_fallback(exc)
+                    self.result_ready.emit(_enrich_error_fallback_result(fallback_result, exc))
                     return
                 except Exception:
                     pass
-            self.error.emit(str(exc))
+            self.error.emit(formatted_err)
 
 
 def stop_background_task(worker: Optional[BackgroundTask], timeout_ms: int = 2500) -> None:

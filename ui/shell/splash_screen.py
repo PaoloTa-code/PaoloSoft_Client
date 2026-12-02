@@ -66,6 +66,16 @@ class StartupOutcome:
     compatibility: dict[str, Any] = field(default_factory=dict)
     bootstrap: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        """Arricchisce `error_message` con `[file:riga:carattere]` sugli esiti di avvio falliti (`__post_init__`)."""
+        if not self.ready and self.error_message:
+            from core.error_location import ensure_error_message_with_location
+
+            self.error_message = ensure_error_message_with_location(
+                self.error_message,
+                skip_files=(__file__,),
+            )
+
 
 def run_github_startup_update(
     *,
@@ -274,8 +284,10 @@ class StartupWorker(QThread):
             outcome.compatibility = compat
             proto = int(compat.get("api_protocol_version") or 0)
             if proto < self._expected_protocol_version:
+                from core.error_location import ensure_error_message_with_location
+
                 outcome.error_kind = "incompatible"
-                outcome.error_message = (
+                outcome.error_message = ensure_error_message_with_location(
                     f"Versione Server non compatibile (protocollo v{proto} < v{self._expected_protocol_version})."
                 )
                 self.finished_outcome.emit(outcome)

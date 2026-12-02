@@ -412,6 +412,7 @@ class PmsServiceClient(BaseServiceClient):
                     ),
                     "option_expiration_time": request.option_expiration_time,
                     "register_deposit": request.register_deposit,
+                    "deposit_amount": getattr(request, "deposit_amount", None),
                     "existing_pms_code": request.existing_pms_code,
                     "convert_existing_option": request.convert_existing_option,
                     "payment_card_circuit": request.payment_card_circuit,

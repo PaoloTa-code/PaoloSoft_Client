@@ -6,6 +6,7 @@ Tutte le eccezioni applicative sono centralizzate nel modulo Layer 0 [`core/exce
 1. **Assenza totale di `Exception` generiche**: nessuna classe concreta deriva direttamente da `Exception` e nessun modulo di produzione solleva `Exception`, `RuntimeError`, `ValueError`, `PermissionError`, `FileNotFoundError`, `KeyError` o `NotImplementedError` generici.
 2. **Ereditarietà dalla classe built-in Python più appropriata**: ogni eccezione eredita sia da `PaoloSoftError` sia dall'eccezione standard Python semanticamente corretta (`ValueError`, `RuntimeError`, `PermissionError`, `FileNotFoundError`, `KeyError`, `NotImplementedError`, `ConnectionError`, `TimeoutError`).
 3. **Codice univoco (`PS-<DOMINIO>-<NNN>`) e descrizione diagnostica completa**: ogni eccezione espone un attributo `code`, una `description` dettagliata della causa/risoluzione, il messaggio contestuale `message` e il dizionario opzionale `details`, oltre ai metodi `format_debug()` e `to_dict()`.
+4. **Coordinate sorgente automatiche (`[file:riga:carattere]`)**: tramite [`core/error_location.py`](../core/error_location.py), ogni `PaoloSoftError`, ogni risposta HTTP di errore (`ErrorResponse` / `ActionResult`), ogni errore di job/CLI/worker asincrono e ogni finestra `QMessageBox.critical` / `QMessageBox.warning` o notifica tray di errore include automaticamente il file relativo, la riga e il carattere (1-based) in cui si è verificato il problema, preservando l'origine lato Server anche quando l'errore arriva sul Thin Client.
 
 ---
 

@@ -14,6 +14,7 @@ from typing import Any, Optional
 import httpx
 
 from core.config import LAN_API_TOKEN_HEADER, get_lan_api_token
+from core.error_location import SourceLocation, append_source_location, parse_source_location_tag
 from core.exceptions import (
     ServiceApiError,
     ServiceClientError,
@@ -310,6 +311,12 @@ class ServiceHttpClient:
                             err_code = str(body.get("error_code") or err_code)
                             err_msg = str(body.get("message") or body.get("detail") or err_msg)
                             details = dict(body.get("details") or {})
+                            remote_src = body.get("source_location") or details.get("source_location")
+                            remote_loc = SourceLocation.from_dict(remote_src) or parse_source_location_tag(err_msg)
+                            if remote_loc is not None:
+                                details["source_location"] = remote_loc.to_dict()
+                                details["source_location_remote"] = True
+                                err_msg = append_source_location(err_msg, remote_loc)
                     except Exception:
                         pass
                     if resp.status_code in (502, 503, 504):
@@ -502,6 +509,12 @@ class ServiceHttpClient:
                         err_code = str(body.get("error_code") or err_code)
                         err_msg = str(body.get("message") or body.get("detail") or err_msg)
                         details = dict(body.get("details") or {})
+                        remote_src = body.get("source_location") or details.get("source_location")
+                        remote_loc = SourceLocation.from_dict(remote_src) or parse_source_location_tag(err_msg)
+                        if remote_loc is not None:
+                            details["source_location"] = remote_loc.to_dict()
+                            details["source_location_remote"] = True
+                            err_msg = append_source_location(err_msg, remote_loc)
                 except Exception:
                     pass
                 if resp.status_code in (502, 503, 504):

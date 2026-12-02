@@ -6,13 +6,112 @@ import traceback
 from typing import Optional
 from PyQt6.QtCore import Qt, QThread
 from PyQt6.QtGui import QColor, QIcon, QPalette
-from PyQt6.QtWidgets import QApplication, QMessageBox, QToolTip
+from PyQt6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon, QToolTip
 
 from api_sdk.client_config import is_http_thin_client
 from core.config import get_configured_database_path, get_service_endpoint, is_local_service_url
+from core.error_location import ensure_error_message_with_location, format_exception_with_location
 from ui.shell.i18n_qt import TranslationManager
 from core.paths import app_dir, resource_path
 from ui.shell.main_window import MainWindow
+
+_ORIG_QT_ERROR_HOOKS: dict[str, object] = {}
+
+
+def install_qt_error_location_hooks() -> None:
+    """Installa hook idempotenti su `QMessageBox.critical/warning` e `QSystemTrayIcon.showMessage` per allegare `[file:riga:carattere]` (`install_qt_error_location_hooks`)."""
+    for method_name in ("critical", "warning"):
+        current_fn = getattr(QMessageBox, method_name, None)
+        if current_fn is None or getattr(current_fn, "_paolosoft_error_loc_wrapped", False):
+            continue
+        _ORIG_QT_ERROR_HOOKS[f"QMessageBox.{method_name}"] = current_fn
+
+        def _make_msgbox_wrapper(orig_fn):
+            """Costruisce il wrapper statico per `QMessageBox` che arricchisce il testo con `[file:riga:carattere]` (`_make_msgbox_wrapper`).
+
+            Args:
+                orig_fn: Metodo originale `QMessageBox.critical` o `QMessageBox.warning`.
+
+            Returns:
+                Callable: Funzione wrapper idempotente.
+            """
+            def _wrapped(*args, **kwargs):
+                """Intercetta il messaggio mostrato all'utente allegando file, riga e carattere se assenti (`_wrapped`).
+
+                Args:
+                    *args: Argomenti posizionali PyQt6 (`parent, title, text, ...`).
+                    **kwargs: Argomenti nominali PyQt6.
+
+                Returns:
+                    Any: Pulsante selezionato restituito dal `QMessageBox` originale.
+                """
+                args_list = list(args)
+                if len(args_list) >= 3 and isinstance(args_list[2], str):
+                    args_list[2] = ensure_error_message_with_location(
+                        args_list[2],
+                        skip_files=(__file__,),
+                    )
+                elif isinstance(kwargs.get("text"), str):
+                    kwargs = dict(kwargs)
+                    kwargs["text"] = ensure_error_message_with_location(
+                        kwargs["text"],
+                        skip_files=(__file__,),
+                    )
+                return orig_fn(*args_list, **kwargs)
+
+            _wrapped._paolosoft_error_loc_wrapped = True
+            return staticmethod(_wrapped)
+
+        setattr(QMessageBox, method_name, _make_msgbox_wrapper(current_fn))
+
+    current_tray_fn = getattr(QSystemTrayIcon, "showMessage", None)
+    if current_tray_fn is not None and not getattr(current_tray_fn, "_paolosoft_error_loc_wrapped", False):
+        _ORIG_QT_ERROR_HOOKS["QSystemTrayIcon.showMessage"] = current_tray_fn
+
+        def _wrapped_tray_show(self_tray, *args, **kwargs):
+            """Intercetta le notifiche di errore o avviso nella System Tray allegando `[file:riga:carattere]` (`_wrapped_tray_show`).
+
+            Args:
+                self_tray: Istanza `QSystemTrayIcon`.
+                *args: Argomenti posizionali `(title, msg, icon, msecs)`.
+                **kwargs: Argomenti nominali opzionali.
+
+            Returns:
+                Any: Risultato del metodo originale `QSystemTrayIcon.showMessage`.
+            """
+            args_list = list(args)
+            icon_val = args_list[2] if len(args_list) >= 3 else kwargs.get("icon")
+            is_err_icon = icon_val in (
+                QSystemTrayIcon.MessageIcon.Warning,
+                QSystemTrayIcon.MessageIcon.Critical,
+            )
+            if is_err_icon:
+                if len(args_list) >= 2 and isinstance(args_list[1], str):
+                    args_list[1] = ensure_error_message_with_location(
+                        args_list[1],
+                        skip_files=(__file__,),
+                    )
+                elif isinstance(kwargs.get("msg"), str):
+                    kwargs = dict(kwargs)
+                    kwargs["msg"] = ensure_error_message_with_location(
+                        kwargs["msg"],
+                        skip_files=(__file__,),
+                    )
+            return current_tray_fn(self_tray, *args_list, **kwargs)
+
+        _wrapped_tray_show._paolosoft_error_loc_wrapped = True
+        setattr(QSystemTrayIcon, "showMessage", _wrapped_tray_show)
+
+
+def uninstall_qt_error_location_hooks() -> None:
+    """Ripristina i metodi originali di `QMessageBox` e `QSystemTrayIcon` (utile nei test) (`uninstall_qt_error_location_hooks`)."""
+    for method_name in ("critical", "warning"):
+        orig = _ORIG_QT_ERROR_HOOKS.pop(f"QMessageBox.{method_name}", None)
+        if orig is not None:
+            setattr(QMessageBox, method_name, orig)
+    orig_tray = _ORIG_QT_ERROR_HOOKS.pop("QSystemTrayIcon.showMessage", None)
+    if orig_tray is not None:
+        setattr(QSystemTrayIcon, "showMessage", orig_tray)
 
 
 def register_runtime_adapters() -> None:
@@ -132,6 +231,7 @@ def _create_qt_application() -> QApplication:
     if os.path.exists(qss_path):
         with open(qss_path, "r", encoding="utf-8") as fh:
             app.setStyleSheet(fh.read())
+    install_qt_error_location_hooks()
     return app
 
 
@@ -402,6 +502,12 @@ def install_qt_excepthook(app: QApplication):
         handling = True
         try:
             if QThread.currentThread() == app.thread():
+                formatted_err = format_exception_with_location(
+                    exc_value,
+                    tb=exc_tb,
+                    fallback_message=exc_type.__name__,
+                    skip_files=(__file__,),
+                )
                 QMessageBox.critical(
                     app.activeWindow(),
                     app.tr("Errore Imprevisto"),
@@ -409,7 +515,7 @@ def install_qt_excepthook(app: QApplication):
                         "Si è verificato un errore imprevisto nell'interfaccia:\n\n"
                         "{error}\n\n"
                         "Dettagli tecnici salvati in:\n{log_path}"
-                    ).format(error=str(exc_value) or exc_type.__name__, log_path=log_path),
+                    ).format(error=formatted_err, log_path=log_path),
                 )
         finally:
             handling = False

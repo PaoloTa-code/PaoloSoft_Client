@@ -260,6 +260,7 @@ def build_pms_reservation_request_from_domain(
     is_group: bool = False,
     existing_pms_code: Optional[str] = None,
     convert_existing_option: bool = False,
+    manual_deposit_amount: Optional[float] = None,
 ) -> PmsReservationRequest:
     """Costruisce `PmsReservationRequest` da `Document` puro e cataloghi in memoria senza ORM (`build_pms_reservation_request_from_domain`).
 
@@ -277,6 +278,7 @@ def build_pms_reservation_request_from_domain(
         is_group (bool): Indica se documento gruppi.
         existing_pms_code (Optional[str]): Eventuale codice prenotazione PMS dell'opzione da convertire.
         convert_existing_option (bool): Se `True`, converte l'opzione PMS esistente anziché crearne una duplicata.
+        manual_deposit_amount (Optional[float]): Importo caparra confirmatoria inserito manualmente dall'operatore.
 
     Returns:
         PmsReservationRequest: Richiesta pronta per invio HTTP a `/api/v1/pms/reservations`.
@@ -348,6 +350,12 @@ def build_pms_reservation_request_from_domain(
         )
 
     is_quote = doc.kind == DocumentKind.QUOTATION
+    manual_deposit = round_currency(float(manual_deposit_amount or 0.0))
+    if manual_deposit < 0:
+        manual_deposit = 0.0
+    doc_caparra = round_currency(float(doc.caparra_amount or 0.0)) if (not is_quote and doc.caparra_amount) else 0.0
+    if doc_caparra < 0:
+        doc_caparra = 0.0
     v_rec = verification_record
     card_circuit = None
     verified_amount = None
@@ -401,6 +409,14 @@ def build_pms_reservation_request_from_domain(
         )
         note_text = f"{prefix}\n{note_text}".strip()
 
+    has_verified_dep = bool(verified_amount and verified_amount > 0)
+    resolved_deposit_amount: Optional[float] = None
+    if not is_quote:
+        if manual_deposit > 0:
+            resolved_deposit_amount = manual_deposit
+        elif not has_verified_dep and doc_caparra > 0:
+            resolved_deposit_amount = doc_caparra
+
     return PmsReservationRequest(
         document_id=doc.id,
         document_hash=doc.hash_id,
@@ -418,7 +434,8 @@ def build_pms_reservation_request_from_domain(
         is_optioned=is_quote,
         option_expiration_date=opt_exp_date,
         option_expiration_time=opt_exp_time,
-        register_deposit=(not is_quote) and bool(verified_amount and verified_amount > 0),
+        register_deposit=(not is_quote) and bool(manual_deposit > 0 or has_verified_dep),
+        deposit_amount=resolved_deposit_amount,
         existing_pms_code=existing_pms_code,
         convert_existing_option=bool(convert_existing_option and existing_pms_code),
         payment_card_circuit=card_circuit,

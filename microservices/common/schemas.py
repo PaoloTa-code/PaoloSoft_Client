@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from core.error_location import ensure_error_message_with_location
 
 
 class HealthResponse(BaseModel):
@@ -38,12 +40,14 @@ class ErrorResponse(BaseModel):
         error_code (str): Stringa o testo per errore codice (`error_code`).
         message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.
         request_id (str): Identificativo univoco relativo a richiesta (`request_id`).
+        source_location (Optional[dict[str, Any]]): Coordinate sorgente (`file`, `line`, `column`, `function`, `label`) in cui si è verificato l'errore.
         details (dict[str, Any]): Dizionario opzionale con metadati diagnostici aggiuntivi.
     """
     ok: bool = False
     error_code: str
     message: str
     request_id: str = ""
+    source_location: Optional[dict[str, Any]] = None
     details: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -58,3 +62,14 @@ class ActionResult(BaseModel):
     ok: bool
     message: str = ""
     data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _ensure_error_location(self) -> "ActionResult":
+        """Arricchisce automaticamente `message` con `[file:riga:carattere]` quando `ok=False` (`_ensure_error_location`).
+
+        Returns:
+            ActionResult: Istanza validata con coordinate sorgente allegate sugli esiti negativi.
+        """
+        if not self.ok and self.message:
+            self.message = ensure_error_message_with_location(self.message, skip_files=(__file__,))
+        return self

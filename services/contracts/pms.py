@@ -204,6 +204,7 @@ class PmsReservationRequest:
         rooms (tuple[PmsRoomReservationItem, ...]): Parametro relativo a camere (`rooms`).
         rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).
         reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).
+        deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).
     """
 
     document_id: Optional[int]
@@ -223,6 +224,7 @@ class PmsReservationRequest:
     option_expiration_date: Optional[date] = None
     option_expiration_time: Optional[str] = None
     register_deposit: bool = True
+    deposit_amount: Optional[float] = None
     existing_pms_code: Optional[str] = None
     convert_existing_option: bool = False
     payment_card_circuit: Optional[str] = None
@@ -245,6 +247,8 @@ class PmsReservationRequest:
             raise PmsReservationValidationError("Almeno una camera è richiesta per l'inserimento nel PMS.")
         if self.check_out <= self.check_in:
             raise PmsReservationValidationError("La data di partenza deve essere successiva alla data di arrivo.")
+        if self.deposit_amount is not None and self.deposit_amount < 0:
+            raise PmsReservationValidationError("L'importo della caparra confirmatoria non può essere negativo.")
 
     @property
     def pms_customer_full_name(self) -> str:
@@ -263,6 +267,24 @@ class PmsReservationRequest:
             float: Valore numerico o monetario calcolato.
         """
         return round_currency(sum(r.agreed_total_price for r in self.rooms))
+
+    @property
+    def effective_deposit_amount(self) -> float:
+        """Restituisce l'importo caparra effettivo da registrare sul PMS (`effective_deposit_amount`).
+
+        L'importo esplicito (`deposit_amount`, confermato o inserito dall'operatore tramite il pulsante
+        "Inserisci Caparra Confirmatoria") ha priorità sull'importo del pagamento online verificato.
+
+        Returns:
+            float: Importo caparra in Euro, `0.0` se nessuna caparra deve essere registrata.
+        """
+        manual = float(self.deposit_amount or 0.0)
+        if manual > 0:
+            return round_currency(manual)
+        verified = float(self.payment_verified_amount or 0.0)
+        if verified > 0:
+            return round_currency(verified)
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -284,6 +306,15 @@ class PmsInsertionResult:
     warnings: tuple[str, ...] = ()
     steps_completed: tuple[str, ...] = ()
     execution_time_sec: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Arricchisce i messaggi di errore di `PmsInsertionResult` con `[file:riga:carattere]` (`__post_init__`)."""
+        if not self.success and self.message:
+            from core.error_location import ensure_error_message_with_location
+
+            enriched = ensure_error_message_with_location(self.message, skip_files=(__file__,))
+            if enriched != self.message:
+                object.__setattr__(self, "message", enriched)
 
 
 @dataclass(frozen=True)
