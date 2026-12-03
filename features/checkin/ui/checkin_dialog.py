@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QDate, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QFont, QGuiApplication
+from PyQt6.QtGui import QBrush, QColor, QFont, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -1122,14 +1123,18 @@ class CheckinDesktopDialog(QDialog):
         self.queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
+        self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue_table.customContextMenuRequested.connect(self._on_queue_context_menu)
+        self._queue_delete_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.queue_table)
+        self._queue_delete_shortcut.activated.connect(self._delete_selected_session)
         left_l.addWidget(self.queue_table, 1)
 
         queue_actions = QHBoxLayout()
         queue_actions.setSpacing(6)
-        self.btn_delete_session = QPushButton("Elimina Sessione")
+        self.btn_delete_session = QPushButton("Cancella Camera")
         self.btn_delete_session.setEnabled(False)
         self.btn_delete_session.setToolTip(
-            "Elimina definitivamente la sessione selezionata e tutte le relative foto per ricominciare daccapo."
+            "Cancella definitivamente la camera selezionata dalla coda (incluse le foto) per ricominciare daccapo. Scorciatoia: tasto Canc."
         )
         self.btn_delete_session.setStyleSheet(
             "QPushButton { background: #FFF5F5; color: #B91C1C; border: 1px solid #FECACA; font-weight: 700; padding: 5px 10px; border-radius: 6px; }"
@@ -1141,7 +1146,7 @@ class CheckinDesktopDialog(QDialog):
         self.btn_purge_sessions = QPushButton("Svuota Coda")
         self.btn_purge_sessions.setEnabled(False)
         self.btn_purge_sessions.setToolTip(
-            "Elimina tutte le sessioni visualizzate (e relative foto) dal Server per ripartire da zero."
+            "Elimina tutte le camere visualizzate nella coda (e relative foto) dal Server per ripartire da zero."
         )
         self.btn_purge_sessions.setStyleSheet(
             "QPushButton { background: #FFFFFF; color: #991B1B; border: 1px solid #FCA5A5; font-weight: 600; padding: 5px 10px; border-radius: 6px; }"
@@ -1149,7 +1154,6 @@ class CheckinDesktopDialog(QDialog):
         )
         self.btn_purge_sessions.clicked.connect(self._purge_visible_or_all_sessions)
         queue_actions.addWidget(self.btn_purge_sessions)
-        queue_actions.addStretch()
         left_l.addLayout(queue_actions)
         splitter.addWidget(left_w)
 
@@ -1189,7 +1193,7 @@ class CheckinDesktopDialog(QDialog):
 
         pms_bar = QHBoxLayout()
         pms_bar.setSpacing(6)
-        self.upload_guarantee_cb = QCheckBox("Carica foto garanzia in Allegati TeamSystem")
+        self.upload_guarantee_cb = QCheckBox("Carica foto (Documenti + Garanzia) in Allegati TeamSystem")
         self.upload_guarantee_cb.setChecked(True)
         pms_bar.addWidget(self.upload_guarantee_cb)
         pms_bar.addStretch()
@@ -1217,7 +1221,7 @@ class CheckinDesktopDialog(QDialog):
         right_l.addWidget(self.photo_viewer, 1)
         splitter.addWidget(right_w)
 
-        splitter.setSizes([230, 600, 410])
+        splitter.setSizes([260, 580, 400])
         root.addWidget(splitter, 1)
 
         self._apply_responsive_window_geometry(parent)
@@ -1987,7 +1991,7 @@ class CheckinDesktopDialog(QDialog):
             QMessageBox.warning(self, "Errore rimozione ospite", str(exc))
 
     def _submit_current_session_to_pms(self) -> None:
-        """Salva tutti gli slot e invia ospiti + allegati garanzia a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        """Salva tutti gli slot e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
         if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         if not self._save_all_guest_slots():
@@ -1995,10 +1999,12 @@ class CheckinDesktopDialog(QDialog):
         sid = self._current_session["id"]
         self.btn_submit_pms.setEnabled(False)
         self.btn_submit_pms.setText("Invio a TeamSystem in corso...")
+        upload_photos = self.upload_guarantee_cb.isChecked()
         try:
             res = self._client.submit_to_pms(
                 sid,
-                upload_guarantee=self.upload_guarantee_cb.isChecked(),
+                upload_guarantee=upload_photos,
+                upload_documents=upload_photos,
             )
             updated = res.get("session") or self._client.get_session(sid)
             self._load_session_into_editor(updated)
@@ -2008,7 +2014,7 @@ class CheckinDesktopDialog(QDialog):
                 self,
                 "Inviato a TeamSystem",
                 f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
-                f"Allegati garanzia caricati: {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
+                f"Foto allegate (Documenti + Garanzia): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
                 "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
             )
         except Exception as exc:
@@ -2059,6 +2065,22 @@ class CheckinDesktopDialog(QDialog):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.photo_viewer.clear_cache()
             self.refresh_sessions()
+
+    def _on_queue_context_menu(self, pos: Any) -> None:
+        """Mostra il menu contestuale tasto destro sulla coda laterale per cancellare rapidamente una camera (`_on_queue_context_menu`).
+
+        Args:
+            pos (Any): Posizione `QPoint` del clic rispetto alla viewport della tabella.
+        """
+        idx = self.queue_table.indexAt(pos)
+        if not idx.isValid():
+            return
+        self.queue_table.selectRow(idx.row())
+        menu = QMenu(self)
+        act_del = menu.addAction("Cancella camera dalla coda...")
+        chosen = menu.exec(self.queue_table.viewport().mapToGlobal(pos))
+        if chosen == act_del:
+            self._delete_selected_session()
 
     def _delete_selected_session(self) -> None:
         """Elimina definitivamente la sessione check-in attualmente selezionata (e relative foto) previa conferma (`_delete_selected_session`)."""

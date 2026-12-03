@@ -576,13 +576,15 @@ class CheckinServicePort(Protocol):
         *,
         operation_id: Optional[str] = None,
         upload_guarantee: bool = True,
+        upload_documents: bool = True,
     ) -> dict[str, Any]:
-        """Invia gli ospiti e gli allegati garanzia a TeamSystem (`submit_to_pms`).
+        """Invia gli ospiti e gli allegati (documenti e garanzia) a TeamSystem (`submit_to_pms`).
 
         Args:
             session_id (str): UUID sessione.
             operation_id (Optional[str]): ID operazione opzionale.
             upload_guarantee (bool): Se `True`, allega anche le foto garanzia.
+            upload_documents (bool): Se `True`, allega anche le foto dei documenti ospiti.
 
         Returns:
             dict[str, Any]: Esito sincronizzazione PMS.

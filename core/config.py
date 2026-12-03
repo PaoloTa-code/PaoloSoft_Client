@@ -737,6 +737,7 @@ DEFAULT_CHECKIN_VLM_MODEL = "qwen2.5vl:7b"
 DEFAULT_CHECKIN_TIMEOUT_SECONDS = 120.0
 DEFAULT_CHECKIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 1800
+DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT = False
 
 
 def get_checkin_config() -> dict[str, Any]:
@@ -791,6 +792,10 @@ def get_checkin_config() -> dict[str, Any]:
     default_media_rel = os.path.join("data", "checkin_media")
     media_dir = resolve_project_subpath(str(raw_media_dir) if raw_media_dir else None, default_media_rel)
 
+    allow_mobile_direct_pms_submit = bool(
+        sec.get("allow_mobile_direct_pms_submit", DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT)
+    )
+
     return {
         "ocr_enabled": ocr_enabled,
         "ollama_base_url": ollama_url,
@@ -799,6 +804,7 @@ def get_checkin_config() -> dict[str, Any]:
         "max_image_bytes": max_image_bytes,
         "max_image_dimension": max_image_dimension,
         "media_dir": media_dir,
+        "allow_mobile_direct_pms_submit": allow_mobile_direct_pms_submit,
     }
 
 
@@ -809,6 +815,7 @@ def save_checkin_config(
     vlm_model: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
     media_dir: Optional[str] = None,
+    allow_mobile_direct_pms_submit: Optional[bool] = None,
 ) -> dict[str, Any]:
     """Salva in modo atomico i parametri della sezione `checkin` in `config.json` (`save_checkin_config`).
 
@@ -818,6 +825,7 @@ def save_checkin_config(
         vlm_model (Optional[str]): Tag del modello VLM Ollama (es. `'qwen2.5vl:7b'`).
         timeout_seconds (Optional[float]): Timeout massimo in secondi per la chiamata VLM.
         media_dir (Optional[str]): Percorso relativo o assoluto della directory protetta per le foto.
+        allow_mobile_direct_pms_submit (Optional[bool]): Abilita/disabilita l'invio diretto a TeamSystem dallo smartphone.
 
     Returns:
         dict[str, Any]: Configurazione check-in aggiornata e normalizzata.
@@ -843,6 +851,8 @@ def save_checkin_config(
                 pass
         if media_dir is not None and str(media_dir).strip():
             sec["media_dir"] = str(media_dir).strip()
+        if allow_mobile_direct_pms_submit is not None:
+            sec["allow_mobile_direct_pms_submit"] = bool(allow_mobile_direct_pms_submit)
         cfg["checkin"] = sec
 
     _update_config(_mutate)

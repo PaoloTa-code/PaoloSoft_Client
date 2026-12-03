@@ -302,18 +302,23 @@ class CheckinServiceClient(BaseServiceClient):
         *,
         operation_id: Optional[str] = None,
         upload_guarantee: bool = True,
+        upload_documents: bool = True,
     ) -> dict[str, Any]:
-        """Invia gli ospiti della sessione al tab `Alloggi` e le foto garanzia agli `Allegati` di TeamSystem (`submit_to_pms`).
+        """Invia gli ospiti della sessione al tab `Alloggi` e le foto (documenti + garanzia) agli `Allegati` di TeamSystem (`submit_to_pms`).
 
         Args:
             session_id (str): UUID sessione.
             operation_id (Optional[str]): Eventuale ID operazione per barra di avanzamento.
             upload_guarantee (bool): Se `True`, allega anche le foto garanzia acquisite.
+            upload_documents (bool): Se `True`, allega anche le foto dei documenti ospiti acquisite.
 
         Returns:
             dict[str, Any]: Risposta completa con `session`, `guests_written`, `attachments`, `message`.
         """
-        body: dict[str, Any] = {"upload_guarantee": bool(upload_guarantee)}
+        body: dict[str, Any] = {
+            "upload_guarantee": bool(upload_guarantee),
+            "upload_documents": bool(upload_documents),
+        }
         if operation_id:
             body["operation_id"] = operation_id
         return self._http().post(
