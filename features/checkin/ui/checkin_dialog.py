@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QDate, Qt, QTimer
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtGui import QBrush, QColor, QFont, QGuiApplication
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -1113,11 +1113,13 @@ class CheckinDesktopDialog(QDialog):
         left_l.setContentsMargins(0, 0, 0, 0)
         left_l.setSpacing(5)
         left_l.addWidget(QLabel("<b>Coda Check-in Mobile</b>"))
-        self.queue_table = QTableWidget(0, 5)
-        self.queue_table.setHorizontalHeaderLabels(["Camera", "Prenotante", "Stato", "Ospiti", "Foto"])
+        self.queue_table = QTableWidget(0, 2)
+        self.queue_table.setHorizontalHeaderLabels(["Camera", "Inserito nel PMS"])
         self.queue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.queue_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.queue_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.queue_table.verticalHeader().setVisible(False)
+        self.queue_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.queue_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
         left_l.addWidget(self.queue_table, 1)
@@ -1215,7 +1217,7 @@ class CheckinDesktopDialog(QDialog):
         right_l.addWidget(self.photo_viewer, 1)
         splitter.addWidget(right_w)
 
-        splitter.setSizes([310, 540, 390])
+        splitter.setSizes([230, 600, 410])
         root.addWidget(splitter, 1)
 
         self._apply_responsive_window_geometry(parent)
@@ -1575,6 +1577,40 @@ class CheckinDesktopDialog(QDialog):
         except Exception:
             pass
 
+    @staticmethod
+    def _build_queue_pms_status_item(sess: dict[str, Any]) -> QTableWidgetItem:
+        """Costruisce la cella `Inserito nel PMS` della coda laterale con colore e stato chiari (`_build_queue_pms_status_item`).
+
+        Args:
+            sess (dict[str, Any]): Dizionario sessione check-in restituito dal Server.
+
+        Returns:
+            QTableWidgetItem: Elemento tabella formattato con l'esito di inserimento nel PMS.
+        """
+        st_code = str(sess.get("status") or "").upper()
+        guests = sess.get("guests") or []
+        any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
+
+        if st_code == SESSION_STATUS_SYNCED_TO_PMS:
+            text, fg, bg, bold = "✓ Inserito nel PMS", "#166534", "#DCFCE7", True
+        elif st_code == "SYNCING":
+            text, fg, bg, bold = "Invio nel PMS...", "#1D4ED8", "#DBEAFE", True
+        elif st_code == SESSION_STATUS_ERROR:
+            text, fg, bg, bold = "✗ Errore PMS", "#991B1B", "#FEE2E2", True
+        elif any_proc:
+            text, fg, bg, bold = "Non inserito (OCR...)", "#1D4ED8", "#EFF6FF", False
+        else:
+            text, fg, bg, bold = "Non inserito", "#92400E", "#FEF3C7", False
+
+        item = QTableWidgetItem(text)
+        item.setForeground(QBrush(QColor(fg)))
+        item.setBackground(QBrush(QColor(bg)))
+        if bold:
+            font = QFont(item.font())
+            font.setBold(True)
+            item.setFont(font)
+        return item
+
     def refresh_sessions(self) -> None:
         """Ricarica la tabella Coda Check-in Mobile applicando i filtri correnti (`refresh_sessions`)."""
         selected_id = self._current_session.get("id") if self._current_session else None
@@ -1605,19 +1641,14 @@ class CheckinDesktopDialog(QDialog):
         self.queue_table.setRowCount(len(self._sessions))
         row_to_select = -1
         for idx, s in enumerate(self._sessions):
-            guests = s.get("guests") or []
-            st_code = str(s.get("status") or "")
-            any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
-            st_text = _SESSION_STATUS_LABELS.get(st_code, st_code) + (" (OCR...)" if any_proc else "")
-            media_cnt = int(s.get("active_media_count") or 0)
-            media_mb = _format_bytes_mb(int(s.get("active_media_bytes") or 0))
             room_item = QTableWidgetItem(str(s.get("room_number") or "N/A"))
             room_item.setData(Qt.ItemDataRole.UserRole, s.get("id"))
+            room_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            room_font = QFont(room_item.font())
+            room_font.setBold(True)
+            room_item.setFont(room_font)
             self.queue_table.setItem(idx, 0, room_item)
-            self.queue_table.setItem(idx, 1, QTableWidgetItem(str(s.get("main_guest_name") or "")))
-            self.queue_table.setItem(idx, 2, QTableWidgetItem(st_text))
-            self.queue_table.setItem(idx, 3, QTableWidgetItem(str(len(guests))))
-            self.queue_table.setItem(idx, 4, QTableWidgetItem(f"{media_cnt} ({media_mb})" if media_cnt else "0"))
+            self.queue_table.setItem(idx, 1, self._build_queue_pms_status_item(s))
             if selected_id and s.get("id") == selected_id:
                 row_to_select = idx
         self.queue_table.blockSignals(False)
@@ -1778,18 +1809,12 @@ class CheckinDesktopDialog(QDialog):
         except Exception:
             return
 
-        # Aggiorna copia in cache nella lista sinistra e la cella stato
+        # Aggiorna copia in cache nella lista sinistra e la cella stato inserimento PMS
         for idx, s in enumerate(self._sessions):
             if s.get("id") == sid:
                 self._sessions[idx] = fresh
-                st_code = str(fresh.get("status") or "")
-                any_proc_fresh = any(
-                    str(g.get("ocr_status") or "").upper() == "PROCESSING"
-                    for g in (fresh.get("guests") or [])
-                )
-                st_text = _SESSION_STATUS_LABELS.get(st_code, st_code) + (" (OCR...)" if any_proc_fresh else "")
                 if idx < self.queue_table.rowCount():
-                    self.queue_table.setItem(idx, 2, QTableWidgetItem(st_text))
+                    self.queue_table.setItem(idx, 1, self._build_queue_pms_status_item(fresh))
                 break
 
         fresh_statuses = {

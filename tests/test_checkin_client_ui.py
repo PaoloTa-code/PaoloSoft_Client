@@ -503,7 +503,7 @@ def test_checkin_desktop_delete_purge_sessions_and_responsive_geometry(monkeypat
             "arrival_date": "2026-12-02",
             "departure_date": "2026-12-03",
             "main_guest_name": "BIANCHI LUCA",
-            "status": "DRAFT",
+            "status": "SYNCED_TO_PMS",
             "guarantee_media": [],
             "active_media_count": 0,
             "active_media_bytes": 0,
@@ -552,6 +552,18 @@ def test_checkin_desktop_delete_purge_sessions_and_responsive_geometry(monkeypat
             assert dlg.width() <= avail.width()
         assert bool(dlg.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint)
         assert dlg.queue_table.rowCount() == 2
+        assert dlg.queue_table.columnCount() == 2
+        assert dlg.queue_table.horizontalHeaderItem(0).text() == "Camera"
+        assert dlg.queue_table.horizontalHeaderItem(1).text() == "Inserito nel PMS"
+        assert dlg.queue_table.item(0, 0).text() == "101"
+        assert dlg.queue_table.item(0, 1).text() == "Non inserito"
+        assert dlg.queue_table.item(1, 0).text() == "102"
+        assert "Inserito nel PMS" in dlg.queue_table.item(1, 1).text()
+        # Il pannello laterale Coda non deve mai mostrare il nome del prenotante
+        for r in range(dlg.queue_table.rowCount()):
+            for c in range(dlg.queue_table.columnCount()):
+                cell_txt = dlg.queue_table.item(r, c).text()
+                assert "ROSSI" not in cell_txt and "BIANCHI" not in cell_txt
         assert dlg.btn_delete_session.isEnabled() is True
         assert dlg.btn_purge_sessions.isEnabled() is True
 
