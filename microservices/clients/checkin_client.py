@@ -257,15 +257,21 @@ class CheckinServiceClient(BaseServiceClient):
         data: Optional[dict[str, Any]] = None,
         guest_type: Optional[str] = None,
         is_minor_without_document: Optional[bool] = None,
+        without_document: Optional[bool] = None,
+        without_document_member_type: Optional[str] = None,
+        copy_from_guarantor: bool = False,
     ) -> dict[str, Any]:
-        """Aggiorna i campi anagrafici di uno slot ospite o attiva/disattiva il toggle minore senza documento (`patch_guest_slot`).
+        """Aggiorna i campi anagrafici di uno slot ospite, lo switch senza documento o copia i dati dal garante (`patch_guest_slot`).
 
         Args:
             session_id (str): UUID sessione.
             slot_index (int): Indice 1-based dello slot ospite.
             data (Optional[dict[str, Any]]): Campi anagrafici modificati dall'operatore.
             guest_type (Optional[str]): Ruolo Alloggiati esplicito (`SINGLE_GUEST`, `HEAD_OF_FAMILY`, `FAMILY`, ecc.).
-            is_minor_without_document (Optional[bool]): Toggle rapido minore senza documento.
+            is_minor_without_document (Optional[bool]): Alias retrocompatibile del toggle senza documento.
+            without_document (Optional[bool]): Toggle rapido Familiare / Membro gruppo senza documento.
+            without_document_member_type (Optional[str]): `'FAMILY'` oppure `'GROUP_MEMBER'`.
+            copy_from_guarantor (bool): Se `True`, copia Cognome/Cittadinanza/Residenza da Ospite 1.
 
         Returns:
             dict[str, Any]: Sessione aggiornata.
@@ -277,6 +283,12 @@ class CheckinServiceClient(BaseServiceClient):
             body["guest_type"] = guest_type
         if is_minor_without_document is not None:
             body["is_minor_without_document"] = bool(is_minor_without_document)
+        if without_document is not None:
+            body["without_document"] = bool(without_document)
+        if without_document_member_type is not None:
+            body["without_document_member_type"] = str(without_document_member_type)
+        if copy_from_guarantor:
+            body["copy_from_guarantor"] = True
         res = self._http().patch(
             f"/api/v1/checkin/sessions/{session_id}/guests/{int(slot_index)}",
             json=body,

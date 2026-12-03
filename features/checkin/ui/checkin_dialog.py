@@ -39,6 +39,10 @@ from core.service_ports import CheckinServicePort, get_checkin_service_client
 from features.checkin.ui.pairing_dialog import SmartphonePairingDialog
 from features.checkin.ui.photo_viewer import CheckinPhotoViewerWidget
 from services.contracts.checkin import (
+    ALLOGGIATI_GUEST_TYPE_CODES,
+    ALLOGGIATI_MAX_DOC_NUMBER_LEN,
+    ALLOGGIATI_MAX_FIRST_NAME_LEN,
+    ALLOGGIATI_MAX_LAST_NAME_LEN,
     DOCUMENT_PS_LABELS_IT,
     GUARANTOR_GUEST_TYPES,
     GUEST_TYPE_FAMILY,
@@ -296,19 +300,23 @@ class GuestSlotEditorWidget(QWidget):
         doc_types: list[dict[str, Any]],
         client: CheckinServicePort,
         on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
+        on_copy_from_guarantor: Optional[Callable[[int], None]] = None,
         on_retry_ocr: Optional[Callable[[int, str], None]] = None,
+        is_group_reservation: bool = False,
         ai_available: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
-        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, stato OCR live, blocco durante elaborazione e scelta Classico/AI (`__init__`).
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, limiti Alloggiati, switch senza documento e scelta Classico/AI (`__init__`).
 
         Args:
             guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
             countries (list[dict[str, Any]]): Catalogo Stati TeamSystem.
             doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
             client (CheckinServicePort): Client HTTP per lookup comuni.
-            on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per il toggle minore senza documento.
+            on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per lo switch Familiare / Membro gruppo senza documento.
+            on_copy_from_guarantor (Optional[Callable[[int], None]]): Callback 1-click per copiare Cognome/Cittadinanza/Residenza da Ospite 1.
             on_retry_ocr (Optional[Callable[[int, str], None]]): Callback `(slot_index, ocr_mode)` per rilanciare OCR classico o AI.
+            is_group_reservation (bool): `True` se la prenotazione è di gruppo (`isGroup=True`).
             ai_available (bool): Indica se Ollama AI è raggiungibile e pronto per l'estrazione opzionale.
             parent (Optional[QWidget]): Widget padre PyQt6.
         """
@@ -319,11 +327,14 @@ class GuestSlotEditorWidget(QWidget):
         self._countries = list(countries or [])
         self._doc_types = list(doc_types or _FALLBACK_DOC_TYPES)
         self._on_minor_toggle = on_minor_toggle
+        self._on_copy_from_guarantor = on_copy_from_guarantor
         self._on_retry_ocr = on_retry_ocr
+        self._is_group_reservation = bool(is_group_reservation)
         self._ai_available = bool(ai_available)
         self._ocr_status = str(guest.get("ocr_status") or "PENDING").upper()
         self.btn_retry_ocr: Optional[QPushButton] = None
         self.btn_extract_ai: Optional[QPushButton] = None
+        self.btn_copy_from_guarantor: Optional[QPushButton] = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -371,10 +382,26 @@ class GuestSlotEditorWidget(QWidget):
 
         status_row.addStretch()
 
-        self.minor_cb = QCheckBox("Minore senza documento (Membro Famiglia)")
-        self.minor_cb.setChecked(str(guest.get("guest_type") or "") == GUEST_TYPE_FAMILY)
+        no_doc_label = (
+            "Membro gruppo senza documento"
+            if self._is_group_reservation
+            else "Familiare senza documento (Capo Famiglia = Ospite 1)"
+        )
+        self.minor_cb = QCheckBox(no_doc_label)
+        cur_gt = str(guest.get("guest_type") or "")
+        self.minor_cb.setChecked(cur_gt in (GUEST_TYPE_FAMILY, GUEST_TYPE_GROUP_MEMBER))
         self.minor_cb.toggled.connect(self._handle_minor_toggled)
         status_row.addWidget(self.minor_cb)
+
+        if self.slot_index > 1:
+            self.btn_copy_from_guarantor = QPushButton("📋 Copia da Ospite 1")
+            self.btn_copy_from_guarantor.setStyleSheet("padding: 3px 8px; font-size: 12px;")
+            self.btn_copy_from_guarantor.setToolTip(
+                "Copia Cognome, Cittadinanza e Residenza da Ospite 1 (Capo Famiglia / Capo Gruppo)."
+            )
+            self.btn_copy_from_guarantor.setVisible(cur_gt in (GUEST_TYPE_FAMILY, GUEST_TYPE_GROUP_MEMBER))
+            self.btn_copy_from_guarantor.clicked.connect(self._handle_copy_from_guarantor_clicked)
+            status_row.addWidget(self.btn_copy_from_guarantor)
         outer.addLayout(status_row)
 
         # Pannello di avanzamento OCR live (visibile solo in stato PROCESSING)
@@ -432,13 +459,17 @@ class GuestSlotEditorWidget(QWidget):
             GUEST_TYPE_GROUP_HEAD,
             GUEST_TYPE_GROUP_MEMBER,
         ):
-            self.guest_type_cb.addItem(GUEST_TYPE_LABELS_IT.get(code, code), code)
+            ps_num = ALLOGGIATI_GUEST_TYPE_CODES.get(code, "")
+            lbl = f"{ps_num} · {GUEST_TYPE_LABELS_IT.get(code, code)}" if ps_num else GUEST_TYPE_LABELS_IT.get(code, code)
+            self.guest_type_cb.addItem(lbl, code)
         self._select_combo_data(self.guest_type_cb, str(guest.get("guest_type") or GUEST_TYPE_SINGLE))
         self.guest_type_cb.currentIndexChanged.connect(self._refresh_conditional_state)
-        form.addRow("Tipo Ospite:", self.guest_type_cb)
+        form.addRow("Tipo Ospite (Alloggiati):", self.guest_type_cb)
 
         self.last_name_ed = QLineEdit(str(self._guest_data.get("last_name") or ""))
+        self.last_name_ed.setMaxLength(ALLOGGIATI_MAX_LAST_NAME_LEN)
         self.first_name_ed = QLineEdit(str(self._guest_data.get("first_name") or ""))
+        self.first_name_ed.setMaxLength(ALLOGGIATI_MAX_FIRST_NAME_LEN)
         self.gender_cb = QComboBox()
         self.gender_cb.addItem("-- Seleziona --", "")
         self.gender_cb.addItem("Maschio (MALE)", "MALE")
@@ -447,6 +478,7 @@ class GuestSlotEditorWidget(QWidget):
         self.birth_date_ed = QLineEdit(str(self._guest_data.get("birth_date") or ""))
         self.birth_date_ed.setPlaceholderText("YYYY-MM-DD")
         self.fiscal_code_ed = QLineEdit(str(self._guest_data.get("fiscal_code") or ""))
+        self.fiscal_code_ed.setMaxLength(16)
 
         self.citizenship_cb = self._build_country_combo(
             selected_id=self._guest_data.get("citizenship_country_id"),
@@ -454,8 +486,8 @@ class GuestSlotEditorWidget(QWidget):
             selected_name=self._guest_data.get("citizenship_name"),
         )
 
-        form.addRow(self._label_with_conf("Cognome *:", conf.get("last_name")), self.last_name_ed)
-        form.addRow(self._label_with_conf("Nome *:", conf.get("first_name")), self.first_name_ed)
+        form.addRow(self._label_with_conf("Cognome * (max 50):", conf.get("last_name")), self.last_name_ed)
+        form.addRow(self._label_with_conf("Nome * (max 30):", conf.get("first_name")), self.first_name_ed)
         form.addRow(self._label_with_conf("Genere *:", conf.get("gender")), self.gender_cb)
         form.addRow(self._label_with_conf("Data nascita *:", conf.get("birth_date")), self.birth_date_ed)
         form.addRow(self._label_with_conf("Cittadinanza *:", conf.get("citizenship")), self.citizenship_cb)
@@ -477,11 +509,12 @@ class GuestSlotEditorWidget(QWidget):
             postal_code=ba.get("postal_code"),
         )
         self.birth_city_foreign_ed = QLineEdit(str(ba.get("city") or ""))
-        form.addRow(self._label_with_conf("Stato nascita *:", conf.get("birth_place")), self.birth_country_cb)
+        birth_conf = conf.get("birth_address") or conf.get("birth_place")
+        form.addRow(self._label_with_conf("Stato nascita *:", birth_conf), self.birth_country_cb)
         form.addRow("Comune nascita (IT):", self.birth_muni)
         form.addRow("Città nascita (Estero):", self.birth_city_foreign_ed)
 
-        # Residenza
+        # Residenza (solo TeamSystem PMS, non trasmessa ad Alloggiati Web)
         ra = self._guest_data.get("residence_address") if isinstance(self._guest_data.get("residence_address"), dict) else {}
         self.res_country_cb = self._build_country_combo(
             selected_id=ra.get("country_id"),
@@ -497,15 +530,17 @@ class GuestSlotEditorWidget(QWidget):
             postal_code=ra.get("postal_code"),
         )
         self.res_address_ed = QLineEdit(str(ra.get("address") or ""))
-        form.addRow(self._label_with_conf("Stato residenza *:", conf.get("residence")), self.res_country_cb)
+        res_conf = conf.get("residence_address") or conf.get("residence")
+        form.addRow(self._label_with_conf("Stato residenza (solo PMS) *:", res_conf), self.res_country_cb)
         form.addRow("Comune residenza (IT):", self.res_muni)
         form.addRow("Indirizzo residenza:", self.res_address_ed)
 
         # Documento d'Identità
         doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
-        self.doc_group = QGroupBox("Documento d'Identità")
+        self.doc_group = QGroupBox("Documento d'Identità (Alloggiati Web)")
         doc_form = QFormLayout(self.doc_group)
         self.doc_type_cb = QComboBox()
+        self.doc_type_cb.setMaxVisibleItems(20)
         self.doc_type_cb.addItem("-- Seleziona tipo documento --", {})
         for dt in self._doc_types:
             self.doc_type_cb.addItem(
@@ -514,6 +549,7 @@ class GuestSlotEditorWidget(QWidget):
             )
         self._select_doc_type(doc.get("document_id"), doc.get("document_ps_code"))
         self.doc_number_ed = QLineEdit(str(doc.get("number") or ""))
+        self.doc_number_ed.setMaxLength(ALLOGGIATI_MAX_DOC_NUMBER_LEN)
         self.doc_exp_ed = QLineEdit(str(doc.get("expiration_date") or ""))
         self.doc_exp_ed.setPlaceholderText("YYYY-MM-DD")
         self.doc_country_cb = self._build_country_combo(
@@ -529,9 +565,10 @@ class GuestSlotEditorWidget(QWidget):
             province=None,
         )
 
+        exp_conf = conf.get("document_expiry_date") or conf.get("document_expiration")
         doc_form.addRow(self._label_with_conf("Tipo Documento *:", conf.get("document_type")), self.doc_type_cb)
-        doc_form.addRow(self._label_with_conf("Numero *:", conf.get("document_number")), self.doc_number_ed)
-        doc_form.addRow(self._label_with_conf("Scadenza *:", conf.get("document_expiration")), self.doc_exp_ed)
+        doc_form.addRow(self._label_with_conf("Numero * (max 20):", conf.get("document_number")), self.doc_number_ed)
+        doc_form.addRow(self._label_with_conf("Scadenza (TeamSystem) *:", exp_conf), self.doc_exp_ed)
         doc_form.addRow(self._label_with_conf("Stato emissione *:", conf.get("document_issue_place")), self.doc_country_cb)
         doc_form.addRow("Comune emissione (IT):", self.doc_city_muni)
         form.addRow(self.doc_group)
@@ -561,6 +598,8 @@ class GuestSlotEditorWidget(QWidget):
         # Blocca tutti i controlli di modifica mentre il motore AI sta estraendo i dati
         self._form_content.setEnabled(not processing)
         self.minor_cb.setEnabled(not processing)
+        if self.btn_copy_from_guarantor is not None:
+            self.btn_copy_from_guarantor.setEnabled(not processing)
         if self.btn_retry_ocr is not None:
             self.btn_retry_ocr.setEnabled(not processing)
             self.btn_retry_ocr.setVisible(not processing)
@@ -596,6 +635,11 @@ class GuestSlotEditorWidget(QWidget):
         """Inoltra al dialogo genitore la richiesta di migliorare/estrarre i dati dello slot tramite AI Ollama (`_handle_extract_ai_clicked`)."""
         if self._on_retry_ocr is not None and not self.is_processing():
             self._on_retry_ocr(self.slot_index, "ai")
+
+    def _handle_copy_from_guarantor_clicked(self) -> None:
+        """Inoltra al dialogo genitore la richiesta di copiare Cognome/Cittadinanza/Residenza da Ospite 1 (`_handle_copy_from_guarantor_clicked`)."""
+        if self._on_copy_from_guarantor is not None and not self.is_processing():
+            self._on_copy_from_guarantor(self.slot_index)
 
     @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:
@@ -713,10 +757,12 @@ class GuestSlotEditorWidget(QWidget):
         needs_doc = gt in GUARANTOR_GUEST_TYPES
         self.doc_group.setEnabled(needs_doc)
         self.doc_group.setTitle(
-            "Documento d'Identità (Obbligatorio)"
+            "Documento d'Identità (Alloggiati Web — Obbligatorio)"
             if needs_doc
-            else "Documento d'Identità (Non richiesto per Membro Famiglia / Gruppo)"
+            else "Documento d'Identità (Non richiesto — Campi vuoti in Alloggiati Web)"
         )
+        if self.btn_copy_from_guarantor is not None:
+            self.btn_copy_from_guarantor.setVisible(not needs_doc)
 
         birth_iso = str(self._current_country_meta(self.birth_country_cb).get("iso_code") or "").upper()
         self.birth_muni.setEnabled(not birth_iso or birth_iso == "IT")
@@ -1709,11 +1755,13 @@ class CheckinDesktopDialog(QDialog):
         guests = list(sess.get("guests") or [])
         any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
         ocr_note = " | OCR AI IN CORSO..." if any_proc else ""
+        stay_warn = str(sess.get("stay_nights_warning") or "").strip()
+        stay_part = f"\n⚠ {stay_warn}" if stay_warn else ""
         err_part = f"\nErrore: {sess['last_error']}" if sess.get("last_error") else ""
         self.session_header_lbl.setText(
             f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
             f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
-            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{err_part}"
+            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{stay_part}{err_part}"
         )
 
         self.guest_tabs.blockSignals(True)
@@ -1728,7 +1776,9 @@ class CheckinDesktopDialog(QDialog):
                 doc_types=self._doc_types,
                 client=self._client,
                 on_minor_toggle=self._on_minor_toggle_changed,
+                on_copy_from_guarantor=self._on_copy_from_guarantor_clicked,
                 on_retry_ocr=self._retry_slot_ocr,
+                is_group_reservation=bool(sess.get("is_group_reservation")),
                 ai_available=self._ai_model_ready,
             )
             self._guest_editors[slot_idx] = editor
@@ -1868,34 +1918,76 @@ class CheckinDesktopDialog(QDialog):
         cur_slot = cur_widget.slot_index if isinstance(cur_widget, GuestSlotEditorWidget) else 1
 
         ordered_media: list[dict[str, Any]] = []
+        seen_keys: set[tuple[Any, str]] = set()
+        seen_ids: set[str] = set()
+
+        def _append_unique(raw_media: dict[str, Any], slot_idx: Optional[int] = None) -> None:
+            """Accoda un elemento media al visualizzatore deduplicando per ID e coppia `(slot, ruolo)` (`_append_unique`).
+
+            Args:
+                raw_media (dict[str, Any]): Metadati media ricevuti dal Server.
+                slot_idx (Optional[int]): Eventuale indice 1-based dello slot ospite.
+            """
+            mid = str(raw_media.get("id") or "")
+            role = str(raw_media.get("media_role") or "")
+            role_key = (slot_idx, role)
+            if (mid and mid in seen_ids) or role_key in seen_keys:
+                return
+            if mid:
+                seen_ids.add(mid)
+            seen_keys.add(role_key)
+            item = dict(raw_media)
+            if slot_idx is not None:
+                item["slot_index"] = slot_idx
+            ordered_media.append(item)
+
         # Prima le foto dello slot corrente
         for g in self._current_session.get("guests") or []:
             if int(g.get("slot_index") or 0) == cur_slot:
                 for m in g.get("media") or []:
-                    item = dict(m)
-                    item["slot_index"] = cur_slot
-                    ordered_media.append(item)
+                    _append_unique(m, cur_slot)
         # Poi le foto garanzia della camera
         for m in self._current_session.get("guarantee_media") or []:
-            ordered_media.append(dict(m))
+            _append_unique(m, None)
         # Infine eventuali foto degli altri slot
         for g in self._current_session.get("guests") or []:
             sidx = int(g.get("slot_index") or 0)
             if sidx != cur_slot:
                 for m in g.get("media") or []:
-                    item = dict(m)
-                    item["slot_index"] = sidx
-                    ordered_media.append(item)
+                    _append_unique(m, sidx)
 
         self.photo_viewer.set_media_items(ordered_media)
         self._update_action_buttons_for_ocr_state()
 
     def _on_minor_toggle_changed(self, slot_index: int, is_minor: bool) -> None:
-        """Applica sul Server il toggle `Minore senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
+        """Applica sul Server il toggle `Familiare / Membro gruppo senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
 
         Args:
             slot_index (int): Indice 1-based dello slot ospite.
-            is_minor (bool): Nuovo stato dello switch.
+            is_minor (bool): Nuovo stato dello switch senza documento.
+        """
+        if not self._current_session:
+            return
+        is_group = bool(self._current_session.get("is_group_reservation"))
+        member_type = GUEST_TYPE_GROUP_MEMBER if is_group else GUEST_TYPE_FAMILY
+        try:
+            updated = self._client.patch_guest_slot(
+                self._current_session["id"],
+                slot_index,
+                is_minor_without_document=is_minor,
+                without_document=is_minor,
+                without_document_member_type=member_type,
+                copy_from_guarantor=is_minor,
+            )
+            self._load_session_into_editor(updated)
+        except Exception as exc:
+            QMessageBox.warning(self, "Errore cambio tipo ospite", str(exc))
+
+    def _on_copy_from_guarantor_clicked(self, slot_index: int) -> None:
+        """Copia sul Server Cognome, Cittadinanza e Residenza da Ospite 1 nello slot corrente (`_on_copy_from_guarantor_clicked`).
+
+        Args:
+            slot_index (int): Indice 1-based dello slot destinatario.
         """
         if not self._current_session:
             return
@@ -1903,11 +1995,11 @@ class CheckinDesktopDialog(QDialog):
             updated = self._client.patch_guest_slot(
                 self._current_session["id"],
                 slot_index,
-                is_minor_without_document=is_minor,
+                copy_from_guarantor=True,
             )
             self._load_session_into_editor(updated)
         except Exception as exc:
-            QMessageBox.warning(self, "Errore cambio tipo ospite", str(exc))
+            QMessageBox.warning(self, "Errore copia da Ospite 1", str(exc))
 
     def _save_current_guest_slot(self) -> bool:
         """Salva sul Server le modifiche correnti della tab ospite attiva (`_save_current_guest_slot`).

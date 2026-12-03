@@ -555,15 +555,21 @@ class CheckinServicePort(Protocol):
         data: Optional[dict[str, Any]] = None,
         guest_type: Optional[str] = None,
         is_minor_without_document: Optional[bool] = None,
+        without_document: Optional[bool] = None,
+        without_document_member_type: Optional[str] = None,
+        copy_from_guarantor: bool = False,
     ) -> dict[str, Any]:
-        """Aggiorna i dati anagrafici o il toggle minore di uno slot ospite (`patch_guest_slot`).
+        """Aggiorna i dati anagrafici, lo switch senza documento o copia i dati dal garante (`patch_guest_slot`).
 
         Args:
             session_id (str): UUID sessione.
             slot_index (int): Indice 1-based dello slot.
             data (Optional[dict[str, Any]]): Dati anagrafici modificati.
             guest_type (Optional[str]): Ruolo ospite esplicito.
-            is_minor_without_document (Optional[bool]): Toggle minore senza documento.
+            is_minor_without_document (Optional[bool]): Alias retrocompatibile del toggle senza documento.
+            without_document (Optional[bool]): Toggle rapido Familiare / Membro gruppo senza documento.
+            without_document_member_type (Optional[str]): `'FAMILY'` oppure `'GROUP_MEMBER'`.
+            copy_from_guarantor (bool): Se `True`, copia Cognome/Cittadinanza/Residenza da Ospite 1.
 
         Returns:
             dict[str, Any]: Sessione aggiornata.

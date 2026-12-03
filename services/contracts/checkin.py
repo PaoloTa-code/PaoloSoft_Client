@@ -37,16 +37,37 @@ GUEST_TYPE_LABELS_IT: dict[str, str] = {
     GUEST_TYPE_GROUP_MEMBER: "Membro gruppo",
 }
 
+# Mappatura ufficiale codici Polizia di Stato `tipo_alloggiato` (Alloggiati Web Tabella 1)
+ALLOGGIATI_GUEST_TYPE_CODES: dict[str, str] = {
+    GUEST_TYPE_SINGLE: "16",
+    GUEST_TYPE_HEAD_OF_FAMILY: "17",
+    GUEST_TYPE_GROUP_HEAD: "18",
+    GUEST_TYPE_FAMILY: "19",
+    GUEST_TYPE_GROUP_MEMBER: "20",
+}
+
+# Limiti ufficiali del tracciato record Alloggiati Web (`WS_ALLOGGIATI Rev. 01`, Tabella 1)
+ALLOGGIATI_MAX_LAST_NAME_LEN = 50
+ALLOGGIATI_MAX_FIRST_NAME_LEN = 30
+ALLOGGIATI_MAX_DOC_NUMBER_LEN = 20
+ALLOGGIATI_MAX_STAY_DAYS = 30
+
 # Enum GenderType verificati da TeamSystem Hospitality
 GENDER_MALE = "MALE"
 GENDER_FEMALE = "FEMALE"
 VALID_GENDERS: tuple[str, ...] = (GENDER_MALE, GENDER_FEMALE)
 
-# Codici Polizia di Stato `codeItalianPs` (`DocumentCheckin` / `gd` enum in TeamSystem)
+# Codici Polizia di Stato `codeItalianPs` (`DocumentCheckin` / tabella `documenti.csv`)
 DOC_CODE_CIE = "IDELE"
 DOC_CODE_CI = "IDENT"
 DOC_CODE_PASSPORT = "PASOR"
 DOC_CODE_DRIVING_LICENSE = "PATEN"
+DOC_CODE_PASSPORT_DIPLOMATIC = "PASDI"
+DOC_CODE_PASSPORT_SERVICE = "PASSE"
+DOC_CODE_ID_DIPLOMATIC = "CIDIP"
+DOC_CODE_ID_CERT = "CERID"
+DOC_CODE_REFUGEE = "RIFUG"
+DOC_CODE_NAUTICAL_LICENSE = "PATNA"
 
 VALID_DOCUMENT_PS_CODES: tuple[str, ...] = (
     DOC_CODE_CIE,
@@ -55,11 +76,33 @@ VALID_DOCUMENT_PS_CODES: tuple[str, ...] = (
     DOC_CODE_DRIVING_LICENSE,
 )
 
+PRIMARY_DOCUMENT_PS_CODES: tuple[str, ...] = (
+    DOC_CODE_CIE,
+    DOC_CODE_CI,
+    DOC_CODE_PASSPORT,
+    DOC_CODE_DRIVING_LICENSE,
+)
+
+SECONDARY_DOCUMENT_PS_CODES: tuple[str, ...] = (
+    DOC_CODE_PASSPORT_DIPLOMATIC,
+    DOC_CODE_PASSPORT_SERVICE,
+    DOC_CODE_ID_DIPLOMATIC,
+    DOC_CODE_ID_CERT,
+    DOC_CODE_REFUGEE,
+    DOC_CODE_NAUTICAL_LICENSE,
+)
+
 DOCUMENT_PS_LABELS_IT: dict[str, str] = {
     DOC_CODE_CIE: "Carta d'Identità Elettronica (CIE)",
     DOC_CODE_CI: "Carta d'Identità",
-    DOC_CODE_PASSPORT: "Passaporto",
+    DOC_CODE_PASSPORT: "Passaporto Ordinario",
     DOC_CODE_DRIVING_LICENSE: "Patente di Guida",
+    DOC_CODE_PASSPORT_DIPLOMATIC: "Passaporto Diplomatico",
+    DOC_CODE_PASSPORT_SERVICE: "Passaporto di Servizio",
+    DOC_CODE_ID_DIPLOMATIC: "Carta d'Identità Diplomatica",
+    DOC_CODE_ID_CERT: "Certificato d'Identità",
+    DOC_CODE_REFUGEE: "Titolo di Viaggio Rifugiato Politico",
+    DOC_CODE_NAUTICAL_LICENSE: "Patente Nautica",
 }
 
 # Livelli di confidenza campo OCR
