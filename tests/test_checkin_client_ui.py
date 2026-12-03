@@ -330,6 +330,14 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         }
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Simula gli endpoint REST `/api/v1/checkin/config` e `/models/warmup` per il widget Impostazioni AI (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta JSON simulata del Server.
+        """
         p = request.url.path
         if p == "/api/v1/checkin/status":
             active = state["active_model"]
@@ -514,6 +522,14 @@ def test_checkin_desktop_delete_purge_sessions_and_responsive_geometry(monkeypat
     purge_bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Simula gli endpoint REST `/api/v1/checkin/config` e `/models/warmup` per il widget Impostazioni AI (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta JSON simulata del Server.
+        """
         p = request.url.path
         if p == "/api/v1/checkin/status":
             return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False, "vlm_model": "qwen3-vl:2b-instruct"})
@@ -580,3 +596,142 @@ def test_checkin_desktop_delete_purge_sessions_and_responsive_geometry(monkeypat
         assert dlg.btn_purge_sessions.isEnabled() is False
     finally:
         dlg.close()
+
+
+def test_checkin_ai_settings_widget_ctx_per_model_keep_alive_and_flash_attention() -> None:
+    """Verifica il pannello Impostazioni `CheckinAiSettingsWidget` (context window per modello, `keep_alive=-1`, Flash Attention=1, KV Cache, resize VLM e warmup)."""
+    from ui.settings.checkin_ai_widget import CheckinAiSettingsWidget
+
+    _ensure_qapp()
+    saved_payloads: list[dict[str, Any]] = []
+    warmup_payloads: list[dict[str, Any]] = []
+
+    cfg_state: dict[str, Any] = {
+        "ocr_enabled": True,
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "vlm_model": "qwen2.5vl:7b",
+        "timeout_seconds": 120.0,
+        "num_ctx": 8192,
+        "vlm_model_num_ctx": {
+            "qwen2.5vl:7b": 8192,
+            "qwen3-vl:2b-instruct": 3072,
+        },
+        "keep_alive": -1,
+        "ollama_flash_attention": True,
+        "ollama_kv_cache_type": "q8_0",
+        "ollama_num_parallel": 1,
+        "ollama_max_loaded_models": 1,
+        "warmup_on_startup": True,
+        "ollama_autostart_on_startup": True,
+        "vlm_max_image_dimension": 1280,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Simula gli endpoint REST `/api/v1/checkin/config` e `/models/warmup` per il widget Impostazioni AI (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta JSON simulata del Server.
+        """
+        p = request.url.path
+        if p == "/api/v1/checkin/config" and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "config": dict(cfg_state),
+                    "is_local_ollama": True,
+                    "ollama_reachable": True,
+                    "vlm_model_available": True,
+                    "available_models": ["qwen2.5vl:7b", "qwen3-vl:2b-instruct"],
+                    "recommended_models": [
+                        {"id": "qwen3-vl:2b-instruct", "label": "qwen3-vl:2b-instruct"},
+                        {"id": "qwen2.5vl:7b", "label": "qwen2.5vl:7b"},
+                    ],
+                },
+            )
+        if p == "/api/v1/checkin/config" and request.method == "PUT":
+            body = json.loads(request.content.decode("utf-8"))
+            saved_payloads.append(body)
+            cfg_state.update(body)
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "config": dict(cfg_state),
+                    "ollama_reachable": True,
+                    "vlm_model_available": True,
+                },
+            )
+        if p == "/api/v1/checkin/models/warmup" and request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            warmup_payloads.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "warmed_up": True,
+                    "model": body.get("model") or cfg_state["vlm_model"],
+                    "num_ctx": body.get("num_ctx") or cfg_state["num_ctx"],
+                    "keep_alive": body.get("keep_alive", -1),
+                    "load_ms": 210.0,
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    widget = CheckinAiSettingsWidget(client=reg.checkin)
+    try:
+        # 1. Valori iniziali caricati dal Server
+        assert widget.num_ctx_spin.value() == 8192
+        assert widget._selected_keep_alive_value() == -1
+        assert widget.flash_attention_cb.isChecked() is True
+        assert widget.kv_cache_combo.currentData() == "q8_0"
+        assert widget.vlm_img_dim_spin.value() == 1280
+        assert widget.warmup_startup_cb.isChecked() is True
+        assert "OLLAMA_FLASH_ATTENTION=1" in widget.env_preview_label.text()
+        assert "OLLAMA_KEEP_ALIVE=-1" in widget.env_preview_label.text()
+
+        # 2. Cambio modello verso qwen3-vl:2b-instruct -> carica automaticamente num_ctx=3072!
+        idx_2b = widget.model_combo.findData("qwen3-vl:2b-instruct")
+        assert idx_2b >= 0
+        widget.model_combo.setCurrentIndex(idx_2b)
+        assert widget.num_ctx_spin.value() == 3072
+
+        # 3. Modifica context window a 4096 e lato max foto a 1024 px -> salva sul Server
+        widget.num_ctx_spin.setValue(4096)
+        widget.vlm_img_dim_spin.setValue(1024)
+        assert widget.save_config() is True
+        assert len(saved_payloads) == 1
+        sent = saved_payloads[0]
+        assert sent["vlm_model"] == "qwen3-vl:2b-instruct"
+        assert sent["num_ctx"] == 4096
+        assert sent["vlm_model_num_ctx"]["qwen3-vl:2b-instruct"] == 4096
+        assert sent["vlm_model_num_ctx"]["qwen2.5vl:7b"] == 8192
+        assert sent["keep_alive"] == -1
+        assert sent["ollama_flash_attention"] is True
+        assert sent["ollama_kv_cache_type"] == "q8_0"
+        assert sent["vlm_max_image_dimension"] == 1024
+        assert sent["warmup_on_startup"] is True
+
+        # 4. Warmup diretto client HTTP
+        wu_res = reg.checkin.warmup_model(
+            model="qwen3-vl:2b-instruct",
+            num_ctx=4096,
+            keep_alive=-1,
+            restart_ollama=True,
+            apply_runtime_env=True,
+        )
+        assert wu_res["ok"] is True
+        assert warmup_payloads[0]["restart_ollama"] is True
+        assert warmup_payloads[0]["keep_alive"] == -1
+    finally:
+        widget.shutdown()
+        widget.close()
+

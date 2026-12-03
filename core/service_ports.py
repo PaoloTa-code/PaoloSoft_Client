@@ -632,19 +632,62 @@ class CheckinServicePort(Protocol):
         *,
         vlm_model: Optional[str] = None,
         timeout_seconds: Optional[float] = None,
+        num_ctx: Optional[int] = None,
+        vlm_model_num_ctx: Optional[dict[str, int]] = None,
+        keep_alive: Optional[int | str] = None,
+        ollama_flash_attention: Optional[bool] = None,
+        ollama_kv_cache_type: Optional[str] = None,
+        ollama_num_parallel: Optional[int] = None,
+        ollama_max_loaded_models: Optional[int] = None,
+        warmup_on_startup: Optional[bool] = None,
+        ollama_autostart_on_startup: Optional[bool] = None,
+        vlm_max_image_dimension: Optional[int] = None,
         ocr_enabled: Optional[bool] = None,
         ollama_base_url: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Aggiorna a caldo modello VLM o parametri AI sul Server (`update_config`).
+        """Aggiorna a caldo modello VLM o parametri AI/runtime sul Server (`update_config`).
 
         Args:
             vlm_model (Optional[str]): Tag modello Ollama da attivare.
             timeout_seconds (Optional[float]): Timeout massimo in secondi.
+            num_ctx (Optional[int]): Context window (`num_ctx`) per il modello scelto.
+            vlm_model_num_ctx (Optional[dict[str, int]]): Mappa opzionale `{modello: num_ctx}`.
+            keep_alive (Optional[int | str]): Permanenza modello in VRAM (`-1`, `0` o durata es. `'30m'`).
+            ollama_flash_attention (Optional[bool]): Abilita `OLLAMA_FLASH_ATTENTION=1`.
+            ollama_kv_cache_type (Optional[str]): Quantizzazione KV cache (`'q8_0'`, `'f16'`, `'q4_0'`).
+            ollama_num_parallel (Optional[int]): Slot paralleli Ollama (`1..4`).
+            ollama_max_loaded_models (Optional[int]): Massimo modelli simultanei in VRAM (`1..4`).
+            warmup_on_startup (Optional[bool]): Pre-caricamento VRAM all'avvio del Server.
+            ollama_autostart_on_startup (Optional[bool]): Avvio automatico Ollama locale allo startup del Server.
+            vlm_max_image_dimension (Optional[int]): Lato lungo max in pixel per copia immagini VLM.
             ocr_enabled (Optional[bool]): Abilitazione OCR.
             ollama_base_url (Optional[str]): URL base Ollama.
 
         Returns:
             dict[str, Any]: Configurazione aggiornata e stato verifica modello.
+        """
+        ...
+
+    def warmup_model(
+        self,
+        *,
+        model: Optional[str] = None,
+        num_ctx: Optional[int] = None,
+        keep_alive: Optional[int | str] = None,
+        restart_ollama: bool = False,
+        apply_runtime_env: bool = False,
+    ) -> dict[str, Any]:
+        """Pre-carica il modello VLM in VRAM sul Server (con eventuale riavvio Ollama locale) (`warmup_model`).
+
+        Args:
+            model (Optional[str]): Modello opzionale da pre-caricare.
+            num_ctx (Optional[int]): Context window opzionale.
+            keep_alive (Optional[int | str]): Permanenza in VRAM opzionale.
+            restart_ollama (bool): Se `True`, riavvia `ollama serve` locale con le env vars aggiornate.
+            apply_runtime_env (bool): Se `True`, aggiorna le variabili ambiente utente Windows.
+
+        Returns:
+            dict[str, Any]: Report del pre-caricamento VRAM.
         """
         ...
 

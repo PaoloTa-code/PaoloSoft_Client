@@ -4,6 +4,7 @@ import copy
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 from typing import Any, Callable, Optional
@@ -735,21 +736,152 @@ def get_server_auto_update_enabled() -> bool:
 DEFAULT_CHECKIN_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_CHECKIN_VLM_MODEL = "qwen2.5vl:7b"
 DEFAULT_CHECKIN_TIMEOUT_SECONDS = 120.0
+DEFAULT_CHECKIN_NUM_CTX = 4096
+DEFAULT_CHECKIN_KEEP_ALIVE: int | str = -1
+DEFAULT_CHECKIN_OLLAMA_FLASH_ATTENTION = True
+DEFAULT_CHECKIN_OLLAMA_KV_CACHE_TYPE = "q8_0"
+DEFAULT_CHECKIN_OLLAMA_NUM_PARALLEL = 1
+DEFAULT_CHECKIN_OLLAMA_MAX_LOADED_MODELS = 1
+DEFAULT_CHECKIN_WARMUP_ON_STARTUP = True
+DEFAULT_CHECKIN_OLLAMA_AUTOSTART = True
 DEFAULT_CHECKIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 1800
+DEFAULT_CHECKIN_VLM_MAX_IMAGE_DIMENSION = 1280
 DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT = False
+
+_MIN_CHECKIN_NUM_CTX = 1024
+_MAX_CHECKIN_NUM_CTX = 65536
+_MIN_CHECKIN_VLM_IMAGE_DIM = 512
+_MAX_CHECKIN_VLM_IMAGE_DIM = 2400
+_ALLOWED_OLLAMA_KV_CACHE_TYPES: frozenset[str] = frozenset({"f16", "q8_0", "q4_0"})
+_OLLAMA_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h)$", re.IGNORECASE)
+
+
+def normalize_ollama_kv_cache_type(
+    raw_value: Any,
+    *,
+    default: str = DEFAULT_CHECKIN_OLLAMA_KV_CACHE_TYPE,
+) -> str:
+    """Normalizza il tipo di quantizzazione KV Cache di Ollama (`f16`, `q8_0`, `q4_0`) (`normalize_ollama_kv_cache_type`).
+
+    Args:
+        raw_value (Any): Valore grezzo configurato.
+        default (str): Valore predefinito se non riconosciuto (default `'q8_0'`).
+
+    Returns:
+        str: Uno tra `'f16'`, `'q8_0'` o `'q4_0'`.
+    """
+    norm = str(raw_value or "").strip().lower()
+    if norm in _ALLOWED_OLLAMA_KV_CACHE_TYPES:
+        return norm
+    return default
+
+
+def _parse_bool_env(raw_value: Any, *, default: bool) -> bool:
+    """Converte una variabile stringa/booleana (`'1'`, `'true'`, `'0'`, `'false'`) in booleano (`_parse_bool_env`).
+
+    Args:
+        raw_value (Any): Valore grezzo da env o configurazione.
+        default (bool): Valore di ripiego se assente o vuoto.
+
+    Returns:
+        bool: Esito booleano normalizzato.
+    """
+    if raw_value is None:
+        return default
+    if isinstance(raw_value, bool):
+        return raw_value
+    low = str(raw_value).strip().lower()
+    if low in ("1", "true", "yes", "on", "si", "sì"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def normalize_checkin_num_ctx(raw_value: Any, *, default: int = DEFAULT_CHECKIN_NUM_CTX) -> int:
+    """Normalizza e limita la context window Ollama `num_ctx` nell'intervallo consentito (`normalize_checkin_num_ctx`).
+
+    Args:
+        raw_value (Any): Valore grezzo della finestra di contesto.
+        default (int): Valore predefinito se `raw_value` non è interpretabile.
+
+    Returns:
+        int: Valore intero compreso tra `1024` e `65536`.
+    """
+    try:
+        parsed = int(float(raw_value))
+    except (TypeError, ValueError):
+        parsed = int(default)
+    return max(_MIN_CHECKIN_NUM_CTX, min(parsed, _MAX_CHECKIN_NUM_CTX))
+
+
+def normalize_checkin_keep_alive(raw_value: Any, *, default: int | str = DEFAULT_CHECKIN_KEEP_ALIVE) -> int | str:
+    """Normalizza il parametro `keep_alive` di Ollama (`-1`, `0`, secondi interi o durata es. `'30m'`) (`normalize_checkin_keep_alive`).
+
+    Args:
+        raw_value (Any): Valore grezzo proveniente da `config.json`, ambiente o API.
+        default (int | str): Valore predefinito se `raw_value` è vuoto o non valido (default `-1`, sempre in VRAM).
+
+    Returns:
+        int | str: Valore pronto per essere serializzato nel campo top-level `keep_alive` di Ollama.
+    """
+    if raw_value is None or isinstance(raw_value, bool):
+        return default
+    if isinstance(raw_value, (int, float)):
+        ival = int(raw_value)
+        if ival < 0:
+            return -1
+        return ival
+    txt = str(raw_value).strip()
+    if not txt:
+        return default
+    if txt in ("-1", "forever", "always", "infinite"):
+        return -1
+    if txt.lstrip("-").isdigit():
+        ival = int(txt)
+        return -1 if ival < 0 else ival
+    if _OLLAMA_DURATION_RE.match(txt):
+        return txt.lower()
+    return default
+
+
+def resolve_checkin_model_num_ctx(model_name: str, checkin_cfg: Optional[dict[str, Any]] = None) -> int:
+    """Risolve la context window (`num_ctx`) effettiva per uno specifico modello Ollama (`resolve_checkin_model_num_ctx`).
+
+    Se il modello richiesto ha un override esplicito in `vlm_model_num_ctx` (confronto case-insensitive),
+    restituisce quel valore; altrimenti utilizza il `num_ctx` globale configurato.
+
+    Args:
+        model_name (str): Tag modello Ollama (es. `'qwen3-vl:2b-instruct'`).
+        checkin_cfg (Optional[dict[str, Any]]): Dizionario configurazione check-in già caricato (opzionale).
+
+    Returns:
+        int: Dimensione finestra di contesto `num_ctx` da inviare a Ollama.
+    """
+    cfg = checkin_cfg if isinstance(checkin_cfg, dict) else get_checkin_config()
+    fallback_ctx = normalize_checkin_num_ctx(cfg.get("num_ctx"), default=DEFAULT_CHECKIN_NUM_CTX)
+    target = str(model_name or "").strip().lower()
+    per_model = cfg.get("vlm_model_num_ctx")
+    if target and isinstance(per_model, dict):
+        for key, val in per_model.items():
+            if str(key or "").strip().lower() == target:
+                return normalize_checkin_num_ctx(val, default=fallback_ctx)
+    return fallback_ctx
 
 
 def get_checkin_config() -> dict[str, Any]:
     """Restituisce la configurazione risolta per il Check-in da Smartphone e la pipeline OCR locale (`get_checkin_config`).
 
     Supporta override tramite variabili d'ambiente (`PAOLOSOFT_CHECKIN_OLLAMA_URL`,
-    `PAOLOSOFT_CHECKIN_VLM_MODEL`) così da consentire test da workstation di sviluppo
+    `PAOLOSOFT_CHECKIN_VLM_MODEL`, `PAOLOSOFT_CHECKIN_NUM_CTX`, `PAOLOSOFT_CHECKIN_KEEP_ALIVE`,
+    `PAOLOSOFT_CHECKIN_VLM_MAX_IMAGE_DIMENSION`) così da consentire test da workstation di sviluppo
     verso un server Ollama remoto in VLAN senza alterare `config.json`.
 
     Returns:
         dict[str, Any]: Dizionario normalizzato con `ocr_enabled`, `ollama_base_url`,
-            `vlm_model`, `timeout_seconds`, `max_image_bytes`, `max_image_dimension` e `media_dir`.
+            `vlm_model`, `timeout_seconds`, `num_ctx`, `vlm_model_num_ctx`, `keep_alive`,
+            `max_image_bytes`, `max_image_dimension`, `vlm_max_image_dimension` e `media_dir`.
     """
     cfg = load_config()
     raw = cfg.get("checkin")
@@ -772,6 +904,65 @@ def get_checkin_config() -> dict[str, Any]:
     except (TypeError, ValueError):
         timeout_seconds = DEFAULT_CHECKIN_TIMEOUT_SECONDS
 
+    raw_model_ctx = sec.get("vlm_model_num_ctx")
+    vlm_model_num_ctx: dict[str, int] = {}
+    if isinstance(raw_model_ctx, dict):
+        for k, v in raw_model_ctx.items():
+            clean_k = str(k or "").strip()
+            if clean_k:
+                vlm_model_num_ctx[clean_k] = normalize_checkin_num_ctx(v, default=DEFAULT_CHECKIN_NUM_CTX)
+
+    env_ctx = (os.environ.get("PAOLOSOFT_CHECKIN_NUM_CTX") or "").strip()
+    if env_ctx:
+        num_ctx = normalize_checkin_num_ctx(env_ctx, default=DEFAULT_CHECKIN_NUM_CTX)
+    else:
+        base_num_ctx = normalize_checkin_num_ctx(sec.get("num_ctx"), default=DEFAULT_CHECKIN_NUM_CTX)
+        num_ctx = resolve_checkin_model_num_ctx(
+            vlm_model,
+            {"num_ctx": base_num_ctx, "vlm_model_num_ctx": vlm_model_num_ctx},
+        )
+
+    env_keep_alive = (os.environ.get("PAOLOSOFT_CHECKIN_KEEP_ALIVE") or "").strip()
+    raw_keep_alive = env_keep_alive if env_keep_alive else sec.get("keep_alive", DEFAULT_CHECKIN_KEEP_ALIVE)
+    keep_alive = normalize_checkin_keep_alive(raw_keep_alive, default=DEFAULT_CHECKIN_KEEP_ALIVE)
+
+    env_fa = (os.environ.get("PAOLOSOFT_CHECKIN_FLASH_ATTENTION") or "").strip()
+    ollama_flash_attention = _parse_bool_env(
+        env_fa if env_fa else sec.get("ollama_flash_attention"),
+        default=DEFAULT_CHECKIN_OLLAMA_FLASH_ATTENTION,
+    )
+
+    env_kv = (os.environ.get("PAOLOSOFT_CHECKIN_KV_CACHE_TYPE") or "").strip()
+    ollama_kv_cache_type = normalize_ollama_kv_cache_type(
+        env_kv if env_kv else sec.get("ollama_kv_cache_type"),
+        default=DEFAULT_CHECKIN_OLLAMA_KV_CACHE_TYPE,
+    )
+
+    try:
+        ollama_num_parallel = max(
+            1,
+            min(int(sec.get("ollama_num_parallel", DEFAULT_CHECKIN_OLLAMA_NUM_PARALLEL)), 4),
+        )
+    except (TypeError, ValueError):
+        ollama_num_parallel = DEFAULT_CHECKIN_OLLAMA_NUM_PARALLEL
+
+    try:
+        ollama_max_loaded_models = max(
+            1,
+            min(int(sec.get("ollama_max_loaded_models", DEFAULT_CHECKIN_OLLAMA_MAX_LOADED_MODELS)), 4),
+        )
+    except (TypeError, ValueError):
+        ollama_max_loaded_models = DEFAULT_CHECKIN_OLLAMA_MAX_LOADED_MODELS
+
+    warmup_on_startup = _parse_bool_env(
+        sec.get("warmup_on_startup"),
+        default=DEFAULT_CHECKIN_WARMUP_ON_STARTUP,
+    )
+    ollama_autostart_on_startup = _parse_bool_env(
+        sec.get("ollama_autostart_on_startup"),
+        default=DEFAULT_CHECKIN_OLLAMA_AUTOSTART,
+    )
+
     try:
         max_image_bytes = max(
             256 * 1024,
@@ -788,6 +979,16 @@ def get_checkin_config() -> dict[str, Any]:
     except (TypeError, ValueError):
         max_image_dimension = DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION
 
+    env_vlm_dim = (os.environ.get("PAOLOSOFT_CHECKIN_VLM_MAX_IMAGE_DIMENSION") or "").strip()
+    raw_vlm_dim = env_vlm_dim if env_vlm_dim else sec.get("vlm_max_image_dimension", DEFAULT_CHECKIN_VLM_MAX_IMAGE_DIMENSION)
+    try:
+        vlm_max_image_dimension = max(
+            _MIN_CHECKIN_VLM_IMAGE_DIM,
+            min(int(raw_vlm_dim), _MAX_CHECKIN_VLM_IMAGE_DIM),
+        )
+    except (TypeError, ValueError):
+        vlm_max_image_dimension = DEFAULT_CHECKIN_VLM_MAX_IMAGE_DIMENSION
+
     raw_media_dir = sec.get("media_dir")
     default_media_rel = os.path.join("data", "checkin_media")
     media_dir = resolve_project_subpath(str(raw_media_dir) if raw_media_dir else None, default_media_rel)
@@ -801,8 +1002,18 @@ def get_checkin_config() -> dict[str, Any]:
         "ollama_base_url": ollama_url,
         "vlm_model": vlm_model,
         "timeout_seconds": timeout_seconds,
+        "num_ctx": num_ctx,
+        "vlm_model_num_ctx": vlm_model_num_ctx,
+        "keep_alive": keep_alive,
+        "ollama_flash_attention": ollama_flash_attention,
+        "ollama_kv_cache_type": ollama_kv_cache_type,
+        "ollama_num_parallel": ollama_num_parallel,
+        "ollama_max_loaded_models": ollama_max_loaded_models,
+        "warmup_on_startup": warmup_on_startup,
+        "ollama_autostart_on_startup": ollama_autostart_on_startup,
         "max_image_bytes": max_image_bytes,
         "max_image_dimension": max_image_dimension,
+        "vlm_max_image_dimension": vlm_max_image_dimension,
         "media_dir": media_dir,
         "allow_mobile_direct_pms_submit": allow_mobile_direct_pms_submit,
     }
@@ -814,6 +1025,16 @@ def save_checkin_config(
     ollama_base_url: Optional[str] = None,
     vlm_model: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
+    num_ctx: Optional[int] = None,
+    vlm_model_num_ctx: Optional[dict[str, int]] = None,
+    keep_alive: Optional[int | str] = None,
+    ollama_flash_attention: Optional[bool] = None,
+    ollama_kv_cache_type: Optional[str] = None,
+    ollama_num_parallel: Optional[int] = None,
+    ollama_max_loaded_models: Optional[int] = None,
+    warmup_on_startup: Optional[bool] = None,
+    ollama_autostart_on_startup: Optional[bool] = None,
+    vlm_max_image_dimension: Optional[int] = None,
     media_dir: Optional[str] = None,
     allow_mobile_direct_pms_submit: Optional[bool] = None,
 ) -> dict[str, Any]:
@@ -824,6 +1045,16 @@ def save_checkin_config(
         ollama_base_url (Optional[str]): URL base HTTP del server Ollama locale o in VLAN.
         vlm_model (Optional[str]): Tag del modello VLM Ollama (es. `'qwen2.5vl:7b'`).
         timeout_seconds (Optional[float]): Timeout massimo in secondi per la chiamata VLM.
+        num_ctx (Optional[int]): Context window (`num_ctx`) da associare al modello attivo (`1024..65536`).
+        vlm_model_num_ctx (Optional[dict[str, int]]): Mappa opzionale `{modello: num_ctx}` da unire ai preset salvati.
+        keep_alive (Optional[int | str]): Permanenza modello in VRAM (`-1` sempre caricato, `0` scarica subito, o durata es. `'30m'`).
+        ollama_flash_attention (Optional[bool]): Abilita `OLLAMA_FLASH_ATTENTION=1` per accelerare il prefill e abilitare KV cache quantizzata.
+        ollama_kv_cache_type (Optional[str]): Tipo quantizzazione KV cache Ollama (`'q8_0'`, `'f16'`, `'q4_0'`).
+        ollama_num_parallel (Optional[int]): Numero slot paralleli Ollama (`1..4`, consigliato `1` per risparmiare VRAM su 8 GB).
+        ollama_max_loaded_models (Optional[int]): Massimo modelli simultanei in VRAM (`1..4`, consigliato `1`).
+        warmup_on_startup (Optional[bool]): Se `True`, pre-carica automaticamente il modello in VRAM all'avvio del Server.
+        ollama_autostart_on_startup (Optional[bool]): Se `True`, avvia automaticamente `ollama serve` locale all'avvio del Server se spento.
+        vlm_max_image_dimension (Optional[int]): Lato lungo massimo in pixel della copia inviata al VLM per ottimizzare il prefill (`512..2400`).
         media_dir (Optional[str]): Percorso relativo o assoluto della directory protetta per le foto.
         allow_mobile_direct_pms_submit (Optional[bool]): Abilita/disabilita l'invio diretto a TeamSystem dallo smartphone.
 
@@ -847,6 +1078,57 @@ def save_checkin_config(
         if timeout_seconds is not None:
             try:
                 sec["timeout_seconds"] = max(5.0, min(float(timeout_seconds), 300.0))
+            except (TypeError, ValueError):
+                pass
+        existing_model_ctx = sec.get("vlm_model_num_ctx")
+        model_ctx_map: dict[str, int] = (
+            {
+                str(k).strip(): normalize_checkin_num_ctx(v)
+                for k, v in existing_model_ctx.items()
+                if str(k or "").strip()
+            }
+            if isinstance(existing_model_ctx, dict)
+            else {}
+        )
+        if isinstance(vlm_model_num_ctx, dict):
+            for mk, mv in vlm_model_num_ctx.items():
+                clean_mk = str(mk or "").strip()
+                if clean_mk:
+                    model_ctx_map[clean_mk] = normalize_checkin_num_ctx(mv)
+        if num_ctx is not None:
+            clamped_ctx = normalize_checkin_num_ctx(num_ctx)
+            sec["num_ctx"] = clamped_ctx
+            active_model = str(sec.get("vlm_model") or DEFAULT_CHECKIN_VLM_MODEL).strip()
+            if active_model:
+                model_ctx_map[active_model] = clamped_ctx
+        if model_ctx_map:
+            sec["vlm_model_num_ctx"] = model_ctx_map
+        if keep_alive is not None:
+            sec["keep_alive"] = normalize_checkin_keep_alive(keep_alive)
+        if ollama_flash_attention is not None:
+            sec["ollama_flash_attention"] = bool(ollama_flash_attention)
+        if ollama_kv_cache_type is not None:
+            sec["ollama_kv_cache_type"] = normalize_ollama_kv_cache_type(ollama_kv_cache_type)
+        if ollama_num_parallel is not None:
+            try:
+                sec["ollama_num_parallel"] = max(1, min(int(ollama_num_parallel), 4))
+            except (TypeError, ValueError):
+                pass
+        if ollama_max_loaded_models is not None:
+            try:
+                sec["ollama_max_loaded_models"] = max(1, min(int(ollama_max_loaded_models), 4))
+            except (TypeError, ValueError):
+                pass
+        if warmup_on_startup is not None:
+            sec["warmup_on_startup"] = bool(warmup_on_startup)
+        if ollama_autostart_on_startup is not None:
+            sec["ollama_autostart_on_startup"] = bool(ollama_autostart_on_startup)
+        if vlm_max_image_dimension is not None:
+            try:
+                sec["vlm_max_image_dimension"] = max(
+                    _MIN_CHECKIN_VLM_IMAGE_DIM,
+                    min(int(vlm_max_image_dimension), _MAX_CHECKIN_VLM_IMAGE_DIM),
+                )
             except (TypeError, ValueError):
                 pass
         if media_dir is not None and str(media_dir).strip():

@@ -56,6 +56,11 @@ def _execute_scrape_query(query: AvailabilityQuery) -> ScrapedAvailabilityResult
         matcher = _build_remote_catalog_matcher()
         matched_offers: list[ScrapedRoomOffer] = []
         for o in raw_res.offers:
+            meta = dict(o.metadata or {})
+            if o.raw_availability_label and "raw_availability_label" not in meta:
+                meta["raw_availability_label"] = o.raw_availability_label
+            if o.image_url and "image_url" not in meta:
+                meta["image_url"] = o.image_url
             matched_offers.append(
                 ScrapedRoomOffer(
                     raw_room_name=o.raw_room_name,
@@ -68,8 +73,8 @@ def _execute_scrape_query(query: AvailabilityQuery) -> ScrapedAvailabilityResult
                     matched_rate_plan_id=matcher.match_rate_plan_id(o.raw_rate_plan_name, o.cancellation_summary or ""),
                     matched_board_basis_id=matcher.match_board_basis_id(o.raw_board_name),
                     currency=o.currency,
-                    cancellation_summary=o.cancellation_summary,
-                    metadata=o.metadata,
+                    cancellation_summary=o.cancellation_summary or "",
+                    metadata=meta,
                 )
             )
         return ScrapedAvailabilityResult(
@@ -191,13 +196,17 @@ class GeneratorScrapingMixin:
                     ),
                 )
                 return
+            base_msg = self.tr(
+                "Il booking engine non ha restituito alloggi o tariffe disponibili "
+                "per le date e l'occupazione selezionate."
+            )
+            diag_info = (getattr(result, "raw_response_info", "") or "").strip()
+            if diag_info and not diag_info.lower().startswith("extracted 0 offers"):
+                base_msg = f"{base_msg}\n\n{diag_info}"
             QMessageBox.information(
                 self,
                 self.tr("Nessuna Tariffa Trovata"),
-                self.tr(
-                    "Il booking engine non ha restituito alloggi o tariffe disponibili "
-                    "per le date e l'occupazione selezionate."
-                ),
+                base_msg,
             )
             return
 

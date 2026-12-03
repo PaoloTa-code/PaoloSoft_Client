@@ -24,6 +24,7 @@ from .email_mixin import SettingsEmailMixin
 from .microservices_widget import MicroservicesSettingsWidget
 from .pms_mixin import SettingsPmsMixin
 from .scheduler_widget import SchedulerSettingsWidget
+from .checkin_ai_widget import CheckinAiSettingsWidget
 from ui.shell.async_runner import stop_background_task
 
 
@@ -223,6 +224,7 @@ class SettingsTab(
         self.register_lazy_tab("pms_notify", self.tr("PMS: Notifiche Rilascio"), _make_pms_accessor("pms_notify_tab"), attr_name="pms_notify_tab")
         self.register_lazy_tab("scheduler", self.tr("Task Schedulati (Windows)"), lambda: SchedulerSettingsWidget(), attr_name="scheduler_tab")
         self.register_lazy_tab("microservices", self.tr("Microservizi & Cronologia Job"), lambda: MicroservicesSettingsWidget(), attr_name="microservices_tab")
+        self.register_lazy_tab("checkin_ai", self.tr("AI & OCR Check-in (Ollama)"), lambda: CheckinAiSettingsWidget(), attr_name="checkin_ai_tab")
         SettingsPageRegistry.populate_feature_sections(
             self,
             crud_widget_cls=BasicCrudWidget,
@@ -525,6 +527,7 @@ class SettingsTab(
                 [
                     ("scheduler", self.tr("🗓️ Task Schedulati (Windows)")),
                     ("microservices", self.tr("🔌 Microservizi & Cronologia Job")),
+                    ("checkin_ai", self.tr("🧠 AI & OCR Check-in (Ollama)")),
                 ],
             ),
         ]
@@ -717,6 +720,7 @@ class SettingsTab(
             ("housekeeping", self.tr("PMS: Situazione Governante")),
             ("scheduler", self.tr("Task Schedulati (Windows)")),
             ("microservices", self.tr("Microservizi & Cronologia Job")),
+            ("checkin_ai", self.tr("AI & OCR Check-in (Ollama)")),
         ]
         for key, title in section_titles:
             idx = self._section_indices.get(key)
@@ -732,7 +736,7 @@ class SettingsTab(
             worker = self.__dict__.get(attr)
             if worker is not None:
                 setattr(self, attr, stop_background_task(worker))
-        for tab_attr in ("scheduler_tab", "microservices_tab"):
+        for tab_attr in ("scheduler_tab", "microservices_tab", "checkin_ai_tab"):
             sub = self.__dict__.get(tab_attr)
             if sub is not None and hasattr(sub, "shutdown"):
                 sub.shutdown()

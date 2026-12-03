@@ -374,14 +374,34 @@ class CheckinServiceClient(BaseServiceClient):
         *,
         vlm_model: Optional[str] = None,
         timeout_seconds: Optional[float] = None,
+        num_ctx: Optional[int] = None,
+        vlm_model_num_ctx: Optional[dict[str, int]] = None,
+        keep_alive: Optional[int | str] = None,
+        ollama_flash_attention: Optional[bool] = None,
+        ollama_kv_cache_type: Optional[str] = None,
+        ollama_num_parallel: Optional[int] = None,
+        ollama_max_loaded_models: Optional[int] = None,
+        warmup_on_startup: Optional[bool] = None,
+        ollama_autostart_on_startup: Optional[bool] = None,
+        vlm_max_image_dimension: Optional[int] = None,
         ocr_enabled: Optional[bool] = None,
         ollama_base_url: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Aggiorna a caldo modello VLM o parametri AI sul Server senza riavvio (`update_config`).
+        """Aggiorna a caldo modello VLM, context window, `keep_alive` e parametri runtime AI sul Server (`update_config`).
 
         Args:
             vlm_model (Optional[str]): Tag modello Ollama da attivare (es. `'qwen2.5vl:3b'`).
             timeout_seconds (Optional[float]): Timeout massimo in secondi per inferenza AI.
+            num_ctx (Optional[int]): Context window (`num_ctx`) per il modello selezionato (`1024..65536`).
+            vlm_model_num_ctx (Optional[dict[str, int]]): Mappa opzionale `{modello: num_ctx}`.
+            keep_alive (Optional[int | str]): Permanenza modello in VRAM (`-1`, `0`, secondi o durata es. `'30m'`).
+            ollama_flash_attention (Optional[bool]): Abilita `OLLAMA_FLASH_ATTENTION=1`.
+            ollama_kv_cache_type (Optional[str]): Quantizzazione KV cache Ollama (`'q8_0'`, `'f16'`, `'q4_0'`).
+            ollama_num_parallel (Optional[int]): Numero slot paralleli Ollama (`1..4`).
+            ollama_max_loaded_models (Optional[int]): Numero massimo di modelli caricati simultaneamente in VRAM (`1..4`).
+            warmup_on_startup (Optional[bool]): Pre-caricamento automatico modello in VRAM all'avvio Server.
+            ollama_autostart_on_startup (Optional[bool]): Avvio automatico `ollama serve` locale all'avvio Server.
+            vlm_max_image_dimension (Optional[int]): Lato lungo max in pixel della copia inviata al VLM (`512..2400`).
             ocr_enabled (Optional[bool]): Abilitazione/disabilitazione OCR.
             ollama_base_url (Optional[str]): URL base Ollama opzionale.
 
@@ -393,11 +413,64 @@ class CheckinServiceClient(BaseServiceClient):
             payload["vlm_model"] = vlm_model
         if timeout_seconds is not None:
             payload["timeout_seconds"] = float(timeout_seconds)
+        if num_ctx is not None:
+            payload["num_ctx"] = int(num_ctx)
+        if vlm_model_num_ctx is not None:
+            payload["vlm_model_num_ctx"] = {str(k): int(v) for k, v in vlm_model_num_ctx.items()}
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        if ollama_flash_attention is not None:
+            payload["ollama_flash_attention"] = bool(ollama_flash_attention)
+        if ollama_kv_cache_type is not None:
+            payload["ollama_kv_cache_type"] = str(ollama_kv_cache_type)
+        if ollama_num_parallel is not None:
+            payload["ollama_num_parallel"] = int(ollama_num_parallel)
+        if ollama_max_loaded_models is not None:
+            payload["ollama_max_loaded_models"] = int(ollama_max_loaded_models)
+        if warmup_on_startup is not None:
+            payload["warmup_on_startup"] = bool(warmup_on_startup)
+        if ollama_autostart_on_startup is not None:
+            payload["ollama_autostart_on_startup"] = bool(ollama_autostart_on_startup)
+        if vlm_max_image_dimension is not None:
+            payload["vlm_max_image_dimension"] = int(vlm_max_image_dimension)
         if ocr_enabled is not None:
             payload["ocr_enabled"] = bool(ocr_enabled)
         if ollama_base_url is not None:
             payload["ollama_base_url"] = ollama_base_url
         return self._http().put("/api/v1/checkin/config", json=payload, timeout=20.0)
+
+    def warmup_model(
+        self,
+        *,
+        model: Optional[str] = None,
+        num_ctx: Optional[int] = None,
+        keep_alive: Optional[int | str] = None,
+        restart_ollama: bool = False,
+        apply_runtime_env: bool = False,
+    ) -> dict[str, Any]:
+        """Pre-carica il modello VLM in VRAM sul Server e opzionalmente riavvia Ollama locale con le env vars di accelerazione (`warmup_model`).
+
+        Args:
+            model (Optional[str]): Modello opzionale da pre-caricare.
+            num_ctx (Optional[int]): Context window opzionale da allocare.
+            keep_alive (Optional[int | str]): Parametro `keep_alive` opzionale (es. `-1`).
+            restart_ollama (bool): Se `True`, riavvia `ollama serve` locale per attivare `OLLAMA_FLASH_ATTENTION` / `OLLAMA_KV_CACHE_TYPE`.
+            apply_runtime_env (bool): Se `True`, aggiorna anche le variabili utente Windows.
+
+        Returns:
+            dict[str, Any]: Esito del pre-caricamento VRAM e tempistiche `load_ms`.
+        """
+        payload: dict[str, Any] = {
+            "restart_ollama": bool(restart_ollama),
+            "apply_runtime_env": bool(apply_runtime_env),
+        }
+        if model is not None:
+            payload["model"] = str(model).strip()
+        if num_ctx is not None:
+            payload["num_ctx"] = int(num_ctx)
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        return self._http().post("/api/v1/checkin/models/warmup", json=payload, timeout=150.0)
 
     def pull_model(self, model: str, *, set_active: bool = True) -> dict[str, Any]:
         """Avvia in background il download di un modello VLM su Ollama locale (`pull_model`).

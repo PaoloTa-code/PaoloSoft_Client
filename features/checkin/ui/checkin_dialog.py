@@ -995,12 +995,16 @@ class CheckinDesktopDialog(QDialog):
         _installed_models (list[str]): Elenco dei modelli Ollama risultanti installati sul Server.
         _active_model (str): Identificativo del modello VLM attivo sul Server.
         _active_timeout_seconds (int): Timeout inferenza OCR attualmente configurato sul Server (secondi).
+        _active_num_ctx (int): Context window (`num_ctx`) attualmente configurata per il modello attivo.
+        _model_num_ctx_map (dict[str, int]): Mappa `{modello: num_ctx}` caricata dal Server.
+        _active_keep_alive (int | str): Permanenza modello in VRAM (`keep_alive`, default `-1`).
         _ollama_reachable (bool): Stato raggiungibilità del runtime Ollama sul Server.
         _ai_model_ready (bool): `True` se Ollama è raggiungibile e il modello AI selezionato è disponibile.
         _pulling_model (bool): `True` mentre è attivo il download di un modello AI dal Server.
         _ocr_poll_timer (QTimer): Timer di polling live (1.5s) durante l'elaborazione OCR di uno slot.
         _pull_poll_timer (QTimer): Timer di polling live (1.5s) durante il download di un modello Ollama.
         classic_ocr_label (QLabel): Pillola di stato del motore OCR classico (default, senza LLM).
+        ctx_spin (QSpinBox): Selettore rapido context window (`num_ctx`) modificabile live dalla toolbar AI.
         timeout_spin (QSpinBox): Selettore timeout OCR modificabile live dalla toolbar AI.
         btn_delete_session (QPushButton): Pulsante per eliminare definitivamente la sessione selezionata e le sue foto.
         btn_purge_sessions (QPushButton): Pulsante per svuotare la coda di sessioni e ripartire da zero.
@@ -1030,6 +1034,9 @@ class CheckinDesktopDialog(QDialog):
         self._installed_models: list[str] = []
         self._active_model: str = ""
         self._active_timeout_seconds: int = 120
+        self._active_num_ctx: int = 4096
+        self._model_num_ctx_map: dict[str, int] = {}
+        self._active_keep_alive: int | str = -1
         self._ollama_reachable: bool = False
         self._ai_model_ready: bool = False
         self._pulling_model: bool = False
@@ -1115,8 +1122,23 @@ class CheckinDesktopDialog(QDialog):
 
         self.model_combo = QComboBox()
         self.model_combo.setMinimumWidth(210)
-        self.model_combo.currentIndexChanged.connect(self._update_apply_model_button)
+        self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         ai_bar.addWidget(self.model_combo)
+
+        ctx_lbl = QLabel("Ctx:")
+        ctx_lbl.setStyleSheet("border: none; font-weight: 600; color: #334155;")
+        ai_bar.addWidget(ctx_lbl)
+
+        self.ctx_spin = QSpinBox()
+        self.ctx_spin.setRange(1024, 65536)
+        self.ctx_spin.setSingleStep(512)
+        self.ctx_spin.setValue(4096)
+        self.ctx_spin.setToolTip(
+            "Context window Ollama (num_ctx) per il modello scelto. Azzerata automaticamente ad ogni documento. "
+            "Altre opzioni (keep_alive, Flash Attention, KV Cache) in Impostazioni → AI & OCR Check-in (Ollama)."
+        )
+        self.ctx_spin.valueChanged.connect(self._update_apply_model_button)
+        ai_bar.addWidget(self.ctx_spin)
 
         timeout_lbl = QLabel("Timeout:")
         timeout_lbl.setStyleSheet("border: none; font-weight: 600; color: #334155;")
@@ -1363,6 +1385,24 @@ class CheckinDesktopDialog(QDialog):
                     self._active_timeout_seconds = max(15, min(300, int(round(float(st["timeout_seconds"])))))
                 except (TypeError, ValueError):
                     pass
+            if st.get("num_ctx") is not None:
+                try:
+                    self._active_num_ctx = max(1024, min(65536, int(st["num_ctx"])))
+                except (TypeError, ValueError):
+                    pass
+            raw_ctx_map = st.get("vlm_model_num_ctx")
+            if isinstance(raw_ctx_map, dict):
+                self._model_num_ctx_map = {
+                    str(k).strip(): max(1024, min(65536, int(v)))
+                    for k, v in raw_ctx_map.items()
+                    if str(k or "").strip()
+                }
+            if st.get("keep_alive") is not None:
+                self._active_keep_alive = st["keep_alive"]
+            self.ctx_spin.blockSignals(True)
+            self.ctx_spin.setValue(self._active_num_ctx)
+            self.ctx_spin.setEnabled(not self._pulling_model)
+            self.ctx_spin.blockSignals(False)
             self.timeout_spin.blockSignals(True)
             self.timeout_spin.setValue(self._active_timeout_seconds)
             self.timeout_spin.setEnabled(not self._pulling_model)
@@ -1373,6 +1413,12 @@ class CheckinDesktopDialog(QDialog):
                 installed.append(self._active_model)
             self._installed_models = installed
 
+            fa_flag = "1" if st.get("ollama_flash_attention", True) else "0"
+            kv_type = str(st.get("ollama_kv_cache_type") or "q8_0")
+            self.gpu_status_label.setToolTip(
+                f"Context window: {self._active_num_ctx} tok (azzerata ad ogni documento) · "
+                f"keep_alive={self._active_keep_alive} · Flash Attention={fa_flag} · KV Cache={kv_type}"
+            )
             if self._ollama_reachable and st.get("vlm_model_available"):
                 self.gpu_status_label.setText(f"AI GPU OK ({self._active_model})")
                 self.gpu_status_label.setStyleSheet(
@@ -1485,6 +1531,22 @@ class CheckinDesktopDialog(QDialog):
         self.model_combo.blockSignals(False)
         self._update_apply_model_button()
 
+    def _on_model_combo_changed(self) -> None:
+        """Sincronizza la context window `ctx_spin` per il modello selezionato nella toolbar AI (`_on_model_combo_changed`)."""
+        chosen = str(self.model_combo.currentData() or "").strip()
+        if chosen:
+            target_low = chosen.lower()
+            matched_ctx = None
+            for mk, mv in self._model_num_ctx_map.items():
+                if mk.lower() == target_low:
+                    matched_ctx = int(mv)
+                    break
+            if matched_ctx is not None:
+                self.ctx_spin.blockSignals(True)
+                self.ctx_spin.setValue(matched_ctx)
+                self.ctx_spin.blockSignals(False)
+        self._update_apply_model_button()
+
     def _update_apply_model_button(self) -> None:
         """Aggiorna etichetta e abilitazione del pulsante `Usa Modello / Scarica e Attiva` (`_update_apply_model_button`)."""
         if self._pulling_model:
@@ -1499,11 +1561,12 @@ class CheckinDesktopDialog(QDialog):
         is_inst = self._is_model_installed(chosen, self._installed_models)
         is_active = chosen.lower() == self._active_model.lower()
         timeout_changed = int(self.timeout_spin.value()) != int(self._active_timeout_seconds)
-        if is_inst and is_active and not timeout_changed:
+        ctx_changed = int(self.ctx_spin.value()) != int(self._active_num_ctx)
+        if is_inst and is_active and not timeout_changed and not ctx_changed:
             self.btn_apply_model.setText("Attivo ✓")
             self.btn_apply_model.setEnabled(False)
-        elif is_inst and is_active and timeout_changed:
-            self.btn_apply_model.setText("Salva Timeout")
+        elif is_inst and is_active and (timeout_changed or ctx_changed):
+            self.btn_apply_model.setText("Salva Parametri" if ctx_changed else "Salva Timeout")
             self.btn_apply_model.setEnabled(True)
         elif is_inst:
             self.btn_apply_model.setText("Usa Modello")
@@ -1513,17 +1576,24 @@ class CheckinDesktopDialog(QDialog):
             self.btn_apply_model.setEnabled(self._ollama_reachable)
 
     def _apply_or_pull_selected_model(self) -> None:
-        """Attiva subito il modello AI selezionato (e l'eventuale timeout) se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
+        """Attiva subito il modello AI selezionato (con `num_ctx` e timeout) se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
         chosen = str(self.model_combo.currentData() or "").strip()
         if not chosen or self._pulling_model:
             return
         new_timeout = float(self.timeout_spin.value())
+        new_ctx = int(self.ctx_spin.value())
         if self._is_model_installed(chosen, self._installed_models):
             try:
-                self._client.update_config(vlm_model=chosen, timeout_seconds=new_timeout)
+                self._client.update_config(
+                    vlm_model=chosen,
+                    timeout_seconds=new_timeout,
+                    num_ctx=new_ctx,
+                )
                 self._active_timeout_seconds = int(new_timeout)
+                self._active_num_ctx = new_ctx
+                self._model_num_ctx_map[chosen] = new_ctx
                 self.model_pull_lbl.setText(
-                    f"Configurazione attiva: {chosen} · timeout {int(new_timeout)}s (nessun riavvio)"
+                    f"Configurazione attiva: {chosen} · ctx {new_ctx} · timeout {int(new_timeout)}s (nessun riavvio)"
                 )
                 self.model_pull_lbl.setStyleSheet("border: none; color: #166534; font-size: 12px; font-weight: 700;")
                 self.model_pull_lbl.setVisible(True)
@@ -1532,11 +1602,15 @@ class CheckinDesktopDialog(QDialog):
                 self._show_checkin_api_warning("Errore cambio modello AI", exc)
             return
 
-        # Modello non ancora installato: salva eventuale nuovo timeout e avvia pull asincrono su Ollama
+        # Modello non ancora installato: salva eventuale nuovo timeout/num_ctx e avvia pull asincrono su Ollama
         try:
-            if int(new_timeout) != int(self._active_timeout_seconds):
-                self._client.update_config(timeout_seconds=new_timeout)
+            if int(new_timeout) != int(self._active_timeout_seconds) or new_ctx != int(self._active_num_ctx):
+                self._client.update_config(
+                    timeout_seconds=new_timeout,
+                    vlm_model_num_ctx={chosen: new_ctx},
+                )
                 self._active_timeout_seconds = int(new_timeout)
+                self._model_num_ctx_map[chosen] = new_ctx
             st = self._client.pull_model(chosen, set_active=True)
             self._apply_pull_status_ui(st)
             if st.get("active") or st.get("running"):

@@ -2,6 +2,7 @@
 import dataclasses
 from typing import Optional
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -30,6 +31,7 @@ class WebAvailabilityDialog(QDialog):
         selected_offer (Optional[ScrapedRoomOffer]): Parametro relativo a selezionato offerta (`selected_offer`).
         _offers: Parametro relativo a offers (`_offers`).
         summary_label: Stringa o testo per riepilogo etichetta (`summary_label`).
+        restriction_banner: Banner informativo mostrato quando le tariffe hanno vincoli booking engine (es. `MINSTAY`).
         room_combo: Parametro relativo a camera menu a tendina (`room_combo`).
         rate_plan_combo: Parametro relativo a tariffa piano tariffario menu a tendina (`rate_plan_combo`).
         board_combo: Parametro relativo a trattamento menu a tendina (`board_combo`).
@@ -174,6 +176,41 @@ class WebAvailabilityDialog(QDialog):
             "background-color: #f1f5f9; padding: 10px 16px; border-radius: 6px; font-size: 13px; color: #1e293b; border: 1px solid #e2e8f0;"
         )
         main_layout.addWidget(self.summary_label)
+
+        # Restriction notice banner when online booking is gated by soft stay rules (e.g. MINSTAY)
+        restricted_labels: list[str] = []
+        for offer in self._offers:
+            meta = offer.metadata or {}
+            if meta.get("bookable") is False:
+                label = str(
+                    meta.get("restriction_label")
+                    or meta.get("rate_restriction")
+                    or meta.get("raw_availability_label")
+                    or "Vincolo soggiorno"
+                ).strip()
+                if label and label not in restricted_labels:
+                    restricted_labels.append(label)
+
+        self.restriction_banner = QLabel()
+        self.restriction_banner.setWordWrap(True)
+        self.restriction_banner.setStyleSheet(
+            "background-color: #fffbeb; border: 1px solid #f59e0b; border-radius: 6px; "
+            "padding: 10px 14px; font-size: 12px; color: #92400e;"
+        )
+        if restricted_labels:
+            joined_labels = ", ".join(restricted_labels)
+            self.restriction_banner.setText(
+                self.tr(
+                    "<b>Attenzione — Vincolo Booking Engine ({restrictions}):</b> "
+                    "per le date selezionate la prenotazione online diretta non è abilitata, "
+                    "ma le camere risultano disponibili. Di seguito sono riportate le tariffe ufficiali "
+                    "TeamSystem utilizzabili per preparare un preventivo diretto."
+                ).format(restrictions=joined_labels)
+            )
+            self.restriction_banner.setVisible(True)
+        else:
+            self.restriction_banner.setVisible(False)
+        main_layout.addWidget(self.restriction_banner)
 
         # Multi-criteria Filter Card
         filter_card = QFrame()
@@ -395,7 +432,14 @@ class WebAvailabilityDialog(QDialog):
 
             # 4. Text search
             if filter_text:
-                full_searchable = f"{o.raw_room_name} {o.raw_board_name} {o.raw_rate_plan_name} {o.cancellation_summary}".lower()
+                meta = o.metadata or {}
+                restr_searchable = str(
+                    meta.get("restriction_label") or meta.get("rate_restriction") or ""
+                )
+                full_searchable = (
+                    f"{o.raw_room_name} {o.raw_board_name} {o.raw_rate_plan_name} "
+                    f"{o.cancellation_summary} {restr_searchable}"
+                ).lower()
                 if filter_text not in full_searchable:
                     continue
 
@@ -405,10 +449,22 @@ class WebAvailabilityDialog(QDialog):
         filtered.sort(key=lambda x: (x.raw_room_name, x.price))
 
         self.table.setRowCount(len(filtered))
+        restricted_bg = QBrush(QColor("#fffbeb"))
         for row_idx, offer in enumerate(filtered):
+            meta = offer.metadata or {}
+            is_restricted = meta.get("bookable") is False
+            restriction_label = str(
+                meta.get("restriction_label")
+                or meta.get("rate_restriction")
+                or ""
+            ).strip()
+            availability_qty = meta.get("availability")
+
             # Column 0: Room name
             item_room = QTableWidgetItem(offer.raw_room_name)
             item_room.setData(Qt.ItemDataRole.UserRole, offer)
+            if availability_qty is not None:
+                item_room.setToolTip(f"Disponibilità residua rilevata: {availability_qty}")
             self.table.setItem(row_idx, 0, item_room)
 
             # Column 1: Board
@@ -432,11 +488,30 @@ class WebAvailabilityDialog(QDialog):
             item_total.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(row_idx, 4, item_total)
 
-            # Column 5: Policy
-            item_policy = QTableWidgetItem(offer.cancellation_summary or "Standard")
+            # Column 5: Policy (+ soft booking restriction badge if applicable)
+            base_policy = offer.cancellation_summary or "Standard"
+            if is_restricted:
+                badge = f"⚠ Vincolo: {restriction_label}" if restriction_label else "⚠ Vincolo booking engine"
+                policy_display = f"{badge} — {base_policy}"
+            else:
+                policy_display = base_policy
+            item_policy = QTableWidgetItem(policy_display)
+            tooltip_parts: list[str] = []
             if offer.matched_rate_plan_id in self._rate_plan_names_map:
-                item_policy.setToolTip(f"Piano preventivo: {self._rate_plan_names_map[offer.matched_rate_plan_id]}")
+                tooltip_parts.append(f"Piano preventivo: {self._rate_plan_names_map[offer.matched_rate_plan_id]}")
+            if is_restricted:
+                tooltip_parts.append(
+                    f"Prenotazione online diretta bloccata da: {restriction_label or 'vincolo soggiorno'}"
+                )
+            if availability_qty is not None:
+                tooltip_parts.append(f"Disponibilità residua: {availability_qty}")
+            if tooltip_parts:
+                item_policy.setToolTip("\n".join(tooltip_parts))
             self.table.setItem(row_idx, 5, item_policy)
+
+            if is_restricted:
+                for col_item in (item_room, item_board, item_rate, item_night, item_total, item_policy):
+                    col_item.setBackground(restricted_bg)
 
         self.status_label.setText(f"{len(filtered)} di {len(self._offers)} tariffe visibili.")
         if filtered:
