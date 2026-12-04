@@ -106,6 +106,15 @@ _OCR_BADGE_STYLES: dict[str, str] = {
     "PENDING": "padding: 4px 8px; border-radius: 6px; background: #F1F5F9; color: #334155; font-weight: 700; font-size: 12px;",
 }
 
+_FIELD_STYLE_WARN = (
+    "QLineEdit, QComboBox { background-color: #FEF9C3; border: 2px solid #EAB308; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
+)
+_FIELD_STYLE_LOW = (
+    "QLineEdit, QComboBox { background-color: #FEE2E2; border: 2px solid #DC2626; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
+)
+_LABEL_STYLE_WARN = "color: #92400E; font-weight: 700;"
+_LABEL_STYLE_LOW = "color: #991B1B; font-weight: 700;"
+
 
 def _format_bytes_mb(num_bytes: int) -> str:
     """Formatta un volume in byte come stringa leggibile in KB o MB (`_format_bytes_mb`).
@@ -335,6 +344,7 @@ class GuestSlotEditorWidget(QWidget):
         self.btn_retry_ocr: Optional[QPushButton] = None
         self.btn_extract_ai: Optional[QPushButton] = None
         self.btn_copy_from_guarantor: Optional[QPushButton] = None
+        self._field_highlights: dict[str, tuple[str, list[QLabel], list[QWidget]]] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -425,6 +435,30 @@ class GuestSlotEditorWidget(QWidget):
         self.ocr_progress_frame.setVisible(ocr_st == "PROCESSING")
         outer.addWidget(self.ocr_progress_frame)
 
+        # Barra riepilogo campi evidenziati in giallo (da verificare) / rosso (mancanti) con conferma rapida
+        self.review_summary_frame = QFrame()
+        self.review_summary_frame.setStyleSheet(
+            "QFrame { background: #FEF9C3; border: 1px solid #EAB308; border-radius: 6px; }"
+        )
+        rev_lay = QHBoxLayout(self.review_summary_frame)
+        rev_lay.setContentsMargins(8, 4, 8, 4)
+        rev_lay.setSpacing(6)
+        self.review_summary_lbl = QLabel("")
+        self.review_summary_lbl.setWordWrap(True)
+        self.review_summary_lbl.setStyleSheet("border: none; color: #854D0E; font-weight: 700; font-size: 11.5px;")
+        rev_lay.addWidget(self.review_summary_lbl, 1)
+        self.btn_confirm_yellow = QPushButton("✓ Conferma gialli")
+        self.btn_confirm_yellow.setToolTip(
+            "Rimuove l'evidenziazione gialla dai campi stimati/da verificare dopo averli controllati sulla foto."
+        )
+        self.btn_confirm_yellow.setStyleSheet(
+            "QPushButton { background: #FFFFFF; color: #854D0E; border: 1px solid #CA8A04; border-radius: 5px; font-weight: 700; padding: 2px 8px; font-size: 11px; }"
+        )
+        self.btn_confirm_yellow.clicked.connect(self.clear_yellow_highlights)
+        rev_lay.addWidget(self.btn_confirm_yellow)
+        self.review_summary_frame.setVisible(False)
+        outer.addWidget(self.review_summary_frame)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -486,12 +520,12 @@ class GuestSlotEditorWidget(QWidget):
             selected_name=self._guest_data.get("citizenship_name"),
         )
 
-        form.addRow(self._label_with_conf("Cognome * (max 50):", conf.get("last_name")), self.last_name_ed)
-        form.addRow(self._label_with_conf("Nome * (max 30):", conf.get("first_name")), self.first_name_ed)
-        form.addRow(self._label_with_conf("Genere *:", conf.get("gender")), self.gender_cb)
-        form.addRow(self._label_with_conf("Data nascita *:", conf.get("birth_date")), self.birth_date_ed)
-        form.addRow(self._label_with_conf("Cittadinanza *:", conf.get("citizenship")), self.citizenship_cb)
-        form.addRow(self._label_with_conf("Codice Fiscale:", conf.get("fiscal_code")), self.fiscal_code_ed)
+        self._add_conf_row(form, "Cognome * (max 50):", "last_name", conf.get("last_name"), self.last_name_ed)
+        self._add_conf_row(form, "Nome * (max 30):", "first_name", conf.get("first_name"), self.first_name_ed)
+        self._add_conf_row(form, "Genere *:", "gender", conf.get("gender"), self.gender_cb)
+        self._add_conf_row(form, "Data nascita *:", "birth_date", conf.get("birth_date"), self.birth_date_ed)
+        self._add_conf_row(form, "Cittadinanza *:", "citizenship", conf.get("citizenship"), self.citizenship_cb)
+        self._add_conf_row(form, "Codice Fiscale:", "fiscal_code", conf.get("fiscal_code"), self.fiscal_code_ed)
 
         # Luogo di nascita
         ba = self._guest_data.get("birth_address") if isinstance(self._guest_data.get("birth_address"), dict) else {}
@@ -510,9 +544,20 @@ class GuestSlotEditorWidget(QWidget):
         )
         self.birth_city_foreign_ed = QLineEdit(str(ba.get("city") or ""))
         birth_conf = conf.get("birth_address") or conf.get("birth_place")
-        form.addRow(self._label_with_conf("Stato nascita *:", birth_conf), self.birth_country_cb)
-        form.addRow("Comune nascita (IT):", self.birth_muni)
-        form.addRow("Città nascita (Estero):", self.birth_city_foreign_ed)
+        birth_is_it = str(ba.get("country_iso") or "").upper() in ("", "IT")
+        birth_muni_lbl = QLabel("Comune nascita (IT):")
+        birth_city_lbl = QLabel("Città nascita (Estero):")
+        self._add_conf_row(
+            form,
+            "Stato nascita *:",
+            "birth_address",
+            birth_conf,
+            self.birth_country_cb,
+            extra_labels=[birth_muni_lbl] if birth_is_it else [],
+            extra_widgets=[self.birth_muni.line_edit] if birth_is_it else [],
+        )
+        form.addRow(birth_muni_lbl, self.birth_muni)
+        form.addRow(birth_city_lbl, self.birth_city_foreign_ed)
 
         # Residenza (solo TeamSystem PMS, non trasmessa ad Alloggiati Web)
         ra = self._guest_data.get("residence_address") if isinstance(self._guest_data.get("residence_address"), dict) else {}
@@ -531,9 +576,20 @@ class GuestSlotEditorWidget(QWidget):
         )
         self.res_address_ed = QLineEdit(str(ra.get("address") or ""))
         res_conf = conf.get("residence_address") or conf.get("residence")
-        form.addRow(self._label_with_conf("Stato residenza (solo PMS) *:", res_conf), self.res_country_cb)
-        form.addRow("Comune residenza (IT):", self.res_muni)
-        form.addRow("Indirizzo residenza:", self.res_address_ed)
+        res_is_it = str(ra.get("country_iso") or "").upper() in ("", "IT")
+        res_muni_lbl = QLabel("Comune residenza (IT):")
+        res_addr_lbl = QLabel("Indirizzo residenza:")
+        self._add_conf_row(
+            form,
+            "Stato residenza (solo PMS) *:",
+            "residence_address",
+            res_conf,
+            self.res_country_cb,
+            extra_labels=[res_muni_lbl] if res_is_it else [],
+            extra_widgets=[self.res_muni.line_edit] if res_is_it else [],
+        )
+        form.addRow(res_muni_lbl, self.res_muni)
+        form.addRow(res_addr_lbl, self.res_address_ed)
 
         # Documento d'Identità
         doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
@@ -566,16 +622,27 @@ class GuestSlotEditorWidget(QWidget):
         )
 
         exp_conf = conf.get("document_expiry_date") or conf.get("document_expiration")
-        doc_form.addRow(self._label_with_conf("Tipo Documento *:", conf.get("document_type")), self.doc_type_cb)
-        doc_form.addRow(self._label_with_conf("Numero * (max 20):", conf.get("document_number")), self.doc_number_ed)
-        doc_form.addRow(self._label_with_conf("Scadenza (TeamSystem) *:", exp_conf), self.doc_exp_ed)
-        doc_form.addRow(self._label_with_conf("Stato emissione *:", conf.get("document_issue_place")), self.doc_country_cb)
-        doc_form.addRow("Comune emissione (IT):", self.doc_city_muni)
+        doc_is_it = str(doc.get("issue_country_iso") or "").upper() in ("", "IT")
+        doc_city_lbl = QLabel("Comune emissione (IT):")
+        self._add_conf_row(doc_form, "Tipo Documento *:", "document_type", conf.get("document_type"), self.doc_type_cb)
+        self._add_conf_row(doc_form, "Numero * (max 20):", "document_number", conf.get("document_number"), self.doc_number_ed)
+        self._add_conf_row(doc_form, "Scadenza (TeamSystem) *:", "document_expiry_date", exp_conf, self.doc_exp_ed)
+        self._add_conf_row(
+            doc_form,
+            "Stato emissione *:",
+            "document_issue_place",
+            conf.get("document_issue_place"),
+            self.doc_country_cb,
+            extra_labels=[doc_city_lbl] if doc_is_it else [],
+            extra_widgets=[self.doc_city_muni.line_edit] if doc_is_it else [],
+        )
+        doc_form.addRow(doc_city_lbl, self.doc_city_muni)
         form.addRow(self.doc_group)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
         self._refresh_conditional_state()
+        self._refresh_review_summary()
         self.update_ocr_progress(guest)
 
     def is_processing(self) -> bool:
@@ -640,6 +707,130 @@ class GuestSlotEditorWidget(QWidget):
         """Inoltra al dialogo genitore la richiesta di copiare Cognome/Cittadinanza/Residenza da Ospite 1 (`_handle_copy_from_guarantor_clicked`)."""
         if self._on_copy_from_guarantor is not None and not self.is_processing():
             self._on_copy_from_guarantor(self.slot_index)
+
+    @staticmethod
+    def _classify_confidence_tier(fc: Any) -> str:
+        """Determina il livello visivo di evidenziazione del campo (`'warn'` giallo, `'low'` rosso, `''` normale) (`_classify_confidence_tier`).
+
+        Args:
+            fc (Any): Dizionario `FieldConfidence` restituito dal Server.
+
+        Returns:
+            str: `'warn'` per campi stimati/da verificare (`auto_filled` o `MEDIUM`), `'low'` per `LOW`, oppure `''`.
+        """
+        if not isinstance(fc, dict):
+            return ""
+        lvl = str(fc.get("level") or "").upper()
+        if lvl == "LOW":
+            return "low"
+        if fc.get("auto_filled") or lvl == "MEDIUM":
+            return "warn"
+        return ""
+
+    def _add_conf_row(
+        self,
+        form_layout: QFormLayout,
+        base_text: str,
+        field_key: str,
+        fc: Any,
+        widget: QWidget,
+        *,
+        extra_labels: Optional[list[QLabel]] = None,
+        extra_widgets: Optional[list[QWidget]] = None,
+    ) -> None:
+        """Aggiunge una riga al form applicando evidenziazione gialla/rossa, tooltip diagnostico e reset automatico su modifica (`_add_conf_row`).
+
+        Args:
+            form_layout (QFormLayout): Layout form di destinazione.
+            base_text (str): Etichetta testuale base della riga.
+            field_key (str): Chiave logica del campo in `field_confidence`.
+            fc (Any): Metadati `FieldConfidence` del campo.
+            widget (QWidget): Controllo di input principale della riga.
+            extra_labels (Optional[list[QLabel]]): Eventuali etichette secondarie collegate (es. Comune IT).
+            extra_widgets (Optional[list[QWidget]]): Eventuali controlli secondari collegati.
+        """
+        lbl = QLabel(self._label_with_conf(base_text, fc))
+        form_layout.addRow(lbl, widget)
+
+        tier = self._classify_confidence_tier(fc)
+        if not tier:
+            return
+
+        all_labels = [lbl] + list(extra_labels or [])
+        all_widgets = [widget] + list(extra_widgets or [])
+        note = str(fc.get("note") or "").strip() if isinstance(fc, dict) else ""
+        tooltip = note or (
+            "Campo mancante o incerto: controllare sulla foto del documento."
+            if tier == "low"
+            else "Campo stimato automaticamente o da verificare sulla foto del documento."
+        )
+        lbl_style = _LABEL_STYLE_LOW if tier == "low" else _LABEL_STYLE_WARN
+        inp_style = _FIELD_STYLE_LOW if tier == "low" else _FIELD_STYLE_WARN
+
+        for l_item in all_labels:
+            l_item.setStyleSheet(lbl_style)
+            l_item.setToolTip(tooltip)
+        for w_item in all_widgets:
+            w_item.setStyleSheet(inp_style)
+            w_item.setToolTip(tooltip)
+            w_item.setProperty("reviewHighlight", tier)
+            if isinstance(w_item, QLineEdit):
+                w_item.textEdited.connect(lambda _t, k=field_key: self._clear_field_highlight(k))
+            elif isinstance(w_item, QComboBox):
+                w_item.currentIndexChanged.connect(lambda _i, k=field_key: self._clear_field_highlight(k))
+                if w_item.isEditable() and w_item.lineEdit() is not None:
+                    w_item.lineEdit().textEdited.connect(lambda _t, k=field_key: self._clear_field_highlight(k))
+
+        self._field_highlights[field_key] = (tier, all_labels, all_widgets)
+
+    def _clear_field_highlight(self, field_key: str) -> None:
+        """Rimuove l'evidenziazione gialla/rossa da un campo appena verificato o modificato dall'operatore (`_clear_field_highlight`).
+
+        Args:
+            field_key (str): Chiave del campo da ripristinare allo stile normale.
+        """
+        entry = self._field_highlights.pop(field_key, None)
+        if entry is None:
+            return
+        _tier, labels, widgets = entry
+        for l_item in labels:
+            l_item.setStyleSheet("")
+        for w_item in widgets:
+            w_item.setStyleSheet("")
+            w_item.setProperty("reviewHighlight", "")
+        self._refresh_review_summary()
+
+    def clear_yellow_highlights(self) -> None:
+        """Conferma in un clic tutti i campi evidenziati in giallo lasciando accesi eventuali campi rossi mancanti (`clear_yellow_highlights`)."""
+        yellow_keys = [k for k, (tier, _ls, _ws) in self._field_highlights.items() if tier == "warn"]
+        for key in yellow_keys:
+            self._clear_field_highlight(key)
+
+    def _refresh_review_summary(self) -> None:
+        """Aggiorna la barra di riepilogo in cima allo slot con il conteggio dei campi gialli/rossi rimanenti (`_refresh_review_summary`)."""
+        warn_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "warn")
+        low_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "low")
+        if warn_count == 0 and low_count == 0:
+            self.review_summary_frame.setVisible(False)
+            return
+        parts: list[str] = []
+        if warn_count:
+            parts.append(f"{warn_count} {'campo in giallo da verificare' if warn_count == 1 else 'campi in giallo da verificare'}")
+        if low_count:
+            parts.append(f"{low_count} {'campo mancante/incerto in rosso' if low_count == 1 else 'campi mancanti/incerti in rosso'}")
+        self.review_summary_lbl.setText("⚠ " + "  ·  ".join(parts) + " (passa il mouse sul campo per il motivo)")
+        self.btn_confirm_yellow.setVisible(warn_count > 0)
+        if low_count > 0 and warn_count == 0:
+            self.review_summary_frame.setStyleSheet(
+                "QFrame { background: #FEE2E2; border: 1px solid #DC2626; border-radius: 6px; }"
+            )
+            self.review_summary_lbl.setStyleSheet("border: none; color: #991B1B; font-weight: 700; font-size: 11.5px;")
+        else:
+            self.review_summary_frame.setStyleSheet(
+                "QFrame { background: #FEF9C3; border: 1px solid #EAB308; border-radius: 6px; }"
+            )
+            self.review_summary_lbl.setStyleSheet("border: none; color: #854D0E; font-weight: 700; font-size: 11.5px;")
+        self.review_summary_frame.setVisible(True)
 
     @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:

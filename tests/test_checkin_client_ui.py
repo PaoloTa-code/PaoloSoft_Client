@@ -989,4 +989,68 @@ def test_checkin_photo_viewer_large_preview_live_resize_and_fullscreen_dialog() 
         dlg.close()
 
 
+def test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit() -> None:
+    """Verifica evidenziazione gialla (`auto_filled`/`MEDIUM`) e rossa (`LOW`) sui campi dell'editor con barra riepilogo e reset automatico su modifica (`test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit`)."""
+    from features.checkin.ui.checkin_dialog import GuestSlotEditorWidget
+
+    _ensure_qapp()
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json={"ok": True, "items": []}))
+    reg = ServiceClientRegistry(transports={"core_api": transport}, unified_base_url="http://test.local", api_token="tok")
+
+    guest = {
+        "slot_index": 1,
+        "guest_type": "SINGLE_GUEST",
+        "ocr_status": "NEEDS_REVIEW",
+        "field_confidence": {
+            "last_name": {"level": "HIGH", "source": "VLM", "auto_filled": False},
+            "first_name": {"level": "LOW", "source": "MISSING", "note": "Nome non rilevato."},
+            "gender": {
+                "level": "MEDIUM",
+                "source": "AUTO_FROM_FIRST_NAME",
+                "auto_filled": True,
+                "note": "Genere stimato dal nome: verificare.",
+            },
+        },
+        "data": {
+            "last_name": "ESPOSITO",
+            "first_name": "",
+            "gender": "MALE",
+        },
+    }
+    ed = GuestSlotEditorWidget(
+        guest=guest,
+        countries=[{"id": "c-it", "iso_code": "IT", "name_it": "Italia"}],
+        doc_types=[{"id": "d-pat", "code_italian_ps": "PATEN", "name_it": "Patente"}],
+        client=reg.checkin,
+    )
+    try:
+        # Genere stimato -> GIALLO (#FEF9C3), Nome mancante -> ROSSO (#FEE2E2), Cognome OK -> neutro
+        assert ed.gender_cb.property("reviewHighlight") == "warn"
+        assert "#FEF9C3" in ed.gender_cb.styleSheet()
+        assert "Genere stimato" in ed.gender_cb.toolTip()
+        assert ed.first_name_ed.property("reviewHighlight") == "low"
+        assert "#FEE2E2" in ed.first_name_ed.styleSheet()
+        assert not ed.last_name_ed.property("reviewHighlight")
+        assert not ed.review_summary_frame.isHidden()
+        assert "1 campo in giallo da verificare" in ed.review_summary_lbl.text()
+        assert "1 campo mancante/incerto in rosso" in ed.review_summary_lbl.text()
+
+        # Pulsante rapido 'Conferma gialli' pulisce solo il giallo lasciando il rosso acceso
+        ed.clear_yellow_highlights()
+        assert ed.gender_cb.property("reviewHighlight") == ""
+        assert ed.gender_cb.styleSheet() == ""
+        assert ed.first_name_ed.property("reviewHighlight") == "low"
+        assert not ed.review_summary_frame.isHidden()
+
+        # Digitazione sul campo rosso rimuove automaticamente l'evidenziazione e nasconde il banner
+        ed.first_name_ed.setText("GENNARO")
+        ed.first_name_ed.textEdited.emit("GENNARO")
+        assert ed.first_name_ed.property("reviewHighlight") == ""
+        assert ed.first_name_ed.styleSheet() == ""
+        assert ed.review_summary_frame.isHidden()
+    finally:
+        ed.close()
+
+
+
 
