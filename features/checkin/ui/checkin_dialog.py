@@ -2162,6 +2162,27 @@ class CheckinDesktopDialog(QDialog):
             return
         if not self._save_all_guest_slots():
             return
+        total_slots = len(self._guest_editors)
+        compiled_slots = sum(
+            1
+            for ed in self._guest_editors.values()
+            if ed.last_name_ed.text().strip()
+            or ed.first_name_ed.text().strip()
+            or ed.doc_num_ed.text().strip()
+            or ed.without_doc_cb.isChecked()
+        )
+        if 0 < compiled_slots < total_slots:
+            ans = QMessageBox.question(
+                self,
+                "Invio parziale ospiti",
+                f"Hai compilato {compiled_slots} ospite/i su {total_slots} previsti per questa camera.\n\n"
+                "Vuoi inviare comunque gli ospiti già compilati a TeamSystem? "
+                "Potrai tornare in seguito in questa camera per aggiungere gli altri.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
         sid = self._current_session["id"]
         self.btn_submit_pms.setEnabled(False)
         self.btn_submit_pms.setText("Invio a TeamSystem in corso...")
