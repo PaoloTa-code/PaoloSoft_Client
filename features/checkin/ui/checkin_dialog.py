@@ -101,19 +101,19 @@ _DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
 _OCR_BADGE_STYLES: dict[str, str] = {
     "PROCESSING": "padding: 4px 8px; border-radius: 6px; background: #DBEAFE; color: #1D4ED8; font-weight: 700; font-size: 12px;",
     "READY": "padding: 4px 8px; border-radius: 6px; background: #DCFCE7; color: #166534; font-weight: 700; font-size: 12px;",
-    "NEEDS_REVIEW": "padding: 4px 8px; border-radius: 6px; background: #FEF3C7; color: #92400E; font-weight: 700; font-size: 12px;",
+    "NEEDS_REVIEW": "padding: 4px 8px; border-radius: 6px; background: #FFFBEB; color: #92400E; border: 1px solid #FDE68A; font-weight: 600; font-size: 12px;",
     "FAILED": "padding: 4px 8px; border-radius: 6px; background: #FEE2E2; color: #991B1B; font-weight: 700; font-size: 12px;",
     "PENDING": "padding: 4px 8px; border-radius: 6px; background: #F1F5F9; color: #334155; font-weight: 700; font-size: 12px;",
 }
 
 _FIELD_STYLE_WARN = (
-    "QLineEdit, QComboBox { background-color: #FEF9C3; border: 2px solid #EAB308; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
+    "QLineEdit, QComboBox { background-color: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
 )
 _FIELD_STYLE_LOW = (
-    "QLineEdit, QComboBox { background-color: #FEE2E2; border: 2px solid #DC2626; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
+    "QLineEdit, QComboBox { background-color: #FEF2F2; border: 1px solid #FECACA; border-left: 3px solid #EF4444; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
 )
-_LABEL_STYLE_WARN = "color: #92400E; font-weight: 700;"
-_LABEL_STYLE_LOW = "color: #991B1B; font-weight: 700;"
+_LABEL_STYLE_WARN = "color: #92400E; font-weight: 600;"
+_LABEL_STYLE_LOW = "color: #991B1B; font-weight: 600;"
 
 
 def _format_bytes_mb(num_bytes: int) -> str:
@@ -292,11 +292,15 @@ class GuestSlotEditorWidget(QWidget):
         _doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
         _on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback attivata sul toggle minore senza documento.
         _on_retry_ocr (Optional[Callable[[int, str], None]]): Callback per riavviare l'OCR (`'classic'` o `'ai'`) sulle foto salvate.
+        _on_confirm_and_save (Optional[Callable[[], Any]]): Callback opzionale per il pulsante 1-clic `Verifica OK · Salva Ospite`.
         _ocr_status (str): Stato OCR corrente dello slot (`PENDING`, `PROCESSING`, `READY`, `NEEDS_REVIEW`, `FAILED`).
         _form_content (QWidget): Contenitore del form bloccato automaticamente durante `PROCESSING`.
         ocr_progress_frame (QFrame): Pannello barra di avanzamento OCR visibile solo in stato `PROCESSING`.
         ocr_progress_lbl (QLabel): Etichetta testuale della fase OCR corrente.
         ocr_progress_bar (QProgressBar): Barra percentuale di avanzamento OCR live.
+        review_summary_frame (QFrame): Barra discreta di controllo rapido visibile quando esistono campi da verificare o completare.
+        review_summary_lbl (QLabel): Testo riepilogativo dei campi da verificare rispetto alla foto.
+        btn_confirm_yellow (QPushButton): Pulsante 1-clic `Verifica OK · Salva Ospite` per confermare e salvare subito lo slot.
         btn_retry_ocr (Optional[QPushButton]): Pulsante 1-click per rieseguire l'OCR classico sulla foto già caricata.
         btn_extract_ai (Optional[QPushButton]): Pulsante 1-click per migliorare/estrarre i campi con l'AI Ollama locale.
     """
@@ -311,11 +315,12 @@ class GuestSlotEditorWidget(QWidget):
         on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
         on_copy_from_guarantor: Optional[Callable[[int], None]] = None,
         on_retry_ocr: Optional[Callable[[int, str], None]] = None,
+        on_confirm_and_save: Optional[Callable[[], Any]] = None,
         is_group_reservation: bool = False,
         ai_available: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
-        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, limiti Alloggiati, switch senza documento e scelta Classico/AI (`__init__`).
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione delicata dei campi da verificare, limiti Alloggiati, switch senza documento e scelta Classico/AI (`__init__`).
 
         Args:
             guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
@@ -325,6 +330,7 @@ class GuestSlotEditorWidget(QWidget):
             on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per lo switch Familiare / Membro gruppo senza documento.
             on_copy_from_guarantor (Optional[Callable[[int], None]]): Callback 1-click per copiare Cognome/Cittadinanza/Residenza da Ospite 1.
             on_retry_ocr (Optional[Callable[[int, str], None]]): Callback `(slot_index, ocr_mode)` per rilanciare OCR classico o AI.
+            on_confirm_and_save (Optional[Callable[[], Any]]): Callback opzionale invocata dal pulsante 1-clic `Verifica OK · Salva Ospite`.
             is_group_reservation (bool): `True` se la prenotazione è di gruppo (`isGroup=True`).
             ai_available (bool): Indica se Ollama AI è raggiungibile e pronto per l'estrazione opzionale.
             parent (Optional[QWidget]): Widget padre PyQt6.
@@ -338,6 +344,7 @@ class GuestSlotEditorWidget(QWidget):
         self._on_minor_toggle = on_minor_toggle
         self._on_copy_from_guarantor = on_copy_from_guarantor
         self._on_retry_ocr = on_retry_ocr
+        self._on_confirm_and_save = on_confirm_and_save
         self._is_group_reservation = bool(is_group_reservation)
         self._ai_available = bool(ai_available)
         self._ocr_status = str(guest.get("ocr_status") or "PENDING").upper()
@@ -435,26 +442,27 @@ class GuestSlotEditorWidget(QWidget):
         self.ocr_progress_frame.setVisible(ocr_st == "PROCESSING")
         outer.addWidget(self.ocr_progress_frame)
 
-        # Barra riepilogo campi evidenziati in giallo (da verificare) / rosso (mancanti) con conferma rapida
+        # Barra discreta di invito alla verifica rapida con salvataggio 1-clic
         self.review_summary_frame = QFrame()
         self.review_summary_frame.setStyleSheet(
-            "QFrame { background: #FEF9C3; border: 1px solid #EAB308; border-radius: 6px; }"
+            "QFrame { background: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 6px; }"
         )
         rev_lay = QHBoxLayout(self.review_summary_frame)
-        rev_lay.setContentsMargins(8, 4, 8, 4)
-        rev_lay.setSpacing(6)
+        rev_lay.setContentsMargins(8, 5, 8, 5)
+        rev_lay.setSpacing(8)
         self.review_summary_lbl = QLabel("")
         self.review_summary_lbl.setWordWrap(True)
-        self.review_summary_lbl.setStyleSheet("border: none; color: #854D0E; font-weight: 700; font-size: 11.5px;")
+        self.review_summary_lbl.setStyleSheet("border: none; color: #78350F; font-weight: 600; font-size: 11.5px;")
         rev_lay.addWidget(self.review_summary_lbl, 1)
-        self.btn_confirm_yellow = QPushButton("✓ Conferma gialli")
+        self.btn_confirm_yellow = QPushButton("✓ Verifica OK · Salva Ospite")
         self.btn_confirm_yellow.setToolTip(
-            "Rimuove l'evidenziazione gialla dai campi stimati/da verificare dopo averli controllati sulla foto."
+            "Conferma i campi verificati rispetto alla foto e salva subito le modifiche dello slot ospite."
         )
         self.btn_confirm_yellow.setStyleSheet(
-            "QPushButton { background: #FFFFFF; color: #854D0E; border: 1px solid #CA8A04; border-radius: 5px; font-weight: 700; padding: 2px 8px; font-size: 11px; }"
+            "QPushButton { background: #FFFFFF; color: #166534; border: 1px solid #86EFAC; border-radius: 5px; font-weight: 600; padding: 3px 10px; font-size: 11.5px; }"
+            "QPushButton:hover { background: #F0FDF4; }"
         )
-        self.btn_confirm_yellow.clicked.connect(self.clear_yellow_highlights)
+        self.btn_confirm_yellow.clicked.connect(self._handle_confirm_and_save_clicked)
         rev_lay.addWidget(self.btn_confirm_yellow)
         self.review_summary_frame.setVisible(False)
         outer.addWidget(self.review_summary_frame)
@@ -476,10 +484,11 @@ class GuestSlotEditorWidget(QWidget):
         if warnings:
             warn_lbl = QLabel("\n".join(f"• {w}" for w in warnings))
             warn_lbl.setWordWrap(True)
-            warn_bg = "#FEE2E2" if ocr_st == "FAILED" else "#FEF3C7"
-            warn_fg = "#991B1B" if ocr_st == "FAILED" else "#92400E"
+            warn_bg = "#FEF2F2" if ocr_st == "FAILED" else "#FFFBEB"
+            warn_fg = "#991B1B" if ocr_st == "FAILED" else "#78350F"
+            warn_border = "#FECACA" if ocr_st == "FAILED" else "#FDE68A"
             warn_lbl.setStyleSheet(
-                f"padding: 6px 8px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; font-size: 11.5px;"
+                f"padding: 6px 8px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; border: 1px solid {warn_border}; font-size: 11.5px;"
             )
             form.addRow(warn_lbl)
 
@@ -800,41 +809,49 @@ class GuestSlotEditorWidget(QWidget):
             w_item.setProperty("reviewHighlight", "")
         self._refresh_review_summary()
 
+    def _handle_confirm_and_save_clicked(self) -> None:
+        """Conferma i campi evidenziati in crema tenue e, se disponibile, salva subito lo slot ospite (`_handle_confirm_and_save_clicked`)."""
+        self.clear_yellow_highlights()
+        if self._on_confirm_and_save is not None and not self.is_processing():
+            self._on_confirm_and_save()
+
     def clear_yellow_highlights(self) -> None:
-        """Conferma in un clic tutti i campi evidenziati in giallo lasciando accesi eventuali campi rossi mancanti (`clear_yellow_highlights`)."""
+        """Conferma in un clic tutti i campi evidenziati in crema tenue lasciando accesi eventuali campi mancanti (`clear_yellow_highlights`)."""
         yellow_keys = [k for k, (tier, _ls, _ws) in self._field_highlights.items() if tier == "warn"]
         for key in yellow_keys:
             self._clear_field_highlight(key)
 
     def _refresh_review_summary(self) -> None:
-        """Aggiorna la barra di riepilogo in cima allo slot con il conteggio dei campi gialli/rossi rimanenti (`_refresh_review_summary`)."""
+        """Aggiorna la barra discreta di controllo rapido in cima allo slot (`_refresh_review_summary`)."""
         warn_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "warn")
         low_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "low")
         if warn_count == 0 and low_count == 0:
             self.review_summary_frame.setVisible(False)
             return
-        parts: list[str] = []
-        if warn_count:
-            parts.append(f"{warn_count} {'campo in giallo da verificare' if warn_count == 1 else 'campi in giallo da verificare'}")
-        if low_count:
-            parts.append(f"{low_count} {'campo mancante/incerto in rosso' if low_count == 1 else 'campi mancanti/incerti in rosso'}")
-        self.review_summary_lbl.setText("⚠ " + "  ·  ".join(parts) + " (passa il mouse sul campo per il motivo)")
-        self.btn_confirm_yellow.setVisible(warn_count > 0)
         if low_count > 0 and warn_count == 0:
+            lbl_low = f"{low_count} campo da completare" if low_count == 1 else f"{low_count} campi da completare"
+            self.review_summary_lbl.setText(f"Controllo rapido: {lbl_low} (evidenziati in rosa tenue), poi clicca \"Salva Modifiche Ospite\".")
             self.review_summary_frame.setStyleSheet(
-                "QFrame { background: #FEE2E2; border: 1px solid #DC2626; border-radius: 6px; }"
+                "QFrame { background: #FEF2F2; border: 1px solid #FECACA; border-left: 3px solid #EF4444; border-radius: 6px; }"
             )
-            self.review_summary_lbl.setStyleSheet("border: none; color: #991B1B; font-weight: 700; font-size: 11.5px;")
+            self.review_summary_lbl.setStyleSheet("border: none; color: #991B1B; font-weight: 600; font-size: 11.5px;")
+            self.btn_confirm_yellow.setVisible(False)
         else:
-            self.review_summary_frame.setStyleSheet(
-                "QFrame { background: #FEF9C3; border: 1px solid #EAB308; border-radius: 6px; }"
+            lbl_warn = f"{warn_count} campo da verificare" if warn_count == 1 else f"{warn_count} campi da verificare"
+            extra_low = f" e {low_count} da completare" if low_count else ""
+            self.review_summary_lbl.setText(
+                f"Controllo rapido: {lbl_warn}{extra_low} rispetto alla foto, poi clicca \"Salva Modifiche Ospite\"."
             )
-            self.review_summary_lbl.setStyleSheet("border: none; color: #854D0E; font-weight: 700; font-size: 11.5px;")
+            self.review_summary_frame.setStyleSheet(
+                "QFrame { background: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 6px; }"
+            )
+            self.review_summary_lbl.setStyleSheet("border: none; color: #78350F; font-weight: 600; font-size: 11.5px;")
+            self.btn_confirm_yellow.setVisible(low_count == 0)
         self.review_summary_frame.setVisible(True)
 
     @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:
-        """Arricchisce l'etichetta di campo con un tag `[AUTO]` o `[VERIFICA]` basato sulla confidenza OCR (`_label_with_conf`).
+        """Arricchisce l'etichetta di campo con un'indicazione discreta `(da verificare)` o `(da completare)` basata sulla confidenza OCR (`_label_with_conf`).
 
         Args:
             base_text (str): Etichetta testuale di base.
@@ -846,12 +863,12 @@ class GuestSlotEditorWidget(QWidget):
         if not isinstance(fc, dict):
             return base_text
         if fc.get("auto_filled"):
-            return f"{base_text} [AUTO]"
+            return f"{base_text} (da verificare)"
         lvl = str(fc.get("level") or "").upper()
         if lvl == "LOW":
-            return f"{base_text} [CONTROLLA]"
+            return f"{base_text} (da completare)"
         if lvl == "MEDIUM":
-            return f"{base_text} [VERIFICA]"
+            return f"{base_text} (da verificare)"
         return base_text
 
     def _build_country_combo(
@@ -2081,6 +2098,7 @@ class CheckinDesktopDialog(QDialog):
                 on_minor_toggle=self._on_minor_toggle_changed,
                 on_copy_from_guarantor=self._on_copy_from_guarantor_clicked,
                 on_retry_ocr=self._retry_slot_ocr,
+                on_confirm_and_save=self._save_current_guest_slot,
                 is_group_reservation=bool(sess.get("is_group_reservation")),
                 ai_available=self._ai_model_ready,
             )

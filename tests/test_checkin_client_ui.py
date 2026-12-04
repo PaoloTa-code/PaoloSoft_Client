@@ -1017,32 +1017,35 @@ def test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit()
             "gender": "MALE",
         },
     }
+    saved_calls: list[bool] = []
     ed = GuestSlotEditorWidget(
         guest=guest,
         countries=[{"id": "c-it", "iso_code": "IT", "name_it": "Italia"}],
         doc_types=[{"id": "d-pat", "code_italian_ps": "PATEN", "name_it": "Patente"}],
         client=reg.checkin,
+        on_confirm_and_save=lambda: saved_calls.append(True),
     )
     try:
-        # Genere stimato -> GIALLO (#FEF9C3), Nome mancante -> ROSSO (#FEE2E2), Cognome OK -> neutro
+        # Genere stimato -> crema tenue (#FFFBEB), Nome mancante -> rosa tenue (#FEF2F2), Cognome OK -> neutro
         assert ed.gender_cb.property("reviewHighlight") == "warn"
-        assert "#FEF9C3" in ed.gender_cb.styleSheet()
+        assert "#FFFBEB" in ed.gender_cb.styleSheet()
         assert "Genere stimato" in ed.gender_cb.toolTip()
         assert ed.first_name_ed.property("reviewHighlight") == "low"
-        assert "#FEE2E2" in ed.first_name_ed.styleSheet()
+        assert "#FEF2F2" in ed.first_name_ed.styleSheet()
         assert not ed.last_name_ed.property("reviewHighlight")
         assert not ed.review_summary_frame.isHidden()
-        assert "1 campo in giallo da verificare" in ed.review_summary_lbl.text()
-        assert "1 campo mancante/incerto in rosso" in ed.review_summary_lbl.text()
+        assert "1 campo da verificare" in ed.review_summary_lbl.text()
+        assert "1 da completare" in ed.review_summary_lbl.text()
 
-        # Pulsante rapido 'Conferma gialli' pulisce solo il giallo lasciando il rosso acceso
-        ed.clear_yellow_highlights()
+        # Pulsante rapido 'Verifica OK · Salva Ospite' pulisce il crema e richiama il salvataggio ospite
+        ed._handle_confirm_and_save_clicked()
+        assert saved_calls == [True]
         assert ed.gender_cb.property("reviewHighlight") == ""
         assert ed.gender_cb.styleSheet() == ""
         assert ed.first_name_ed.property("reviewHighlight") == "low"
         assert not ed.review_summary_frame.isHidden()
 
-        # Digitazione sul campo rosso rimuove automaticamente l'evidenziazione e nasconde il banner
+        # Digitazione sul campo mancante rimuove automaticamente l'evidenziazione e nasconde il banner
         ed.first_name_ed.setText("GENNARO")
         ed.first_name_ed.textEdited.emit("GENNARO")
         assert ed.first_name_ed.property("reviewHighlight") == ""
