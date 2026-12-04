@@ -735,3 +735,132 @@ def test_checkin_ai_settings_widget_ctx_per_model_keep_alive_and_flash_attention
         widget.shutdown()
         widget.close()
 
+
+def test_checkin_desktop_partial_submit_preserves_doc_id_and_shows_422_field_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica invio parziale (1/2 ospiti compilati senza AttributeError), preservazione `document_id` con fallback doc types e visualizzazione dettagli errori HTTP 422 (`test_checkin_desktop_partial_submit_preserves_doc_id_and_shows_422_field_errors`)."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    _ensure_qapp()
+    question_calls: list[str] = []
+    critical_calls: list[str] = []
+    patched_payloads: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda _p, _t, txt, *_a, **_k: (question_calls.append(str(txt)), QMessageBox.StandardButton.Yes)[1],
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        lambda _p, _t, txt, *_a, **_k: (critical_calls.append(str(txt)), QMessageBox.StandardButton.Ok)[1],
+    )
+
+    sess_006 = {
+        "id": "sess-006",
+        "room_number": "006",
+        "room_type_label": "DOUBLE",
+        "arrival_date": "2026-12-04",
+        "departure_date": "2026-12-06",
+        "main_guest_name": "MULLER HANS",
+        "status": "QUEUED_FOR_PC",
+        "guarantee_media": [],
+        "active_media_count": 0,
+        "active_media_bytes": 0,
+        "guests": [
+            {
+                "id": "g-1",
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {
+                    "guest_type": "SINGLE_GUEST",
+                    "last_name": "MULLER",
+                    "first_name": "HANS",
+                    "gender": "MALE",
+                    "birth_date": "1985-04-12",
+                    "birth_address": {"country_id": "c-de", "country_iso": "DE", "country_name": "Germania"},
+                    "residence_address": {"country_id": "c-de", "country_iso": "DE", "country_name": "Germania"},
+                    "citizenship_country_id": "c-de",
+                    "citizenship_iso": "DE",
+                    "citizenship_name": "Germania",
+                    "document": {
+                        "document_id": "d-pas",
+                        "document_ps_code": "PASOR",
+                        "document_label": "Passaporto",
+                        "number": "C01X00T47",
+                        "expiration_date": "2031-04-12",
+                        "issue_country_id": "c-de",
+                        "issue_country_iso": "DE",
+                        "issue_country_name": "Germania",
+                    },
+                },
+                "media": [],
+            },
+            {
+                "id": "g-2",
+                "slot_index": 2,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "PENDING",
+                "data": {},
+                "media": [],
+            },
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Simula lookup vuoti + patch slot + HTTP 422 con elenco `errors` dettagliato (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta JSON simulata del Server.
+        """
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            # Cataloghi vuoti per verificare che _FALLBACK_DOC_TYPES non cancelli document_id='d-pas'
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "items": [sess_006]})
+        if p == "/api/v1/checkin/sessions/sess-006" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "session": sess_006})
+        if p.startswith("/api/v1/checkin/sessions/sess-006/guests/") and request.method == "PATCH":
+            patched_payloads.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"ok": True, "session": sess_006})
+        if p == "/api/v1/checkin/sessions/sess-006/submit-pms" and request.method == "POST":
+            return httpx.Response(
+                422,
+                json={
+                    "error_code": "PS-CHK-005",
+                    "message": "Impossibile inviare a TeamSystem: completare i campi obbligatori.",
+                    "details": {
+                        "errors": ["Ospite 1: Genere obbligatorio (M/F)."],
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        # 1. Invio parziale 1 su 2 -> deve chiedere conferma SENZA crash AttributeError e preservare document_id='d-pas'
+        dlg._submit_current_session_to_pms()
+        assert len(question_calls) == 1
+        assert "1 ospite/i su 2" in question_calls[0]
+        assert patched_payloads[0]["data"]["document"]["document_id"] == "d-pas"
+        # 2. L'errore HTTP 422 deve mostrare esplicitamente il dettaglio del campo mancante nel QMessageBox
+        assert len(critical_calls) == 1
+        assert "Ospite 1: Genere obbligatorio (M/F)." in critical_calls[0]
+    finally:
+        dlg.close()
+
+

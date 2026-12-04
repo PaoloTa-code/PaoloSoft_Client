@@ -740,7 +740,7 @@ class GuestSlotEditorWidget(QWidget):
 
     @staticmethod
     def _current_country_meta(cb: QComboBox) -> dict[str, Any]:
-        """Restituisce i metadati Paese associati all'elemento corrente della combobox (`_current_country_meta`).
+        """Restituisce i metadati Paese associati all'elemento corrente (o digitato) della combobox (`_current_country_meta`).
 
         Args:
             cb (QComboBox): Combobox Paesi.
@@ -748,6 +748,24 @@ class GuestSlotEditorWidget(QWidget):
         Returns:
             dict[str, Any]: Dizionario con `id`, `iso_code`, `name_it`, `language` (vuoto se non selezionato).
         """
+        cur_txt = cb.currentText().strip()
+        cur_idx = cb.currentIndex()
+        if cur_idx >= 0 and cb.itemText(cur_idx).strip().lower() == cur_txt.lower():
+            data = cb.itemData(cur_idx)
+            if isinstance(data, dict):
+                return dict(data)
+        if cur_txt:
+            low = cur_txt.lower()
+            for idx in range(1, cb.count()):
+                meta = cb.itemData(idx)
+                if not isinstance(meta, dict):
+                    continue
+                lbl = cb.itemText(idx).strip().lower()
+                name_it = str(meta.get("name_it") or "").strip().lower()
+                name_en = str(meta.get("name_en") or "").strip().lower()
+                iso = str(meta.get("iso_code") or "").strip().lower()
+                if low in (lbl, name_it, name_en, iso):
+                    return dict(meta)
         data = cb.currentData()
         return dict(data) if isinstance(data, dict) else {}
 
@@ -824,18 +842,23 @@ class GuestSlotEditorWidget(QWidget):
 
         d_iso = str(dc.get("iso_code") or "").upper() or None
         dm = self.doc_city_muni.get_value() if d_iso in (None, "IT") else {}
+        prev_doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
+        sel_doc_ps = doc_meta.get("code_italian_ps") or None
+        sel_doc_id = doc_meta.get("id") or None
+        if not sel_doc_id and sel_doc_ps and prev_doc.get("document_ps_code") == sel_doc_ps:
+            sel_doc_id = prev_doc.get("document_id") or None
         document = {
-            "document_id": doc_meta.get("id") or None,
-            "document_ps_code": doc_meta.get("code_italian_ps") or None,
+            "document_id": sel_doc_id,
+            "document_ps_code": sel_doc_ps,
             "document_label": doc_meta.get("name_it") or None,
             "number": self.doc_number_ed.text().strip().upper() or None,
             "expiration_date": self.doc_exp_ed.text().strip() or None,
-            "issue_date": (self._guest_data.get("document") or {}).get("issue_date"),
+            "issue_date": prev_doc.get("issue_date"),
             "issue_country_id": dc.get("id"),
             "issue_country_iso": d_iso,
             "issue_country_name": dc.get("name_it") or dc.get("name_en"),
             "issue_city": dm.get("city") if d_iso == "IT" else None,
-            "release_by": (self._guest_data.get("document") or {}).get("release_by"),
+            "release_by": prev_doc.get("release_by"),
         }
 
         data = {
@@ -1824,6 +1847,9 @@ class CheckinDesktopDialog(QDialog):
             sess (dict[str, Any]): DTO completo della sessione.
         """
         prev_tab_idx = max(0, self.guest_tabs.currentIndex())
+        # Se il dialogo era stato aperto prima del login PMS, ricarica i cataloghi reali (con UUID TeamSystem)
+        if not self._countries or not any(str(dt.get("id") or "").strip() for dt in self._doc_types):
+            self._load_lookups()
         self._current_session = sess
         st_lbl = _SESSION_STATUS_LABELS.get(str(sess.get("status") or ""), str(sess.get("status") or ""))
         guests = list(sess.get("guests") or [])
@@ -2168,8 +2194,8 @@ class CheckinDesktopDialog(QDialog):
             for ed in self._guest_editors.values()
             if ed.last_name_ed.text().strip()
             or ed.first_name_ed.text().strip()
-            or ed.doc_num_ed.text().strip()
-            or ed.without_doc_cb.isChecked()
+            or ed.doc_number_ed.text().strip()
+            or ed.minor_cb.isChecked()
         )
         if 0 < compiled_slots < total_slots:
             ans = QMessageBox.question(
@@ -2205,7 +2231,14 @@ class CheckinDesktopDialog(QDialog):
                 "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Errore invio a TeamSystem", str(exc))
+            err_text = str(exc)
+            exc_details = getattr(exc, "details", None)
+            extra_errors = exc_details.get("errors") if isinstance(exc_details, dict) else None
+            if isinstance(extra_errors, list) and extra_errors:
+                missing_lines = [str(e) for e in extra_errors if str(e) and str(e) not in err_text]
+                if missing_lines:
+                    err_text = f"{err_text}\n\nDettaglio campi:\n" + "\n".join(f"• {line}" for line in missing_lines)
+            QMessageBox.critical(self, "Errore invio a TeamSystem", err_text)
             self.refresh_sessions()
         finally:
             self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
