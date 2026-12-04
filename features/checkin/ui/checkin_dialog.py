@@ -1196,11 +1196,13 @@ class CheckinDesktopDialog(QDialog):
         ai_bar.addStretch()
         root.addWidget(ai_bar_frame)
 
-        # Splitter a 3 colonne: Coda | Editor Ospiti | Visualizzatore Foto
+        # Splitter a 3 colonne: Coda compatta | Editor Ospiti | Visualizzatore Foto ampio
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter = splitter
 
         # Colonna 1: Coda Sessioni
         left_w = QWidget()
+        left_w.setMinimumWidth(175)
         left_l = QVBoxLayout(left_w)
         left_l.setContentsMargins(0, 0, 0, 0)
         left_l.setSpacing(5)
@@ -1299,8 +1301,9 @@ class CheckinDesktopDialog(QDialog):
         center_l.addLayout(pms_bar)
         splitter.addWidget(center_w)
 
-        # Colonna 3: Anteprima Foto Affiancata
+        # Colonna 3: Anteprima Foto Affiancata Ampia
         right_w = QWidget()
+        right_w.setMinimumWidth(340)
         right_l = QVBoxLayout(right_w)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(5)
@@ -1312,7 +1315,9 @@ class CheckinDesktopDialog(QDialog):
         right_l.addWidget(self.photo_viewer, 1)
         splitter.addWidget(right_w)
 
-        splitter.setSizes([260, 580, 400])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(2, 5)
         root.addWidget(splitter, 1)
 
         self._apply_responsive_window_geometry(parent)
@@ -1321,7 +1326,7 @@ class CheckinDesktopDialog(QDialog):
             self.refresh_all()
 
     def _apply_responsive_window_geometry(self, parent: Optional[QWidget] = None) -> None:
-        """Adatta dimensioni e posizione della finestra all'area schermo disponibile evitando il taglio dei pulsanti in basso (`_apply_responsive_window_geometry`).
+        """Adatta dimensioni, posizione e proporzioni delle 3 colonne al monitor attivo privilegiando l'ampiezza dell'anteprima documento (`_apply_responsive_window_geometry`).
 
         Args:
             parent (Optional[QWidget]): Eventuale finestra genitore da cui rilevare il monitor attivo.
@@ -1337,20 +1342,27 @@ class CheckinDesktopDialog(QDialog):
 
         if screen is not None:
             avail = screen.availableGeometry()
-            max_w = max(720, avail.width() - 36)
-            max_h = max(460, avail.height() - 48)
-            target_w = min(1280, max_w)
-            target_h = min(720, max_h)
-            min_w = min(820, max_w)
-            min_h = min(460, max_h)
+            max_w = max(780, avail.width() - 28)
+            max_h = max(500, avail.height() - 40)
+            target_w = min(1760, max(int(avail.width() * 0.94), min(1440, max_w)), max_w)
+            target_h = min(980, max(int(avail.height() * 0.90), min(820, max_h)), max_h)
+            min_w = min(860, max_w)
+            min_h = min(500, max_h)
             self.setMinimumSize(min_w, min_h)
             self.resize(target_w, target_h)
             x = avail.x() + max(0, (avail.width() - target_w) // 2)
             y = avail.y() + max(0, (avail.height() - target_h) // 2)
             self.move(x, y)
         else:
-            self.setMinimumSize(820, 480)
-            self.resize(1240, 700)
+            target_w = 1520
+            self.setMinimumSize(860, 500)
+            self.resize(target_w, 860)
+
+        # Proporzioni colonne: ~14% Coda | ~37% Form anagrafico | ~49% Anteprima Documento (massima leggibilità)
+        queue_w = max(185, min(240, int(target_w * 0.14)))
+        form_w = max(420, min(610, int(target_w * 0.37)))
+        photo_w = max(440, target_w - queue_w - form_w - 24)
+        self.main_splitter.setSizes([queue_w, form_w, photo_w])
 
     def refresh_all(self) -> None:
         """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni (`refresh_all`)."""

@@ -864,3 +864,129 @@ def test_checkin_desktop_partial_submit_preserves_doc_id_and_shows_422_field_err
         dlg.close()
 
 
+def test_checkin_photo_viewer_large_preview_live_resize_and_fullscreen_dialog() -> None:
+    """Verifica che l'anteprima documento occupi la colonna più ampia, si ridimensioni dinamicamente e apra la finestra ingrandita Fronte/Retro (`test_checkin_photo_viewer_large_preview_live_resize_and_fullscreen_dialog`)."""
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtCore import QBuffer, QIODevice
+
+    app = _ensure_qapp()
+
+    def _make_doc_png(w: int, h: int) -> bytes:
+        """Crea un PNG realistico di dimensioni `w x h` per testare il ridimensionamento del visualizzatore (`_make_doc_png`).
+
+        Args:
+            w (int): Larghezza in pixel.
+            h (int): Altezza in pixel.
+
+        Returns:
+            bytes: Immagine PNG serializzata.
+        """
+        img = QImage(w, h, QImage.Format.Format_RGB32)
+        img.fill(0xFFE2E8F0)
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        return bytes(buf.data())
+
+    front_png = _make_doc_png(1200, 760)
+    back_png = _make_doc_png(1200, 760)
+
+    sess = {
+        "id": "sess-big",
+        "room_number": "108",
+        "room_type_label": "DOUBLE",
+        "arrival_date": "2026-12-04",
+        "departure_date": "2026-12-06",
+        "main_guest_name": "MATASSA DOMENICO",
+        "expected_adults": 2,
+        "expected_children": 0,
+        "status": "QUEUED_FOR_PC",
+        "guarantee_media": [],
+        "guests": [
+            {
+                "id": "g-1",
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {"last_name": "MATASSA", "first_name": "DOMENICO"},
+                "media": [
+                    {"id": "m-front", "media_role": "DOC_FRONT", "mime_type": "image/png", "width": 1200, "height": 760, "file_size_bytes": len(front_png), "slot_index": 1},
+                    {"id": "m-back", "media_role": "DOC_BACK", "mime_type": "image/png", "width": 1200, "height": 760, "file_size_bytes": len(back_png), "slot_index": 1},
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Simula sessione e download fronte/retro ad alta risoluzione (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta HTTP simulata.
+        """
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions":
+            return httpx.Response(200, json={"ok": True, "items": [sess]})
+        if p == "/api/v1/checkin/sessions/sess-big":
+            return httpx.Response(200, json={"ok": True, "session": sess})
+        if p == "/api/v1/checkin/media/m-front":
+            return httpx.Response(200, content=front_png, headers={"Content-Type": "image/png"})
+        if p == "/api/v1/checkin/media/m-back":
+            return httpx.Response(200, content=back_png, headers={"Content-Type": "image/png"})
+        return httpx.Response(404)
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        dlg.resize(1600, 900)
+        dlg.show()
+        app.processEvents()
+
+        # 1. La colonna destra (foto) è la più ampia del dialogo
+        sizes = dlg.main_splitter.sizes()
+        assert len(sizes) == 3
+        assert sizes[2] > sizes[0]
+        assert sizes[2] >= 440
+
+        # 2. L'anteprima si adatta alla reale larghezza del pannello (non resta bloccata a 260px)
+        viewer = dlg.photo_viewer
+        viewer._render_current_pixmap()
+        pix = viewer.image_label.pixmap()
+        assert pix is not None and not pix.isNull()
+        assert pix.width() >= 400
+        assert viewer.btn_zoom_fit.text() == "Adatta"
+        assert viewer.btn_fullscreen.isEnabled()
+
+        # 3. Zoom fino a 6x e aggiornamento etichetta percentuale
+        w_fit = pix.width()
+        viewer._adjust_zoom(1.5)
+        pix_zoomed = viewer.image_label.pixmap()
+        assert pix_zoomed is not None and pix_zoomed.width() > w_fit
+        assert viewer.btn_zoom_fit.text() == "150%"
+
+        # 4. Finestra ingrandita (FullscreenPhotoDialog) con navigazione Fronte <-> Retro
+        fs = viewer.build_fullscreen_dialog()
+        assert fs is not None
+        try:
+            assert "Documento — Fronte (1/2)" in fs.title_label.text()
+            fs._step_item(1)
+            assert "Documento — Retro (2/2)" in fs.title_label.text()
+            fs._set_zoom(1.5)
+            assert fs.btn_zoom_fit.text() == "150%"
+        finally:
+            fs.close()
+    finally:
+        dlg.close()
+
+
+
