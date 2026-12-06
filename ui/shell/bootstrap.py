@@ -231,7 +231,10 @@ def _create_qt_application() -> QApplication:
     qss_path = resource_path("assets/style.qss")
     if os.path.exists(qss_path):
         with open(qss_path, "r", encoding="utf-8") as fh:
-            app.setStyleSheet(fh.read())
+            qss_content = fh.read()
+        assets_dir = resource_path("assets").replace("\\", "/")
+        qss_content = qss_content.replace("url(assets/", f"url({assets_dir}/")
+        app.setStyleSheet(qss_content)
     install_qt_error_location_hooks()
     install_global_clipboard_paste_support(app)
     return app

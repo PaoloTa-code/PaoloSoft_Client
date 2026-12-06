@@ -111,12 +111,42 @@ QCheckBox {
 QCheckBox:disabled {
     color: #94A3B8;
 }
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
+    background-color: #FFFFFF;
+    border: 1px solid #94A3B8;
+}
+QCheckBox::indicator:hover {
+    border: 1px solid #0284C7;
+    background-color: #F8FAFC;
+}
+QCheckBox::indicator:checked {
+    background-color: #0284C7;
+    border: 1px solid #0284C7;
+    image: url(assets/icons/check.svg);
+}
+QCheckBox::indicator:checked:hover {
+    background-color: #0369A1;
+    border: 1px solid #0369A1;
+    image: url(assets/icons/check.svg);
+}
+QCheckBox::indicator:indeterminate {
+    background-color: #0284C7;
+    border: 1px solid #0284C7;
+}
 QCheckBox::indicator:disabled {
     width: 15px;
     height: 15px;
     border-radius: 3px;
     background-color: #E2E8F0;
     border: 1px solid #CBD5E1;
+}
+QCheckBox::indicator:checked:disabled {
+    background-color: #94A3B8;
+    border: 1px solid #94A3B8;
+    image: url(assets/icons/check.svg);
 }
 
 QTimeEdit {
