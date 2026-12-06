@@ -179,6 +179,12 @@ class PropertyProfile:
                     "standard",
                     "uso singolo",
                     "single use",
+                    "singola",
+                    "single room",
+                    "einzelzimmer",
+                    "chambre individuelle",
+                    "habitacion individual",
+                    "dus",
                     "matrimoniale",
                     "doppia",
                     "double room",
@@ -189,6 +195,22 @@ class PropertyProfile:
                 exclude_if_candidate_present=("MATDIS",),
             ),
         )
+    )
+
+    pms_room_code_labels: tuple[tuple[str, str], ...] = (
+        ("STD_MAT", "Camera Standard Matrimoniale / DUS"),
+        ("MATDIS", "Camera Standard Accessibile / Disabili"),
+        ("DLX_MAT", "Camera Deluxe Matrimoniale"),
+        ("DLX_TWN", "Camera Deluxe Twin"),
+        ("LUX_TR", "Camera Tripla / Luxury Tripla"),
+        ("LUX_QDR", "Camera Quadrupla / Luxury Quadrupla"),
+        ("JSUIT", "Junior Suite"),
+        ("SUITE", "Suite"),
+        ("SUI_TWN", "Suite Twin"),
+        ("SUI_CINE", "Suite Cinema"),
+        ("SUI_VASC", "Suite con Vasca / Jacuzzi"),
+        ("EXL", "Exclusive Suite"),
+        ("RES", "Residence / Appartamento"),
     )
 
     # Initial seed operator signatures and meeting space defaults

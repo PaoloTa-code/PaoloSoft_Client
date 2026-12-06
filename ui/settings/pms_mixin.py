@@ -9,18 +9,20 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import (
+    QComboBox,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QScrollArea,
+    QTableWidgetItem,
     QWidget,
 )
 
 from api_sdk.client import PaoloSoftApiClient
 from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
-from core.property_profile import DEFAULT_PROPERTY_PROFILE
+from core.property_profile import DEFAULT_PROPERTY_PROFILE, get_property_profile
 from microservices.clients import CoreApiClient
 from microservices.clients.pms_client import PmsServiceClient
 from services.contracts.payments import get_payment_gateway_display_name
@@ -383,6 +385,7 @@ class SettingsPmsMixin:
                     inputs["whatsapp_text"].setPlainText(w_val)
 
             self._refresh_option_expirations_status_label()
+            self._load_pms_room_mappings()
             return
 
         from core.db.engine import get_session
@@ -448,6 +451,7 @@ class SettingsPmsMixin:
             self._refresh_option_expirations_status_label()
         finally:
             session.close()
+        self._load_pms_room_mappings()
 
     def _refresh_option_expirations_status_label(self) -> None:
         """Aggiorna e sincronizza opzione scadenze stato etichetta (`_refresh_option_expirations_status_label`) di `SettingsPmsMixin`.
@@ -531,6 +535,7 @@ class SettingsPmsMixin:
         if hasattr(main_win, "check_expired_pms_options"):
             main_win.check_expired_pms_options(silent=False)
             self._refresh_option_expirations_status_label()
+            self._load_pms_room_mappings()
             return
 
         notify_enabled = (
@@ -657,6 +662,7 @@ class SettingsPmsMixin:
                     sdk.core.update_system_settings(payload)
                 finally:
                     sdk.close()
+                self._save_pms_room_mappings()
                 CatalogHttpCache.invalidate()
 
                 if hasattr(self, "run_save_hooks"):
@@ -722,6 +728,7 @@ class SettingsPmsMixin:
                     settings.set_localized("option_expired_whatsapp_text", lang_code, inputs["whatsapp_text"].toPlainText().strip())
 
             session.commit()
+            self._save_pms_room_mappings()
             if custom_headers is not None:
                 from services.browser_headers_store import set_provider_request_headers
 
@@ -879,3 +886,303 @@ class SettingsPmsMixin:
                 "color: #dc2626; font-weight: bold; font-size: 11px;",
             )
             QMessageBox.warning(self, self.tr("Verifica Accesso PMS"), msg)
+
+    @staticmethod
+    def _default_pms_room_type_options() -> list[tuple[str, str]]:
+        """Restituisce l'elenco di default delle coppie `(codice_pms, etichetta)` dal profilo struttura (`_default_pms_room_type_options`).
+
+        Returns:
+            list[tuple[str, str]]: Coppie `(code, label)` disponibili offline.
+        """
+        profile = get_property_profile()
+        label_map = dict(getattr(profile, "pms_room_code_labels", ()) or ())
+        ordered: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for code in (
+            list(label_map.keys())
+            + list(getattr(profile, "pms_unambiguous_token_codes", ()) or ())
+            + list(getattr(profile, "pms_exact_token_codes", ()) or ())
+        ):
+            c_up = str(code or "").strip().upper()
+            if c_up and c_up not in seen:
+                seen.add(c_up)
+                ordered.append((c_up, label_map.get(c_up, c_up)))
+        return ordered
+
+    @staticmethod
+    def _extract_pms_mapping_code(combo: QComboBox) -> str:
+        """Estrae il codice PMS normalizzato dal combobox di mappatura camera (`_extract_pms_mapping_code`).
+
+        Args:
+            combo (QComboBox): Selettore tipologia PMS della riga tabella.
+
+        Returns:
+            str: Codice PMS maiuscolo (es. `'STD_MAT'`) oppure stringa vuota per modalità automatica.
+        """
+        cur_txt = (combo.currentText() or "").strip()
+        idx_match = combo.findText(cur_txt)
+        if idx_match >= 0:
+            return str(combo.itemData(idx_match) or "").strip().upper()
+        if not cur_txt or cur_txt.lower().startswith("automatico"):
+            return ""
+        return cur_txt.split("—", 1)[0].split(" ", 1)[0].strip().upper()
+
+    def _populate_pms_room_mapping_combo(
+        self,
+        combo: QComboBox,
+        options: list[tuple[str, str]],
+        selected_code: str,
+    ) -> None:
+        """Popola un combobox di mappatura camera preservando il codice selezionato (`_populate_pms_room_mapping_combo`).
+
+        Args:
+            combo (QComboBox): Selettore tipologia PMS da aggiornare.
+            options (list[tuple[str, str]]): Coppie `(code, label)` disponibili.
+            selected_code (str): Codice PMS attualmente configurato sulla tipologia PaoloSoft.
+        """
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(self.tr("Automatico (riconoscimento per nome)"), "")
+        seen_codes: set[str] = set()
+        for code, label in options:
+            c_up = str(code or "").strip().upper()
+            if not c_up or c_up in seen_codes:
+                continue
+            seen_codes.add(c_up)
+            lbl_txt = f"{c_up} — {label}" if (label and label.upper() != c_up) else c_up
+            combo.addItem(lbl_txt, c_up)
+        clean_sel = str(selected_code or "").strip().upper()
+        if clean_sel:
+            idx = combo.findData(clean_sel)
+            if idx < 0:
+                combo.addItem(clean_sel, clean_sel)
+                idx = combo.findData(clean_sel)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        else:
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+
+    def _load_pms_room_mappings(
+        self,
+        *,
+        live_options: Optional[list[tuple[str, str]]] = None,
+    ) -> None:
+        """Carica le tipologie camera PaoloSoft nella tabella di mappatura verso TeamSystem PMS (`_load_pms_room_mappings`).
+
+        Args:
+            live_options (Optional[list[tuple[str, str]]]): Eventuale elenco live `(code, name)` scaricato dal PMS.
+        """
+        table = getattr(self, "pms_room_mapping_table", None)
+        if table is None:
+            return
+
+        if live_options is not None:
+            self._pms_room_type_options = list(live_options)
+        options = getattr(self, "_pms_room_type_options", None) or self._default_pms_room_type_options()
+
+        # Preserva eventuali modifiche non ancora salvate se stiamo solo aggiornando le opzioni live
+        unsaved_choices: dict[int, str] = {}
+        if live_options is not None and hasattr(self, "_pms_room_mapping_combos"):
+            for rt_id, cb in self._pms_room_mapping_combos.items():
+                unsaved_choices[rt_id] = self._extract_pms_mapping_code(cb)
+
+        rows: list[tuple[int, str, str, str]] = []
+        try:
+            if is_http_thin_client():
+                items = CatalogHttpCache.get_items("room_types")
+                items = sorted(items, key=lambda x: ((getattr(x, "sort_order", 0) or 0), int(x.id or 0)))
+                for rt in items:
+                    if getattr(rt, "id", None) is None:
+                        continue
+                    rows.append(
+                        (
+                            int(rt.id),
+                            rt.get_localized("name", "IT"),
+                            rt.get_raw_localized("name", "EN") if hasattr(rt, "get_raw_localized") else "",
+                            str(getattr(rt, "pms_room_code", "") or "").strip().upper(),
+                        )
+                    )
+            else:
+                from core.db.engine import get_session
+                from features.quotes.persistence.models import RoomType
+
+                session = get_session()
+                try:
+                    items = session.query(RoomType).order_by(RoomType.sort_order.asc(), RoomType.id.asc()).all()
+                    for rt in items:
+                        rows.append(
+                            (
+                                int(rt.id),
+                                rt.get_localized("name", "IT"),
+                                rt.get_raw_localized("name", "EN"),
+                                str(getattr(rt, "pms_room_code", "") or "").strip().upper(),
+                            )
+                        )
+                finally:
+                    session.close()
+        except Exception as exc:
+            logger.debug("Ignoring room type mapping load error: %s", exc)
+            return
+
+        self._pms_room_mapping_combos: dict[int, QComboBox] = {}
+        self._pms_room_mapping_initial: dict[int, str] = {}
+        table.setRowCount(len(rows))
+        for row_idx, (rt_id, name_it, name_en, pms_code) in enumerate(rows):
+            table.setRowHeight(row_idx, 34)
+            table.setItem(row_idx, 0, QTableWidgetItem(name_it))
+            table.setItem(row_idx, 1, QTableWidgetItem(name_en))
+            combo = QComboBox()
+            combo.setEditable(True)
+            combo.setMinimumHeight(28)
+            effective_code = unsaved_choices.get(rt_id, pms_code)
+            self._populate_pms_room_mapping_combo(combo, options, effective_code)
+            table.setCellWidget(row_idx, 2, combo)
+            self._pms_room_mapping_combos[rt_id] = combo
+            self._pms_room_mapping_initial[rt_id] = pms_code
+
+    def _save_pms_room_mappings(self) -> None:
+        """Persiste su DB o Server le mappature `RoomType.pms_room_code` modificate nella pagina PMS (`_save_pms_room_mappings`)."""
+        combos: dict[int, QComboBox] = getattr(self, "_pms_room_mapping_combos", {}) or {}
+        initial: dict[int, str] = getattr(self, "_pms_room_mapping_initial", {}) or {}
+        if not combos:
+            return
+
+        changed: dict[int, str] = {}
+        for rt_id, combo in combos.items():
+            new_code = self._extract_pms_mapping_code(combo)
+            if new_code != initial.get(rt_id, ""):
+                changed[rt_id] = new_code
+        if not changed:
+            return
+
+        if is_http_thin_client():
+            sdk = PaoloSoftApiClient.from_active_config()
+            try:
+                for rt_id, new_code in changed.items():
+                    sdk.core.update_catalog_item("room_types", rt_id, {"pms_room_code": new_code})
+            finally:
+                sdk.close()
+        else:
+            from core.db.engine import get_session
+            from features.quotes.persistence.models import RoomType
+
+            session = get_session()
+            try:
+                for rt_id, new_code in changed.items():
+                    rt_obj = session.get(RoomType, rt_id)
+                    if rt_obj is not None:
+                        rt_obj.pms_room_code = new_code
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+            finally:
+                session.close()
+
+        for rt_id, new_code in changed.items():
+            initial[rt_id] = new_code
+        rooms_tab = getattr(self, "rooms_tab", None)
+        if rooms_tab is not None and hasattr(rooms_tab, "load_data"):
+            try:
+                rooms_tab.load_data()
+            except Exception:
+                pass
+
+    def load_live_pms_resource_types(self) -> None:
+        """Scarica dal vivo (Layer 1 GraphQL) le tipologie camera esistenti su TeamSystem PMS (`load_live_pms_resource_types`)."""
+        btn = getattr(self, "pms_load_room_types_btn", None)
+        lbl = getattr(self, "pms_room_mapping_status_lbl", None)
+        if btn is not None:
+            btn.setEnabled(False)
+        if lbl is not None:
+            lbl.setText(self.tr("⏳ Caricamento tipologie camera da TeamSystem PMS via Layer 1 API..."))
+            lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #0284c7;")
+
+        def _fetch_types() -> dict[str, Any]:
+            """Interroga il microservizio PMS o il client locale Layer 1 per l'elenco tipologie (`_fetch_types`).
+
+            Returns:
+                dict[str, Any]: Dizionario `{ok, source, items, warning}`.
+            """
+            try:
+                if is_http_thin_client():
+                    return PmsServiceClient().fetch_resource_types(live=True, unattended=True)
+                from core.db.engine import get_session
+
+                svc = self._create_pms_service()
+                session = get_session()
+                try:
+                    client = svc.get_client(session=session, headless_override=True)
+                finally:
+                    session.close()
+                if hasattr(client, "fetch_pms_resource_types"):
+                    items = client.fetch_pms_resource_types(unattended=True)
+                    if items:
+                        return {"ok": True, "source": "live", "items": items, "warning": None}
+                return {
+                    "ok": True,
+                    "source": "fallback",
+                    "items": [{"code": c, "name": n} for c, n in self._default_pms_room_type_options()],
+                    "warning": "Nessuna tipologia ricevuta dal PMS; usato l'elenco locale.",
+                }
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "source": "fallback",
+                    "items": [{"code": c, "name": n} for c, n in self._default_pms_room_type_options()],
+                    "warning": str(exc),
+                }
+
+        def _on_loaded(res: dict[str, Any]) -> None:
+            """Aggiorna la tabella mappature con le tipologie PMS scaricate (`_on_loaded`).
+
+            Args:
+                res (dict[str, Any]): Risposta `{ok, source, items, warning}`.
+            """
+            self._pms_rt_worker = None
+            if btn is not None:
+                btn.setEnabled(True)
+            items = res.get("items") or []
+            live_opts = [
+                (str(it.get("code") or "").strip().upper(), str(it.get("name") or it.get("description") or "").strip())
+                for it in items
+                if isinstance(it, dict) and str(it.get("code") or "").strip()
+            ]
+            if live_opts:
+                self._load_pms_room_mappings(live_options=live_opts)
+            source = str(res.get("source") or "fallback")
+            warn = res.get("warning")
+            if lbl is not None:
+                if source == "live" and live_opts:
+                    lbl.setText(
+                        self.tr("✅ Caricate {n} tipologie reali dal PMS TeamSystem (Layer 1).").format(n=len(live_opts))
+                    )
+                    lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #16a34a;")
+                else:
+                    lbl.setText(
+                        self.tr("⚠️ Caricato elenco predefinito ({n} tipologie): {warn}").format(
+                            n=len(live_opts),
+                            warn=warn or self.tr("PMS non raggiungibile"),
+                        )
+                    )
+                    lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #b45309;")
+
+        if not getattr(self, "_run_pms_verify_async", True):
+            _on_loaded(_fetch_types())
+            return
+
+        worker = BackgroundTask(
+            _fetch_types,
+            error_fallback=lambda exc: {
+                "ok": False,
+                "source": "fallback",
+                "items": [{"code": c, "name": n} for c, n in self._default_pms_room_type_options()],
+                "warning": str(exc),
+            },
+            parent=self,
+        )
+        worker.result_ready.connect(_on_loaded)
+        worker.finished.connect(worker.deleteLater)
+        self._pms_rt_worker = worker
+        worker.start()

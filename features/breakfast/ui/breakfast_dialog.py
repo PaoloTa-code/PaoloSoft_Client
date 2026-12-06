@@ -446,10 +446,12 @@ class BreakfastMultiChannelSendDialog(QDialog):
 
         body_tabs = QTabWidget()
         self.email_body_edit = QTextEdit()
+        self.email_body_edit.setAcceptRichText(False)
         self.email_body_edit.setPlainText(report.format_email_body(hotel_name=resolved_hotel))
         body_tabs.addTab(self.email_body_edit, self.tr("✉️ Testo Email"))
 
         self.whatsapp_body_edit = QTextEdit()
+        self.whatsapp_body_edit.setAcceptRichText(False)
         self.whatsapp_body_edit.setPlainText(
             report.format_whatsapp_message(hotel_name=resolved_hotel, same_day_effective=same_day)
         )

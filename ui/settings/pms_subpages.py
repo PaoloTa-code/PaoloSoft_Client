@@ -6,16 +6,19 @@ from typing import Any, Callable
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QTableWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -452,18 +455,89 @@ def build_pms_notes_page(owner: Any, pms_port: Any) -> QScrollArea:
 def build_pms_rooms_page(owner: Any) -> QScrollArea:
     """Costruisce e restituisce PMS TeamSystem camere pagina (`build_pms_rooms_page`) (del pannello Impostazioni dell'interfaccia PyQt6).
 
+    Include sia la tabella di mappatura `Tipologie Camera PaoloSoft -> Tipologie PMS` (per mappare tipologie
+    generiche come Doppia Matrimoniale, Doppia Uso Singolo, Tripla a tipologie esistenti su TeamSystem) sia
+    i template predefiniti delle note alloggi.
+
     Args:
         owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
 
     Returns:
         QScrollArea: Istanza di `QScrollArea` risultante dall'esecuzione.
     """
+    from ui.button_styles import apply_button_style
+
     scroll, layout = create_pms_page_shell(
-        owner.tr("<b>Template Predefiniti Note Alloggi per Camera</b>"),
+        owner.tr("<b>Mappatura Tipologie Camera & Template Note Alloggi PMS</b>"),
         owner.tr(
-            "Definisci i testi predefiniti da iniettare nei campi specifici della scheda Alloggi (Reparto Ricevimento, Governanti, Ristorante)."
+            "Associa le tipologie camera di PaoloSoft alle tipologie esistenti su TeamSystem PMS e definisci i testi predefiniti per la scheda Alloggi."
         ),
     )
+
+    mapping_group = QGroupBox(owner.tr("Mappatura Tipologie Camera PaoloSoft → TeamSystem PMS"))
+    mapping_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
+    map_vbox = QVBoxLayout(mapping_group)
+    map_vbox.setContentsMargins(12, 10, 12, 10)
+    map_vbox.setSpacing(8)
+
+    map_desc = QLabel(
+        owner.tr(
+            "Se in PaoloSoft usi tipologie generiche (es. 'Doppia Matrimoniale', 'Doppia Uso Singolo', 'Tripla') "
+            "che non esistono con lo stesso nome sul PMS, seleziona qui la tipologia camera reale di TeamSystem "
+            "in cui verranno inserite (anche in area di lavoro per gruppi e prenotazioni multiple)."
+        )
+    )
+    map_desc.setWordWrap(True)
+    map_desc.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569;")
+    map_vbox.addWidget(map_desc)
+
+    map_top_row = QHBoxLayout()
+    owner.pms_load_room_types_btn = QPushButton(owner.tr("🔄 Carica Tipologie dal PMS (Layer 1)"))
+    apply_button_style(
+        owner.pms_load_room_types_btn,
+        "#f0f9ff",
+        fg="#0369a1",
+        hover_bg="#e0f2fe",
+        pressed_bg="#bae6fd",
+        border="#7dd3fc",
+        padding_v=5,
+        padding_h=12,
+        radius=5,
+        font_weight="bold",
+        font_size=11,
+    )
+    if hasattr(owner, "load_live_pms_resource_types"):
+        owner.pms_load_room_types_btn.clicked.connect(owner.load_live_pms_resource_types)
+    map_top_row.addWidget(owner.pms_load_room_types_btn)
+
+    owner.pms_room_mapping_status_lbl = QLabel(
+        owner.tr("Elenco tipologie PMS pronto (usa 'Salva Impostazioni PMS' per confermare le modifiche).")
+    )
+    owner.pms_room_mapping_status_lbl.setWordWrap(True)
+    owner.pms_room_mapping_status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #64748b;")
+    map_top_row.addWidget(owner.pms_room_mapping_status_lbl, 1)
+    map_vbox.addLayout(map_top_row)
+
+    owner.pms_room_mapping_table = QTableWidget(0, 3)
+    owner.pms_room_mapping_table.setHorizontalHeaderLabels(
+        [
+            owner.tr("Tipologia PaoloSoft (IT)"),
+            owner.tr("Nome (EN)"),
+            owner.tr("Tipologia Esistente nel PMS"),
+        ]
+    )
+    owner.pms_room_mapping_table.verticalHeader().setVisible(False)
+    owner.pms_room_mapping_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    owner.pms_room_mapping_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    owner.pms_room_mapping_table.setAlternatingRowColors(True)
+    owner.pms_room_mapping_table.setMinimumHeight(210)
+    owner.pms_room_mapping_table.setMaximumHeight(320)
+    hdr = owner.pms_room_mapping_table.horizontalHeader()
+    hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+    hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+    map_vbox.addWidget(owner.pms_room_mapping_table)
+    layout.addWidget(mapping_group)
 
     room_notes_group = QGroupBox(owner.tr("Campi Note per Camera (Scheda Alloggi PMS)"))
     room_notes_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
@@ -483,6 +557,12 @@ def build_pms_rooms_page(owner: Any) -> QScrollArea:
     owner.pms_meal_note_template_edit.setPlaceholderText(
         owner.tr("es. Riferimento regime pasti come da prenotazione (opzionale)")
     )
+    for _tpl_ed in (
+        owner.pms_stay_note_template_edit,
+        owner.pms_cleaning_note_template_edit,
+        owner.pms_meal_note_template_edit,
+    ):
+        _tpl_ed.setMinimumHeight(28)
 
     rn_layout.addRow(owner.tr("Nota Soggiorno predefinita:"), owner.pms_stay_note_template_edit)
     rn_layout.addRow(owner.tr("Nota pulizia predefinita:"), owner.pms_cleaning_note_template_edit)

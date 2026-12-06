@@ -454,6 +454,8 @@ class GeneratorExportMixin:
             self._loaded_quote_meta = dict(saved_dict)
             if saved_doc.kind.value == "Q" and saved_doc.hash_id:
                 self.source_quote_hash = saved_doc.hash_id
+            if getattr(self, "has_manual_preview_override", False) and hasattr(self, "_sync_section_states_from_preview_html"):
+                self._sync_section_states_from_preview_html()
             self.set_dirty(False)
             if saved_doc.id is not None:
                 try:
@@ -529,6 +531,8 @@ class GeneratorExportMixin:
             self.loaded_document_type = doc.kind.value
             if doc.kind.value == "Q" and doc.hash_id:
                 self.source_quote_hash = doc.hash_id
+            if getattr(self, "has_manual_preview_override", False) and hasattr(self, "_sync_section_states_from_preview_html"):
+                self._sync_section_states_from_preview_html()
             self.set_dirty(False)
             try:
                 get_concurrency_manager().acquire_document_lock(doc.id)

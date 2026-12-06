@@ -271,8 +271,10 @@ class SectionRowComponent(GeneratorRowComponent):
         _on_move: Parametro relativo a su spostamento (`_on_move`).
         _on_reorder: Parametro relativo a su reorder (`_on_reorder`).
         sec_id: Identificativo univoco relativo a secondi / sezione (`sec_id`).
+        internal_name (str): Nome interno della sezione nel catalogo.
         drag_handle: Parametro relativo a drag gestione (`drag_handle`).
         checkbox: Parametro relativo a casella di spunta (`checkbox`).
+        modified_badge (QLabel): Indicatore visivo mostrato quando la sezione è stata modificata manualmente.
         up_btn: Parametro relativo a su pulsante (`up_btn`).
         down_btn: Parametro relativo a giù pulsante (`down_btn`).
     """
@@ -281,7 +283,7 @@ class SectionRowComponent(GeneratorRowComponent):
         self,
         sec: TemplateSection,
         is_checked: bool,
-        on_change: Optional[Callable[[], None]],
+        on_change: Optional[Callable[..., None]],
         on_move: Callable[["SectionRowComponent", int], None],
         on_reorder: Optional[Callable[[int, int, bool], None]] = None,
     ) -> None:
@@ -290,7 +292,7 @@ class SectionRowComponent(GeneratorRowComponent):
         Args:
             sec (TemplateSection): Parametro relativo a secondi / sezione (`sec`).
             is_checked (bool): Flag booleano di controllo per verifica checked (`is_checked`).
-            on_change (Optional[Callable[[], None]]): Parametro relativo a su modifica (`on_change`).
+            on_change (Optional[Callable[..., None]]): Callback invocato al cambio di stato della spunta.
             on_move (Callable[['SectionRowComponent', int], None]): Parametro relativo a su spostamento (`on_move`).
             on_reorder (Optional[Callable[[int, int, bool], None]]): Parametro relativo a su reorder (`on_reorder`).
         """
@@ -300,6 +302,8 @@ class SectionRowComponent(GeneratorRowComponent):
         self._on_move = on_move
         self._on_reorder = on_reorder
         self.sec_id = sec.id
+        self.internal_name: str = getattr(sec, "internal_name", "") or ""
+        self._is_modified: bool = False
 
         row_lay = QHBoxLayout(row_w)
         row_lay.setContentsMargins(4, 3, 6, 3)
@@ -314,6 +318,16 @@ class SectionRowComponent(GeneratorRowComponent):
         self.checkbox.setChecked(is_checked)
         self.checkbox.setStyleSheet("QCheckBox { font-size: 12px; color: #1E293B; }")
         row_lay.addWidget(self.checkbox, 1)
+
+        self.modified_badge = QLabel("✏️")
+        self.modified_badge.setStyleSheet(
+            "QLabel { font-size: 11px; color: #d97706; background: transparent; border: none; padding: 0 2px; }"
+        )
+        self.modified_badge.setToolTip(
+            "Sezione modificata manualmente — togli e rimetti la spunta per ripristinare il testo originale."
+        )
+        self.modified_badge.setVisible(False)
+        row_lay.addWidget(self.modified_badge)
 
         btn_style = (
             "QPushButton {"
@@ -359,15 +373,61 @@ class SectionRowComponent(GeneratorRowComponent):
         if on_change is not None:
             self.connect_signals(on_change)
 
-    def connect_signals(self, on_change: Optional[Callable[[], None]] = None) -> None:
+    @property
+    def is_modified(self) -> bool:
+        """Indica se la sezione corrente ha modifiche manuali rispetto al modello originale (`is_modified`).
+
+        Returns:
+            bool: `True` se la sezione è modificata manualmente, `False` altrimenti.
+        """
+        return self._is_modified
+
+    def set_modified(self, modified: bool) -> None:
+        """Aggiorna l'indicatore visivo e il tooltip di sezione modificata manualmente (`set_modified`).
+
+        Args:
+            modified (bool): `True` per evidenziare la sezione come modificata manualmente.
+        """
+        self._is_modified = bool(modified)
+        self.modified_badge.setVisible(self._is_modified)
+        if self._is_modified:
+            self.checkbox.setToolTip(
+                "Sezione modificata manualmente — togli e rimetti la spunta per ripristinare il testo originale."
+            )
+        else:
+            self.checkbox.setToolTip("")
+
+    def connect_signals(self, on_change: Optional[Callable[..., None]] = None) -> None:
         """Esegue l'operazione di connessione segnali Qt (`connect_signals`) di `SectionRowComponent`.
 
         Args:
-            on_change (Optional[Callable[[], None]]): Parametro relativo a su modifica (`on_change`).
+            on_change (Optional[Callable[..., None]]): Callback invocato al cambio di stato della casella di spunta.
         """
         cb = on_change or self._on_change
         if cb is not None:
-            self.checkbox.stateChanged.connect(cb)
+            self._on_change = cb
+            self.checkbox.stateChanged.connect(
+                lambda state, comp=self, fn=cb: self._dispatch_checkbox_changed(fn, comp, state)
+            )
+
+    @staticmethod
+    def _dispatch_checkbox_changed(
+        fn: Callable[..., None],
+        comp: "SectionRowComponent",
+        state: int,
+    ) -> None:
+        """Inoltra l'evento di cambio spunta supportando sia callback `(comp, checked)` sia callback legacy (`_dispatch_checkbox_changed`).
+
+        Args:
+            fn (Callable[..., None]): Callback registrato sul componente.
+            comp (SectionRowComponent): Componente riga sezione interessato.
+            state (int): Stato intero Qt della `QCheckBox`.
+        """
+        is_checked = bool(comp.checkbox.isChecked())
+        if getattr(fn, "_accepts_section_component", False):
+            fn(comp, is_checked)
+        else:
+            fn(state)
 
     def disconnect_signals(self) -> None:
         """Esegue l'operazione di disconnect segnali Qt (`disconnect_signals`) di `SectionRowComponent`."""
@@ -413,10 +473,12 @@ class SectionRowComponent(GeneratorRowComponent):
             sec_title = sec_snap["title"]
             sec_content = sec_snap.get("content") or ""
             sec_internal = sec_snap.get("internal_name") or sec.internal_name
+            sec_is_modified = bool(sec_snap.get("is_modified", False))
         else:
             sec_title = sec.get_localized("title", lang)
             sec_content = sec.get_localized("content_text", lang)
             sec_internal = sec.internal_name
+            sec_is_modified = False
 
         return SectionLineItem(
             section_id=sec.id,
@@ -424,4 +486,5 @@ class SectionRowComponent(GeneratorRowComponent):
             snapshot_title=sec_title,
             snapshot_content=sec_content,
             internal_name=sec_internal,
+            is_modified=sec_is_modified,
         )

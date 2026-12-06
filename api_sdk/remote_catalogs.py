@@ -295,6 +295,7 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
         id (Optional[int]): Chiave primaria record.
         entity_type (str): Tipo catalogo REST (es. `'room_types'`, `'supplements'`).
         sort_order (int): Ordine visualizzazione.
+        pms_room_code (str): Codice tipologia camera esistente sul PMS associato a `RoomType` (es. `'STD_MAT'`).
         is_default_quote (bool): Flag stato default preventivo.
         is_default_confirmation (bool): Flag stato default conferma.
         default_price (float): Prezzo unitario default supplemento.
@@ -317,6 +318,7 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
     id: Optional[int] = None
     entity_type: str = ""
     sort_order: int = 0
+    pms_room_code: str = ""
     is_default_quote: bool = False
     is_default_confirmation: bool = False
     default_price: float = 0.0
@@ -373,6 +375,7 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
             id=item_id,
             entity_type=entity_type,
             sort_order=int(data.get("sort_order") or 0),
+            pms_room_code=str(data.get("pms_room_code") or "").strip().upper(),
             is_default_quote=bool(data.get("is_default_quote", False)),
             is_default_confirmation=bool(data.get("is_default_confirmation", False)),
             default_price=float(data.get("default_price") or 0.0),

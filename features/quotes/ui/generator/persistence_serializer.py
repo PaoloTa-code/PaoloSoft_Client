@@ -115,6 +115,7 @@ def extract_loaded_document_snapshots(
                 "title": s.get("snapshot_title") or "",
                 "content": s.get("snapshot_content") or "",
                 "internal_name": s.get("internal_name"),
+                "is_modified": bool(s.get("is_modified", False)),
             }
             for s in sections_raw
             if s.get("section_id")
@@ -194,6 +195,7 @@ def extract_loaded_document_snapshots(
             "title": ds.snapshot_title,
             "content": ds.snapshot_content,
             "internal_name": getattr(ds, "snapshot_internal_name", None),
+            "is_modified": bool(getattr(ds, "is_modified", False)),
         }
         for ds in doc.sections
         if ds.section_id is not None

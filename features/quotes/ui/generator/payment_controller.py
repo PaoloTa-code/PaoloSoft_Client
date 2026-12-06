@@ -88,7 +88,24 @@ class GeneratorPaymentMixin:
                 self.payment_link_ref_edit.blockSignals(prev_b)
             if self.payment_link_amount_spin.value() <= 0.0 or self.payment_link_target_combo.currentData() == "total":
                 self._update_payment_link_amount_from_target()
-        self.update_preview()
+        if hasattr(self, "_sync_payment_link_to_preview"):
+            self._sync_payment_link_to_preview()
+        else:
+            self.update_preview()
+
+    def _on_payment_link_data_changed(self, *_args) -> None:
+        """Gestisce le modifiche a URL o importo del link di pagamento sincronizzando anche l'anteprima manuale (`_on_payment_link_data_changed`).
+
+        Args:
+            *_args: Argomenti opzionali inoltrati dai segnali Qt.
+        """
+        if getattr(self, "is_loading", False):
+            return
+        self.mark_dirty()
+        if hasattr(self, "_sync_payment_link_to_preview"):
+            self._sync_payment_link_to_preview()
+        else:
+            self.schedule_preview_update()
 
     def _on_payment_link_target_changed(self, idx: int) -> None:
         """Gestisce l'evento o il callback relativo a pagamento link destinazione / target modificato (`_on_payment_link_target_changed`) di `GeneratorPaymentMixin`.
@@ -195,7 +212,10 @@ class GeneratorPaymentMixin:
         self._last_payment_verification = None
         self.payment_link_url_edit.clear()
         self.payment_link_worker_status_lbl.clear()
-        self.update_preview()
+        if hasattr(self, "_sync_payment_link_to_preview"):
+            self._sync_payment_link_to_preview()
+        else:
+            self.update_preview()
 
     def _on_generate_payment_link_clicked(self) -> None:
         """Gestisce l'evento o il callback relativo a generazione pagamento link cliccato (`_on_generate_payment_link_clicked`) di `GeneratorPaymentMixin`.
@@ -277,10 +297,21 @@ class GeneratorPaymentMixin:
         gateway_name = self._resolve_active_gateway_name()
 
         if result.success and result.payment_url:
+            if hasattr(self, "payment_link_check") and not self.payment_link_check.isChecked():
+                prev_pl = self.payment_link_check.blockSignals(True)
+                self.payment_link_check.setChecked(True)
+                self.payment_link_check.blockSignals(prev_pl)
+                if hasattr(self, "payment_link_container"):
+                    self.payment_link_container.setVisible(True)
+            prev_url_b = self.payment_link_url_edit.blockSignals(True)
             self.payment_link_url_edit.setText(result.payment_url)
+            self.payment_link_url_edit.blockSignals(prev_url_b)
             self.payment_link_worker_status_lbl.setText(self.tr("✅ Link generato con successo!"))
             self.mark_dirty()
-            self.update_preview()
+            if hasattr(self, "_sync_payment_link_to_preview"):
+                self._sync_payment_link_to_preview()
+            else:
+                self.update_preview()
             msg = (
                 self.tr("Link di pagamento {gateway} creato con successo:\n\n").format(gateway=gateway_name)
                 + result.payment_url

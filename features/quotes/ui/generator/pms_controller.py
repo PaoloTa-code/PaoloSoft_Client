@@ -136,10 +136,10 @@ class GeneratorPmsMixin:
         if not hasattr(self, "insert_pms_btn"):
             return
         mode = self.current_mode
-        is_eligible_mode = bool((mode.is_confirmation or mode.is_quote) and not mode.is_group)
+        is_eligible_mode = bool(mode.is_confirmation or mode.is_quote)
         self.insert_pms_btn.setVisible(is_eligible_mode)
         if hasattr(self, "pms_reservation_status_combo"):
-            show_status_combo = bool(mode.is_confirmation and not mode.is_group)
+            show_status_combo = bool(mode.is_confirmation)
             self.pms_reservation_status_combo.setVisible(show_status_combo)
         if not is_eligible_mode:
             return
@@ -283,12 +283,12 @@ class GeneratorPmsMixin:
         """Esegue l'operazione di inserimento corrente conferma in PMS TeamSystem (`insert_current_confirmation_into_pms`) di `GeneratorPmsMixin`.
         """
         mode = self.current_mode
-        if not (mode.is_confirmation or mode.is_quote) or mode.is_group:
+        if not (mode.is_confirmation or mode.is_quote):
             QMessageBox.warning(
                 self,
                 self.tr("Operazione Non Disponibile"),
                 self.tr(
-                    "L'inserimento automatico nel PMS è disponibile esclusivamente per Preventivi e Conferme Individuali."
+                    "L'inserimento automatico nel PMS è disponibile esclusivamente per Preventivi e Conferme."
                 ),
             )
             return

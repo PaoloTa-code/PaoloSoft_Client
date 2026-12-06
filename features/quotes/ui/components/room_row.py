@@ -185,14 +185,21 @@ class RoomRowComponent(GeneratorRowComponent):
 
         self.notes_container = QWidget()
         notes_form = QFormLayout(self.notes_container)
-        notes_form.setContentsMargins(4, 2, 4, 4)
-        notes_form.setSpacing(4)
+        notes_form.setContentsMargins(4, 4, 4, 4)
+        notes_form.setSpacing(6)
         self.stay_note_edit = QLineEdit()
         self.stay_note_edit.setPlaceholderText(self.tr("Nota Soggiorno (es. Letto matrimoniale, culla, late check-in)"))
         self.cleaning_note_edit = QLineEdit()
         self.cleaning_note_edit.setPlaceholderText(self.tr("Nota pulizia (es. Biancheria anallergica, cambio extra)"))
         self.meal_note_edit = QLineEdit()
         self.meal_note_edit.setPlaceholderText(self.tr("Nota pasti (es. Celiachia, colazione anticipata)"))
+        for _note_ed in (self.stay_note_edit, self.cleaning_note_edit, self.meal_note_edit):
+            _note_ed.setMinimumHeight(28)
+            _note_ed.setStyleSheet(
+                "QLineEdit { font-size: 12px; padding: 3px 6px; border: 1px solid #cbd5e1; "
+                "border-radius: 4px; background: #ffffff; } "
+                "QLineEdit:focus { border-color: #0284c7; }"
+            )
         notes_form.addRow(self.tr("Soggiorno:"), self.stay_note_edit)
         notes_form.addRow(self.tr("Pulizia:"), self.cleaning_note_edit)
         notes_form.addRow(self.tr("Pasti:"), self.meal_note_edit)

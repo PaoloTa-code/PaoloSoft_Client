@@ -46,6 +46,7 @@ from features.quotes.ui.generator.sections import (
     build_top_actions_bar,
 )
 from features.quotes.ui.generator.state import GeneratorState
+from ui.clipboard_utils import install_global_clipboard_paste_support
 
 
 class FormWheelScrollFilter(QObject):
@@ -304,6 +305,7 @@ class GeneratorTab(
 
         app = QApplication.instance()
         if app:
+            install_global_clipboard_paste_support(app)
             self._wheel_filter = FormWheelScrollFilter(
                 self.left_panel, inner_left_widget, parent=self
             )
@@ -438,6 +440,9 @@ class GeneratorTab(
         self.send_email_btn.setText(self.tr("Send by Email"))
         self.send_wa_btn.setText(self.tr("Send To WhatsApp"))
         self.reset_preview_btn.setText(self.tr("Ripristina da Modulo"))
+        if hasattr(self, "format_paste_btn"):
+            self.format_paste_btn.setText(self.tr("📋 Incolla"))
+            self.format_paste_btn.setToolTip(self.tr("Incolla testo dagli appunti (Ctrl+V)"))
         if self.is_manual_preview_editing:
             self.edit_preview_btn.setText(self.tr("Blocca Modifiche"))
             self.preview_mode_lbl.setText(self.tr("✏️ Modifica Manuale ATTIVA (Scrivi direttamente nel testo)"))

@@ -327,9 +327,11 @@ class GeneratorDocumentMapperMixin:
                 if sec_snap and sec_snap.get("lang") == lang.code and sec_snap.get("title"):
                     title = sec_snap["title"]
                     content = sec_snap.get("content") or ""
+                    exp_is_modified = bool(sec_snap.get("is_modified", False))
                 else:
                     title = exp_sec.get_localized("title", lang)
                     content = exp_sec.get_localized("content_text", lang)
+                    exp_is_modified = False
                 if content:
                     content = DocumentContextBuilder.apply_validity_placeholders(
                         content,
@@ -343,6 +345,7 @@ class GeneratorDocumentMapperMixin:
                         snapshot_title=title,
                         snapshot_content=content,
                         internal_name="Scadenza Offerta",
+                        is_modified=exp_is_modified,
                     )
                 )
                 order += 1
@@ -358,6 +361,7 @@ class GeneratorDocumentMapperMixin:
                         snapshot_title=c_title,
                         snapshot_content=c_content,
                         internal_name=csec.get("internal_name") or "Custom",
+                        is_modified=True,
                     )
                 )
                 order += 1

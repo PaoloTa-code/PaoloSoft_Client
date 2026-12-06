@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon, QToolTip
 from api_sdk.client_config import is_http_thin_client
 from core.config import get_configured_database_path, get_service_endpoint, is_local_service_url
 from core.error_location import ensure_error_message_with_location, format_exception_with_location
+from ui.clipboard_utils import install_global_clipboard_paste_support
 from ui.shell.i18n_qt import TranslationManager
 from core.paths import app_dir, resource_path
 from ui.shell.main_window import MainWindow
@@ -232,6 +233,7 @@ def _create_qt_application() -> QApplication:
         with open(qss_path, "r", encoding="utf-8") as fh:
             app.setStyleSheet(fh.read())
     install_qt_error_location_hooks()
+    install_global_clipboard_paste_support(app)
     return app
 
 

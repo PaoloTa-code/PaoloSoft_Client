@@ -186,7 +186,7 @@ class GeneratorPersistenceMixin:
         self.disc_type.currentIndexChanged.connect(self.on_user_field_changed)
         self.disc_amount.valueChanged.connect(self.on_user_field_changed)
         self.disc_reason.textChanged.connect(self.on_user_text_changed)
-        self.exp_group.toggled.connect(self.on_user_field_changed)
+        self.exp_group.toggled.connect(self._on_validity_group_toggled)
         self.exp_date.dateChanged.connect(self._on_exp_date_or_time_changed)
         self.exp_time.timeChanged.connect(self._on_exp_date_or_time_changed)
         self.exp_datetime.dateTimeChanged.connect(self.on_user_field_changed)
@@ -194,9 +194,47 @@ class GeneratorPersistenceMixin:
         self.ending_text_edit.textChanged.connect(self.on_user_text_changed)
         self.payment_link_check.toggled.connect(self._on_payment_link_toggled)
         self.payment_link_target_combo.currentIndexChanged.connect(self._on_payment_link_target_changed)
-        self.payment_link_amount_spin.valueChanged.connect(self.on_user_field_changed)
+        self.payment_link_amount_spin.valueChanged.connect(self._on_payment_link_data_changed)
         self.payment_link_ref_edit.textChanged.connect(self.on_user_text_changed)
-        self.payment_link_url_edit.textChanged.connect(self.on_user_text_changed)
+        self.payment_link_url_edit.textChanged.connect(self._on_payment_link_data_changed)
+
+    def _on_section_row_toggled(self, sec_comp: SectionRowComponent, is_checked: bool) -> None:
+        """Gestisce spunta e deselezione di una sezione clausola aggiornando anteprima e ripristino originale (`_on_section_row_toggled`).
+
+        Args:
+            sec_comp (SectionRowComponent): Componente riga sezione modificato dall'utente.
+            is_checked (bool): Nuovo stato della casella di spunta.
+        """
+        if getattr(self, "is_loading", False):
+            return
+        self.mark_dirty()
+        self._sync_section_toggle_to_preview(
+            sec_id=int(sec_comp.sec_id),
+            internal_name=getattr(sec_comp, "internal_name", "") or "",
+            is_checked=bool(is_checked),
+            sec_comp=sec_comp,
+        )
+
+    _on_section_row_toggled._accepts_section_component = True
+
+    def _on_validity_group_toggled(self, checked: bool) -> None:
+        """Gestisce attivazione/disattivazione di Scadenza Offerta sincronizzando anche l'anteprima manuale (`_on_validity_group_toggled`).
+
+        Args:
+            checked (bool): Nuovo stato della casella `Offer Validity / Scadenza Offerta`.
+        """
+        if getattr(self, "is_loading", False):
+            return
+        self.mark_dirty()
+        exp_sec = self._lookup_template_section(internal_name="Scadenza Offerta")
+        if exp_sec is not None and getattr(exp_sec, "id", None):
+            self._sync_section_toggle_to_preview(
+                sec_id=int(exp_sec.id),
+                internal_name="Scadenza Offerta",
+                is_checked=bool(checked),
+            )
+        else:
+            self.update_preview()
 
     def get_max_validity_date(self) -> QDate:
         """Recupera e restituisce massimo validità offerta data (`get_max_validity_date`) di `GeneratorPersistenceMixin`.
@@ -259,6 +297,20 @@ class GeneratorPersistenceMixin:
         prev_block = self.exp_datetime.blockSignals(True)
         self.exp_datetime.setDateTime(new_dt)
         self.exp_datetime.blockSignals(prev_block)
+        if (
+            (getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False))
+            and self.exp_group.isChecked()
+        ):
+            exp_sec = self._lookup_template_section(internal_name="Scadenza Offerta")
+            if exp_sec is not None and getattr(exp_sec, "id", None):
+                exp_snap = (getattr(self, "loaded_sec_snapshots", None) or {}).get(int(exp_sec.id))
+                if not (exp_snap and exp_snap.get("is_modified")):
+                    self._sync_section_toggle_to_preview(
+                        sec_id=int(exp_sec.id),
+                        internal_name="Scadenza Offerta",
+                        is_checked=True,
+                    )
+                    return
         self.update_preview()
 
     def set_exp_datetime(self, dt: QDateTime) -> None:
@@ -618,6 +670,10 @@ class GeneratorPersistenceMixin:
         self.is_manual_preview_editing = False
         self.has_manual_preview_override = False
         self._web_view_dirty = False
+        if hasattr(self, "right_panel") and self.right_panel is not None:
+            self.right_panel.setProperty("paolosoft_editable_preview", False)
+        if hasattr(self, "format_paste_btn"):
+            self.format_paste_btn.setVisible(False)
         if hasattr(self, "edit_preview_btn"):
             self.edit_preview_btn.setChecked(False)
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
@@ -860,7 +916,7 @@ class GeneratorPersistenceMixin:
                 item = SectionRowComponent(
                     sec=sec,
                     is_checked=target_def,
-                    on_change=self.on_user_field_changed,
+                    on_change=self._on_section_row_toggled,
                     on_move=self.move_section_item,
                     on_reorder=self.reorder_section_items,
                 )
@@ -1000,7 +1056,7 @@ class GeneratorPersistenceMixin:
 
         self._refresh_section_layout_order()
         self.mark_dirty()
-        self.update_preview()
+        self._sync_section_order_to_preview()
 
     def move_section_item(
         self, item: SectionRowComponent, direction: int
@@ -1020,7 +1076,7 @@ class GeneratorPersistenceMixin:
             )
             self._refresh_section_layout_order()
             self.mark_dirty()
-            self.update_preview()
+            self._sync_section_order_to_preview()
 
     def save_default_section_order(self) -> None:
         """Salva in modo persistente predefinito sezione documento ordine (`save_default_section_order`) di `GeneratorPersistenceMixin`.
@@ -1164,6 +1220,7 @@ class GeneratorPersistenceMixin:
         """
         order_map = {it.sec_id: idx for idx, it in enumerate(self.sec_items)}
         checked_secs = {it.sec_id: it.checkbox.isChecked() for it in self.sec_items}
+        modified_secs = {it.sec_id: getattr(it, "is_modified", False) for it in self.sec_items}
         for it in self.sec_items:
             self.sec_layout.removeWidget(it.widget)
             it.widget.deleteLater()
@@ -1201,6 +1258,8 @@ class GeneratorPersistenceMixin:
                 on_move=self.move_section_item,
                 on_reorder=self.reorder_section_items,
             )
+            if sec.id in modified_secs and self.loaded_document_id is not None:
+                item.set_modified(bool(modified_secs[sec.id]))
             self.sec_layout.addWidget(item.widget)
             self.sec_items.append(item)
 
@@ -1333,11 +1392,15 @@ class GeneratorPersistenceMixin:
             self.edit_preview_btn.setChecked(False)
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
             self.edit_preview_btn.setStyleSheet("padding: 4px 10px; font-weight: normal;")
+        if hasattr(self, "right_panel") and self.right_panel is not None:
+            self.right_panel.setProperty("paolosoft_editable_preview", False)
         if hasattr(self, "format_bold_btn"):
             self.format_bold_btn.setVisible(False)
             self.format_italic_btn.setVisible(False)
             self.format_underline_btn.setVisible(False)
             self.format_list_btn.setVisible(False)
+        if hasattr(self, "format_paste_btn"):
+            self.format_paste_btn.setVisible(False)
         if hasattr(self, "reset_preview_btn"):
             self.reset_preview_btn.setVisible(bool(saved_custom_html))
         if hasattr(self, "preview_mode_lbl"):
@@ -1456,8 +1519,29 @@ class GeneratorPersistenceMixin:
             self.sec_items.sort(key=lambda it: (order_map.get(it.sec_id, 999), it.sec_id))
             self._refresh_section_layout_order()
         doc_sec_ids = snapshots.doc_sec_ids
+        catalog_secs_by_id: dict[int, object] = {}
+        if getattr(self, "has_manual_preview_override", False) and doc_sec_ids:
+            catalog_secs_by_id = self._load_all_catalog_sections_by_id()
         for sec_comp in self.sec_items:
-            sec_comp.checkbox.setChecked(sec_comp.sec_id in doc_sec_ids)
+            is_present = sec_comp.sec_id in doc_sec_ids
+            sec_comp.checkbox.setChecked(is_present)
+            snap = snapshots.sec_snapshots.get(sec_comp.sec_id) if is_present else None
+            is_mod = bool(snap.get("is_modified", False)) if snap else False
+            if is_present and snap and not is_mod and catalog_secs_by_id:
+                tpl_sec = catalog_secs_by_id.get(sec_comp.sec_id)
+                if tpl_sec is not None:
+                    from features.quotes.ui.generator.html_override_parser import compute_section_is_modified
+
+                    is_mod = compute_section_is_modified(
+                        template_section=tpl_sec,
+                        language=doc.language,
+                        title=snap.get("title") or "",
+                        content=snap.get("content") or "",
+                        internal_name=snap.get("internal_name") or sec_comp.internal_name,
+                    )
+                    if is_mod:
+                        snap["is_modified"] = True
+            sec_comp.set_modified(is_mod)
 
         self.loaded_rate_plan_snapshot = snapshots.rate_plan_snapshot
         rp_idx = self.rate_plan_combo.findData(doc.rate_plan_id) if doc.rate_plan_id else -1
@@ -1664,11 +1748,18 @@ class GeneratorPersistenceMixin:
             self.edit_preview_btn.setChecked(False)
         if hasattr(self, "reset_preview_btn"):
             self.reset_preview_btn.setVisible(False)
+        if hasattr(self, "right_panel") and self.right_panel is not None:
+            self.right_panel.setProperty("paolosoft_editable_preview", False)
         if hasattr(self, "format_bold_btn"):
             self.format_bold_btn.setVisible(False)
             self.format_italic_btn.setVisible(False)
             self.format_underline_btn.setVisible(False)
             self.format_list_btn.setVisible(False)
+        if hasattr(self, "format_paste_btn"):
+            self.format_paste_btn.setVisible(False)
+        for sec_comp in getattr(self, "sec_items", ()):
+            if hasattr(sec_comp, "set_modified"):
+                sec_comp.set_modified(False)
         if hasattr(self, "preview_mode_lbl"):
             self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
             self.preview_mode_lbl.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: bold;")
@@ -1865,7 +1956,7 @@ class GeneratorPersistenceMixin:
         for supp_comp in self.supp_inputs:
             supp_comp.connect_signals(self.on_user_field_changed)
         for sec_comp in self.sec_items:
-            sec_comp.connect_signals(self.on_user_field_changed)
+            sec_comp.connect_signals(self._on_section_row_toggled)
         for r_inp in self.room_inputs:
             r_inp.connect_signals(self._on_room_changed)
         for m_inp in self.meeting_inputs:

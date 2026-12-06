@@ -617,6 +617,9 @@ class BasicCrudWidget(QWidget):
                     display_val = val.name
                 elif isinstance(val, bool):
                     display_val = "Yes" if val else "No"
+                elif col_name == "pms_room_code":
+                    clean_code = str(val or "").strip().upper()
+                    display_val = clean_code if clean_code else self.tr("Automatico")
                 else:
                     display_val = str(val) if val is not None else ""
 

@@ -347,8 +347,10 @@ class SettingsGeneralMixin:
             flay.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
             q_edit = QTextEdit()
+            q_edit.setAcceptRichText(False)
             q_edit.setMaximumHeight(85)
             c_edit = QTextEdit()
+            c_edit.setAcceptRichText(False)
             c_edit.setMaximumHeight(85)
             if settings:
                 q_edit.setPlainText(settings.get_raw_localized("intro_text", code))

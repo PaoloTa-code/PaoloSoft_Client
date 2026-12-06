@@ -389,9 +389,8 @@ class DashboardTab(QWidget):
             doc_row = next((d for d in self.all_docs_data if d.get("id") == doc_id), None)
             if doc_row:
                 d_type = str(doc_row.get("document_type") or "Q")
-                is_grp = bool(doc_row.get("is_group", False))
                 has_pms = "PMS ✓" in str(doc_row.get("status") or "")
-                if d_type in ("C", "Q") and not is_grp:
+                if d_type in ("C", "Q"):
                     if d_type == "Q":
                         pms_lbl = (
                             self.tr("Inserisci Opzione in PMS (Già opzionata ✓)...")
@@ -418,7 +417,7 @@ class DashboardTab(QWidget):
             session = get_session()
             try:
                 doc_orm = session.get(Document, doc_id)
-                if doc_orm and doc_orm.document_type in ("C", "Q") and not doc_orm.is_group:
+                if doc_orm and doc_orm.document_type in ("C", "Q"):
                     if doc_orm.document_type == "Q":
                         pms_lbl = (
                             self.tr("Inserisci Opzione in PMS (Già opzionata ✓)...")

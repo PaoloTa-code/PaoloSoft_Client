@@ -41,6 +41,57 @@ PMS_RESERVATION_STATUSES: tuple[str, ...] = (
     "Confermata",
 )
 
+DEFAULT_PMS_PAYMENT_METHODS: tuple[str, ...] = (
+    "Mastercard",
+    "Visa",
+    "Amexo",
+    "Bancomat",
+    "Carta di Credito",
+    "Bonifico Bancario",
+    "Contanti",
+    "Assegno",
+)
+
+
+@dataclass(frozen=True)
+class PmsPaymentMethod:
+    """Rappresenta una modalità di pagamento attiva configurata nel PMS (`PmsPaymentMethod`).
+
+    Attributes:
+        id (str): Identificativo univoco lato PMS (`paymentActiveId`).
+        name (str): Denominazione leggibile esposta all'operatore (es. `'Mastercard'`, `'Bonifico Bper'`, `'Contanti'`).
+        payment_type_code (str): Codice tipologia contabile esposto dal PMS (es. `'MASTERCARD'`, `'BANK_TRANSFER'`, `'CASH'`).
+        sign (int): Segno contabile del metodo di pagamento (`1` per incassi).
+    """
+
+    id: str
+    name: str
+    payment_type_code: str = ""
+    sign: int = 1
+
+
+def map_circuit_to_teamsystem(card_circuit: Optional[str]) -> str:
+    """Mappa un circuito carta rilevato dal gateway nel nome metodo TeamSystem PMS (`map_circuit_to_teamsystem`).
+
+    Args:
+        card_circuit (Optional[str]): Circuito carta rilevato dal gateway di pagamento (es. `'Visa'`, `'American Express'`).
+
+    Returns:
+        str: Nome del metodo di pagamento compatibile con TeamSystem Hospitality PMS.
+    """
+    if not card_circuit:
+        return "Mastercard"
+    c = card_circuit.strip().lower()
+    if "master" in c or c == "mc":
+        return "Mastercard"
+    if "visa" in c:
+        return "Visa"
+    if "amex" in c or "american" in c:
+        return "Amexo"
+    if any(kw in c for kw in ("bancomat", "maestro", "vpay", "v-pay", "v pay", "debit")):
+        return "Bancomat"
+    return "Mastercard"
+
 
 DEFAULT_OPTION_RELEASE_NOTE_TEMPLATE: str = (
     "Opzionata fino alle {expiration_time} del {expiration_date} "
@@ -156,6 +207,7 @@ class PmsRoomReservationItem:
         list_total_price (float): Importo o valore economico per elenco totale prezzo (`list_total_price`).
         agreed_total_price (float): Importo o valore economico per agreed totale prezzo (`agreed_total_price`).
         room_type_id (Optional[int]): Identificativo univoco relativo a camera tipo (`room_type_id`).
+        pms_room_code (str): Eventuale codice tipologia camera PMS esplicito (es. `'STD_MAT'`, `'DLX_MAT'`).
     """
 
     room_name: str
@@ -175,6 +227,7 @@ class PmsRoomReservationItem:
     stay_note: str = ""
     cleaning_note: str = ""
     meal_note: str = ""
+    pms_room_code: str = ""
 
     @property
     def per_unit_agreed_price(self) -> float:
@@ -205,6 +258,10 @@ class PmsReservationRequest:
         rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).
         reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).
         deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).
+        is_group (bool): Indica se la prenotazione da creare su TeamSystem è una prenotazione di Gruppo (`isGroup=true`).
+        group_name (Optional[str]): Denominazione del gruppo inviata nel campo `group` di TeamSystem quando `is_group=True`.
+        deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta manualmente o precompilata per la caparra (es. `'Bonifico Bper'`, `'Contanti'`, `'Visa'`).
+        deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem selezionato per la caparra.
     """
 
     document_id: Optional[int]
@@ -234,6 +291,10 @@ class PmsReservationRequest:
     payment_gateway_name: Optional[str] = None
     auto_confirm_deposit: bool = False
     operator_confirmed_fiscal_emission: bool = False
+    is_group: bool = False
+    group_name: Optional[str] = None
+    deposit_payment_method: Optional[str] = None
+    deposit_payment_method_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `PmsReservationRequest`.
@@ -922,6 +983,25 @@ class BasePmsClient(ABC):
             error_count=len(charges),
             error_message=f"{self.provider_name} non supporta l'inserimento addebiti sui conti.",
         )
+
+    def fetch_active_payment_methods(
+        self,
+        *,
+        force_refresh: bool = False,
+        unattended: Optional[bool] = None,
+        allow_browser_refresh: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Recupera le modalità di pagamento attive configurate nel PMS (`fetch_active_payment_methods`).
+
+        Args:
+            force_refresh (bool): Se `True`, ignora eventuali cache in memoria.
+            unattended (Optional[bool]): Se `True`, opera in modalità non presidiata senza aprire browser interattivo.
+            allow_browser_refresh (bool): Se `False`, utilizza esclusivamente Layer 1 HTTP diretto con token in cache.
+
+        Returns:
+            list[dict[str, Any]]: Elenco di dizionari normalizzati (`id`, `name`, `payment_type_code`, `sign`).
+        """
+        return []
 
     def get_capabilities(self) -> PmsCapabilities:
         """Restituisce il descrittore delle capacità supportate dal provider PMS (`get_capabilities`) di `BasePmsClient`.

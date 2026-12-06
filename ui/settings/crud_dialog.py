@@ -56,6 +56,7 @@ class CrudDialog(QDialog):
         "is_default_group_confirmation": "Attivo di default per Conferme Gruppi (Group Confirm)",
         "document_type": "Tipo Documento (Q/C):",
         "sort_order": "Numero Ordine (Sort Order):",
+        "pms_room_code": "Tipologia Camera PMS (es. STD_MAT):",
         "code": "Codice Lingua (es. IT, EN, DE, FR):",
         "internal_name": "Nome Identificativo Sezione:",
         "default_price": "Prezzo Predefinito (€):",
@@ -146,6 +147,35 @@ class CrudDialog(QDialog):
                 inp = QCheckBox()
                 if item:
                     inp.setChecked(bool(getattr(item, col, False)))
+            elif col == "pms_room_code":
+                from core.property_profile import get_property_profile
+
+                inp = QComboBox()
+                inp.setEditable(True)
+                inp.addItem("Automatico (riconoscimento per nome)", "")
+                profile = get_property_profile()
+                known_codes: set[str] = set()
+                for code, label in getattr(profile, "pms_room_code_labels", ()) or ():
+                    c_up = str(code).strip().upper()
+                    if c_up and c_up not in known_codes:
+                        known_codes.add(c_up)
+                        inp.addItem(f"{c_up} — {label}", c_up)
+                cur_val = str(getattr(item, col, "") or "").strip().upper() if item else ""
+                if cur_val:
+                    idx = inp.findData(cur_val)
+                    if idx < 0:
+                        inp.addItem(cur_val, cur_val)
+                        idx = inp.findData(cur_val)
+                    if idx >= 0:
+                        inp.setCurrentIndex(idx)
+                else:
+                    inp.setCurrentIndex(0)
+                inp.setToolTip(
+                    self.tr(
+                        "Associa questa tipologia PaoloSoft a una tipologia camera esistente su TeamSystem PMS "
+                        "(utile per camere generiche come 'Doppia Matrimoniale', 'Doppia Uso Singolo', 'Tripla')."
+                    )
+                )
             elif col == "document_type":
                 inp = QComboBox()
                 inp.addItem("Preventivo / Quote (Q)", "Q")
@@ -225,6 +255,7 @@ class CrudDialog(QDialog):
             )
             if field_name in self.MULTILINE_FIELDS:
                 inp = QTextEdit()
+                inp.setAcceptRichText(False)
                 inp.setMinimumHeight(90 if field_name == "description" else 140)
                 inp.setPlainText(raw_val)
             else:
@@ -389,6 +420,17 @@ class CrudDialog(QDialog):
                 enum_cls = self._crud_hook.enum_fields.get(col) if self._crud_hook else None
                 if enum_cls is not None:
                     data[col] = enum_cls[inp.currentText()]
+                elif col == "pms_room_code":
+                    cur_txt = (inp.currentText() or "").strip()
+                    idx_match = inp.findText(cur_txt)
+                    if idx_match >= 0:
+                        raw_code = str(inp.itemData(idx_match) or "").strip().upper()
+                    else:
+                        if cur_txt.lower().startswith("automatico"):
+                            raw_code = ""
+                        else:
+                            raw_code = cur_txt.split("—", 1)[0].split(" ", 1)[0].strip().upper()
+                    data[col] = raw_code
                 elif col == "document_type":
                     data[col] = inp.currentData() or inp.currentText()
                 else:

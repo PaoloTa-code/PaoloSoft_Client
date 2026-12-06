@@ -126,6 +126,7 @@ class MeetingRoomDialog(QDialog):
             l_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             name_inp = QLineEdit()
             desc_inp = QTextEdit()
+            desc_inp.setAcceptRichText(False)
             desc_inp.setMinimumHeight(100)
             self.name_inputs[lang_code] = name_inp
             self.desc_inputs[lang_code] = desc_inp

@@ -83,6 +83,7 @@ class SettingsHousekeepingMixin:
         form.addRow(self.tr("Oggetto email:"), self.hk_email_subject_edit)
 
         self.hk_email_body_edit = QTextEdit()
+        self.hk_email_body_edit.setAcceptRichText(False)
         self.hk_email_body_edit.setMinimumHeight(130)
         form.addRow(self.tr("Modello testo email:"), self.hk_email_body_edit)
 
@@ -107,6 +108,7 @@ class SettingsHousekeepingMixin:
         wa_form.addRow(self.tr("Numero WhatsApp Governante:"), self.hk_whatsapp_recipient_edit)
 
         self.hk_whatsapp_body_edit = QTextEdit()
+        self.hk_whatsapp_body_edit.setAcceptRichText(False)
         self.hk_whatsapp_body_edit.setMaximumHeight(85)
         wa_form.addRow(self.tr("Messaggio accompagnamento PDF:"), self.hk_whatsapp_body_edit)
 

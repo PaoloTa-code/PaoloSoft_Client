@@ -226,6 +226,7 @@ class SettingsBreakfastMixin:
         template_layout.addWidget(tpl_desc)
 
         self.pms_breakfast_email_template_edit = QTextEdit()
+        self.pms_breakfast_email_template_edit.setAcceptRichText(False)
         self.pms_breakfast_email_template_edit.setMinimumHeight(120)
         self.pms_breakfast_email_template_edit.setStyleSheet(
             "padding: 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px;"
@@ -280,6 +281,7 @@ class SettingsBreakfastMixin:
         upd_layout.addWidget(upd_desc)
 
         self.pms_breakfast_update_email_template_edit = QTextEdit()
+        self.pms_breakfast_update_email_template_edit.setAcceptRichText(False)
         self.pms_breakfast_update_email_template_edit.setMinimumHeight(140)
         self.pms_breakfast_update_email_template_edit.setStyleSheet(
             "padding: 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px;"

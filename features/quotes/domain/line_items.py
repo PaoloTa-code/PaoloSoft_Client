@@ -513,6 +513,7 @@ class SectionLineItem(SupplementSectionTemplate):
         default_price (float): Importo o valore economico per predefinito prezzo (`default_price`).
         pricing_logic (PricingLogic): Parametro relativo a tariffazione logica di calcolo (`pricing_logic`).
         quantity (int): Parametro relativo a quantità (`quantity`).
+        is_modified (bool): Flag booleano che indica se la sezione è stata modificata manualmente rispetto al modello originale.
     """
 
     section_id: Optional[int]
@@ -523,6 +524,7 @@ class SectionLineItem(SupplementSectionTemplate):
     default_price: float = 0.0
     pricing_logic: PricingLogic = PricingLogic.PER_STAY
     quantity: int = 1
+    is_modified: bool = False
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `SectionLineItem`.

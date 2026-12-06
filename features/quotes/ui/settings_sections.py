@@ -100,9 +100,9 @@ def register_quote_settings_tabs(
             tr("Room Types"),
             RoomType,
             dict(
-                headers=["Order", "Name (IT)", "Name (EN)"],
-                columns=["sort_order", "name:IT", "name:EN"],
-                editable_columns=["sort_order", "name", "description"],
+                headers=["Order", "Name (IT)", "Name (EN)", "Tipologia PMS"],
+                columns=["sort_order", "name:IT", "name:EN", "pms_room_code"],
+                editable_columns=["sort_order", "pms_room_code", "name", "description"],
                 order_by_col="sort_order",
             ),
         ),

@@ -356,6 +356,7 @@ class EmailSendDialog(QDialog):
             body_lbl = QLabel(self.tr("<b>Testo Email:</b>"))
             layout.addWidget(body_lbl)
             self.body_edit = QTextEdit()
+            self.body_edit.setAcceptRichText(False)
             self.body_edit.setPlainText(self.initial_plain_body)
             self.body_edit.setStyleSheet(
                 "border: 1px solid #cbd5e1; border-radius: 6px; background-color: #ffffff; padding: 6px; font-size: 12px;"

@@ -132,6 +132,7 @@ def build_guest_info_group(tab) -> QGroupBox:
     tab._fallback_cout.setMaximumWidth(130)
 
     tab.guest_notes_edit = QTextEdit()
+    tab.guest_notes_edit.setAcceptRichText(False)
     tab.guest_notes_edit.setPlaceholderText(
         tab.tr("Optional: twin beds, crib, food allergies/intolerances, arrival time...")
     )
@@ -256,6 +257,7 @@ def build_conditions_and_payment_link_groups(tab) -> tuple[QGroupBox, QGroupBox]
     tab.rate_plan_combo = QComboBox()
     tab.payment_combo = QComboBox()
     tab.payment_text_edit = QTextEdit()
+    tab.payment_text_edit.setAcceptRichText(False)
     tab.payment_text_edit.setMinimumHeight(250)
     tab.payment_text_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     tab.payment_text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -482,6 +484,7 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
 
     tab.ending_combo = QComboBox()
     tab.ending_text_edit = QTextEdit()
+    tab.ending_text_edit.setAcceptRichText(False)
     tab.ending_text_edit.setMinimumHeight(250)
     tab.ending_text_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     tab.ending_text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -584,6 +587,13 @@ def build_preview_panel(tab) -> QWidget:
     tab.format_list_btn.clicked.connect(lambda: tab._exec_preview_command("insertUnorderedList"))
     tab.format_list_btn.setVisible(False)
     edit_toolbar_layout.addWidget(tab.format_list_btn)
+
+    tab.format_paste_btn = QPushButton(tab.tr("📋 Incolla"))
+    tab.format_paste_btn.setStyleSheet("height: 26px; padding: 0 8px;")
+    tab.format_paste_btn.setToolTip(tab.tr("Incolla testo dagli appunti (Ctrl+V)"))
+    tab.format_paste_btn.clicked.connect(lambda: tab._paste_clipboard_into_preview())
+    tab.format_paste_btn.setVisible(False)
+    edit_toolbar_layout.addWidget(tab.format_paste_btn)
 
     edit_toolbar_layout.addStretch()
 

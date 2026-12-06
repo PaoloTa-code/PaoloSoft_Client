@@ -12,15 +12,18 @@ from features.quotes.domain.value_objects import round_currency
 # Callback signature: (current_step: int, total_steps: int, status_message: str)
 from services.contracts.pms import (
     BasePmsClient,
+    DEFAULT_PMS_PAYMENT_METHODS,
     PMS_RESERVATION_STATUSES,
     PmsInsertionResult,
     PmsOptionExpirationBatchResult,
     PmsOptionExpirationItemResult,
+    PmsPaymentMethod,
     PmsProgressCallback,
     PmsReservationRequest,
     PmsRoomReservationItem,
     apply_option_release_statement_to_note,
     format_option_release_statement,
+    map_circuit_to_teamsystem,
 )
 
 DEFAULT_OPTION_EXPIRED_TEMPLATES: dict[str, dict[str, str]] = {
@@ -223,17 +226,18 @@ def build_pms_reservation_note(
 def validate_document_for_pms(doc: Document, is_group: bool = False) -> Optional[str]:
     """Verifica e valida documento per PMS TeamSystem (`validate_document_for_pms`) (del modulo Preventivi e Conferme).
 
+    Supporta sia prenotazioni Individuali sia prenotazioni di Gruppo (`is_group=True`).
+
     Args:
         doc (Document): Istanza del documento o del modello ORM associato.
         is_group (bool): Flag booleano di controllo per verifica gruppo (`is_group`).
 
     Returns:
-        Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
+        Optional[str]: Eventuale messaggio di errore di validazione, oppure `None` se valido.
     """
+    _ = is_group
     if doc.kind not in (DocumentKind.CONFIRMATION, DocumentKind.QUOTATION):
         return "L'inserimento nel PMS è disponibile esclusivamente per Preventivi e Conferme."
-    if is_group:
-        return "L'inserimento automatico nel PMS è abilitato solo per prenotazioni Individuali."
     if not doc.hash_id:
         doc_type_str = "Il Preventivo" if doc.kind == DocumentKind.QUOTATION else "La Conferma"
         return f"{doc_type_str} deve essere prima salvato con un codice identificativo ufficiale."
@@ -311,11 +315,13 @@ def build_pms_reservation_request_from_domain(
         raw_list_price = round_currency(room.calculate_total(doc.stay_period))
         room_it = ""
         room_en = ""
+        room_pms_code = ""
         if room.room_type_id and room.room_type_id in rt_map:
             rt_obj = rt_map[room.room_type_id]
             if hasattr(rt_obj, "get_localized"):
                 room_it = rt_obj.get_localized("name", "IT")
                 room_en = rt_obj.get_localized("name", "EN")
+            room_pms_code = str(getattr(rt_obj, "pms_room_code", "") or "").strip().upper()
         board_name = room.snapshot_board_name or ""
         if room.board_basis_id and room.board_basis_id in bb_map:
             bb_obj = bb_map[room.board_basis_id]
@@ -346,6 +352,7 @@ def build_pms_reservation_request_from_domain(
                 stay_note=room.stay_note or stay_note_template or "",
                 cleaning_note=room.cleaning_note or cleaning_note_template or "",
                 meal_note=room.meal_note or meal_note_template or "",
+                pms_room_code=room_pms_code,
             )
         )
 
@@ -443,6 +450,12 @@ def build_pms_reservation_request_from_domain(
         payment_link_url=payment_url,
         payment_verified_at=verified_at,
         payment_gateway_name=verified_gw,
+        is_group=bool(is_group),
+        group_name=(
+            f"{doc.guest_name.last_name.strip()} {doc.guest_name.first_name.strip()}".strip()
+            if is_group
+            else None
+        ),
     )
 
 

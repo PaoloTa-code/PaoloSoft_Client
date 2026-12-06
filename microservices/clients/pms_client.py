@@ -224,6 +224,29 @@ class HttpPmsClientAdapter(BasePmsClient):
             progress_cb=progress_cb,
         )
 
+    def fetch_active_payment_methods(
+        self,
+        *,
+        force_refresh: bool = False,
+        unattended: Optional[bool] = None,
+        allow_browser_refresh: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Recupera dal Server HTTP le modalità di pagamento attive del PMS (`fetch_active_payment_methods`) di `HttpPmsClientAdapter`.
+
+        Args:
+            force_refresh (bool): Se `True`, ignora la cache lato Server e forza la lettura live.
+            unattended (Optional[bool]): Se `True`, opera in modalità non presidiata senza browser interattivo.
+            allow_browser_refresh (bool): Se `False`, limita la chiamata al solo Layer 1 HTTP diretto.
+
+        Returns:
+            list[dict[str, Any]]: Elenco normalizzato di modalità di pagamento PMS (`id`, `name`, `payment_type_code`, `sign`).
+        """
+        return self._client.get_payment_methods(
+            force_refresh=force_refresh,
+            unattended=True if unattended is None else bool(unattended),
+            layer1_only=not bool(allow_browser_refresh),
+        )
+
     def get_capabilities(self) -> PmsCapabilities:
         """Recupera dal Server HTTP le capacità del provider PMS attivo (`get_capabilities`) di `HttpPmsClientAdapter`.
 
@@ -432,6 +455,7 @@ class PmsServiceClient(BaseServiceClient):
                             "stay_note": r.stay_note,
                             "cleaning_note": r.cleaning_note,
                             "meal_note": r.meal_note,
+                            "pms_room_code": str(getattr(r, "pms_room_code", "") or "").strip().upper(),
                         }
                         for r in request.rooms
                     ],
@@ -460,6 +484,10 @@ class PmsServiceClient(BaseServiceClient):
                         if operator_confirmed_fiscal_emission is not None
                         else bool(getattr(request, "operator_confirmed_fiscal_emission", False))
                     ),
+                    "is_group": bool(getattr(request, "is_group", False)),
+                    "group_name": getattr(request, "group_name", None),
+                    "deposit_payment_method": getattr(request, "deposit_payment_method", None),
+                    "deposit_payment_method_id": getattr(request, "deposit_payment_method_id", None),
                     "headless": headless,
                 },
                 progress_cb=progress_cb,
@@ -880,3 +908,72 @@ class PmsServiceClient(BaseServiceClient):
             error_message=res.get("error_message"),
             execution_time_sec=float(res.get("execution_time_sec") or 0.0),
         )
+
+    def fetch_resource_types(
+        self,
+        *,
+        live: bool = True,
+        unattended: bool = True,
+    ) -> dict[str, Any]:
+        """Recupera dal Server l'elenco delle tipologie camera PMS tramite `GET /api/v1/pms/resource-types` (`fetch_resource_types`).
+
+        Args:
+            live (bool): Se `True`, richiede l'interrogazione live di TeamSystem PMS con fallback automatico.
+            unattended (bool): Se `True`, evita aperture browser interattive su sfide 2FA/CAPTCHA.
+
+        Returns:
+            dict[str, Any]: Payload `{ok, source, items, warning}` restituito dal servizio PMS.
+        """
+        return self._http().get(
+            "/api/v1/pms/resource-types",
+            params={
+                "live": "true" if live else "false",
+                "unattended": "true" if unattended else "false",
+            },
+        )
+
+    def get_payment_methods(
+        self,
+        *,
+        force_refresh: bool = False,
+        unattended: bool = True,
+        layer1_only: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Recupera dal Server le modalità di pagamento attive del PMS tramite `GET /api/v1/pms/payment-methods` (`get_payment_methods`).
+
+        Args:
+            force_refresh (bool): Se `True`, ignora la cache in memoria lato Server.
+            unattended (bool): Se `True`, opera in modalità non presidiata.
+            layer1_only (bool): Se `True`, usa esclusivamente Layer 1 HTTP diretto senza avviare Chromium.
+
+        Returns:
+            list[dict[str, Any]]: Elenco di dizionari `{id, name, payment_type_code, sign}` oppure lista vuota su fallback.
+        """
+        try:
+            res = self._http().get(
+                "/api/v1/pms/payment-methods",
+                params={
+                    "force_refresh": "true" if force_refresh else "false",
+                    "unattended": "true" if unattended else "false",
+                    "layer1_only": "true" if layer1_only else "false",
+                },
+            )
+        except ServiceClientError:
+            return []
+        raw_methods = res.get("payment_methods") if isinstance(res, dict) else []
+        out: list[dict[str, Any]] = []
+        for it in (raw_methods or []):
+            if not isinstance(it, dict):
+                continue
+            name = str(it.get("name") or "").strip()
+            if not name:
+                continue
+            out.append(
+                {
+                    "id": str(it.get("id") or "").strip(),
+                    "name": name,
+                    "payment_type_code": str(it.get("payment_type_code") or "").strip().upper(),
+                    "sign": int(it.get("sign") if it.get("sign") is not None else 1),
+                }
+            )
+        return out

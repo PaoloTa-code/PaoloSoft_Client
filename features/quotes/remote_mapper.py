@@ -248,6 +248,7 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
                 "snapshot_title": sec.snapshot_title,
                 "snapshot_content": sec.snapshot_content,
                 "internal_name": sec.internal_name,
+                "is_modified": bool(getattr(sec, "is_modified", False)),
             }
             for sec in doc.sections
         ],
@@ -355,6 +356,7 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             snapshot_title=str(sec.get("snapshot_title") or ""),
             snapshot_content=str(sec.get("snapshot_content") or ""),
             internal_name=str(sec.get("internal_name") or ""),
+            is_modified=bool(sec.get("is_modified", False)),
         )
         for idx, sec in enumerate(payload.get("sections") or [])
     ]

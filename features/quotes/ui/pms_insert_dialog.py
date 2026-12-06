@@ -9,6 +9,7 @@ from typing import Any, Optional
 from PyQt6.QtCore import QDate, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QIcon
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -23,6 +24,8 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -30,12 +33,15 @@ from PyQt6.QtWidgets import (
 
 from api_sdk.client_config import is_http_thin_client
 from core.paths import resource_path
+from core.property_profile import get_property_profile
 from core.ui_ports import create_background_task
 from features.quotes.domain.pms import (
+    DEFAULT_PMS_PAYMENT_METHODS,
     PMS_RESERVATION_STATUSES,
     PmsInsertionResult,
     PmsReservationRequest,
     apply_option_release_statement_to_note,
+    map_circuit_to_teamsystem,
 )
 from core.service_ports import get_pms_service_client
 
@@ -95,8 +101,12 @@ class PmsInsertDialog(QDialog):
         self.already_inserted_notes = already_inserted_notes
         self.last_result: Optional[PmsInsertionResult] = None
         self._worker: Optional[Any] = None
+        self._payment_methods_worker: Optional[Any] = None
+        self._user_edited_payment_method: bool = False
+        self._pms_payment_methods_loaded_live: bool = False
         self._elapsed_seconds: int = 0
         self._room_note_edits: list[dict[str, QLineEdit]] = []
+        self._room_pms_code_combos: list[QComboBox] = []
         self._option_release_note_template: str = self._load_option_release_note_template()
 
         doc_type_label = (
@@ -108,14 +118,22 @@ class PmsInsertDialog(QDialog):
                 else self.tr("Conferma")
             )
         )
+        if getattr(self.request, "is_group", False):
+            doc_type_label = f"{doc_type_label} ({self.tr('Gruppo')})"
         self.setWindowTitle(
             self.tr("Inserimento {doc_type} in TeamSystem PMS - #{ref}").format(
                 doc_type=doc_type_label,
                 ref=self.request.document_hash,
             )
         )
-        self.setMinimumSize(640, 480)
-        self.resize(680, 540)
+        self.setMinimumSize(680, 480)
+        target_w, target_h = 920, 740
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            target_w = min(target_w, max(680, avail.width() - 60))
+            target_h = min(target_h, max(480, avail.height() - 60))
+        self.resize(target_w, target_h)
         self.setModal(True)
 
         self._elapsed_timer = QTimer(self)
@@ -162,6 +180,8 @@ class PmsInsertDialog(QDialog):
         self._build_progress_and_actions(root)
         if self.request.is_optioned:
             self._on_option_settings_changed()
+        elif self._run_async:
+            self._load_pms_payment_methods_async(force_refresh=False)
 
     def _build_header_row(self, root: QVBoxLayout) -> None:
         """Costruisce e restituisce intestazione riga (`_build_header_row`) di `PmsInsertDialog`.
@@ -290,12 +310,29 @@ class PmsInsertDialog(QDialog):
                 pax_parts.append(f"{r.children} Bamb.")
             if r.infants > 0:
                 pax_parts.append(f"{r.infants} Inf.")
+            pms_code_val = str(getattr(r, "pms_room_code", "") or "").strip().upper()
+            pms_map_badge = (
+                f" <span style='background-color: #ede9fe; color: #5b21b6; padding: 1px 5px; "
+                f"border-radius: 3px; font-weight: bold;'>→ PMS: {html.escape(pms_code_val)}</span>"
+                if pms_code_val
+                else ""
+            )
             rooms_html_lines.append(
-                f"• <b>Camera {idx}:</b> {qty_txt}{html.escape(r.room_name)} — "
+                f"• <b>Camera {idx}:</b> {qty_txt}{html.escape(r.room_name)}{pms_map_badge} — "
                 f"<i>{html.escape(r.rate_plan_name)}</i> — "
                 f"{html.escape(r.board_basis_name)} ({', '.join(pax_parts)}, "
                 f"{r.check_in.strftime('%d/%m/%Y')} → {r.check_out.strftime('%d/%m/%Y')}) "
                 f"— <b>€ {r.agreed_total_price:.2f}</b>"
+            )
+
+        group_badge_line = ""
+        if getattr(self.request, "is_group", False):
+            grp_lbl = (getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "").strip()
+            total_units = sum(max(1, r.quantity) for r in self.request.rooms)
+            group_badge_line = (
+                f"<span style='background-color: #f3e8ff; color: #6b21a8; padding: 1px 6px; "
+                f"border-radius: 4px; font-weight: bold;'>👥 PRENOTAZIONE DI GRUPPO: {html.escape(grp_lbl)} "
+                f"({total_units} camere)</span><br>"
             )
 
         payment_badge_line = ""
@@ -322,6 +359,7 @@ class PmsInsertDialog(QDialog):
 
         summary_html = (
             f"<div style='font-weight: normal; font-size: 12px; line-height: 1.38;'>"
+            f"{group_badge_line}"
             f"<b>Persona fisica (Prenotante):</b> {html.escape(self.request.pms_customer_full_name)} "
             f"&nbsp;&nbsp;|&nbsp;&nbsp; <b>Rif.:</b> #{html.escape(self.request.document_hash)} "
             f"&nbsp;&nbsp;|&nbsp;&nbsp; <b>Soggiorno:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
@@ -334,8 +372,75 @@ class PmsInsertDialog(QDialog):
         self.summary_lbl = QLabel(summary_html)
         self.summary_lbl.setWordWrap(True)
         self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
-        sum_layout.addWidget(self.summary_lbl)
+        self.summary_lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        self.summary_scroll = QScrollArea()
+        self.summary_scroll.setWidgetResizable(True)
+        self.summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.summary_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        self.summary_scroll.setWidget(self.summary_lbl)
+        summary_max_h = min(145, max(82, 54 + len(self.request.rooms) * 22))
+        self.summary_scroll.setMaximumHeight(summary_max_h)
+        self.summary_scroll.setMinimumHeight(min(summary_max_h, 76))
+        sum_layout.addWidget(self.summary_scroll)
         root.addWidget(summary_group)
+
+    @staticmethod
+    def _build_pms_code_combo(initial_code: str = "") -> QComboBox:
+        """Crea il selettore di mappatura tipologia camera PMS per una singola riga camera (`_build_pms_code_combo`).
+
+        Args:
+            initial_code (str): Codice tipologia PMS preimpostato dal catalogo (o vuoto per riconoscimento automatico).
+
+        Returns:
+            QComboBox: Combobox editabile con l'elenco delle tipologie PMS note.
+        """
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.setMinimumHeight(30)
+        combo.setMinimumWidth(145)
+        combo.setMaximumWidth(205)
+        combo.setStyleSheet(
+            "QComboBox { font-weight: normal; font-size: 11px; padding: 3px 6px; "
+            "border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; }"
+        )
+        combo.addItem("Auto", "")
+        profile = get_property_profile()
+        known_codes: set[str] = set()
+        for code, label in getattr(profile, "pms_room_code_labels", ()) or ():
+            c_up = str(code).strip().upper()
+            if c_up and c_up not in known_codes:
+                known_codes.add(c_up)
+                combo.addItem(f"{c_up} — {label}", c_up)
+        clean_init = str(initial_code or "").strip().upper()
+        if clean_init:
+            idx = combo.findData(clean_init)
+            if idx < 0:
+                combo.addItem(clean_init, clean_init)
+                idx = combo.findData(clean_init)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        else:
+            combo.setCurrentIndex(0)
+        return combo
+
+    @staticmethod
+    def _extract_pms_code_from_combo(combo: QComboBox) -> str:
+        """Estrae il codice PMS normalizzato dal combobox di mappatura camera (`_extract_pms_code_from_combo`).
+
+        Args:
+            combo (QComboBox): Selettore tipologia PMS della riga camera.
+
+        Returns:
+            str: Codice tipologia PMS maiuscolo (es. `'STD_MAT'`) oppure stringa vuota per modalità automatica.
+        """
+        cur_txt = (combo.currentText() or "").strip()
+        idx_match = combo.findText(cur_txt)
+        if idx_match >= 0:
+            return str(combo.itemData(idx_match) or "").strip().upper()
+        if not cur_txt or cur_txt.lower().startswith("auto"):
+            return ""
+        return cur_txt.split("—", 1)[0].split(" ", 1)[0].strip().upper()
 
     def _build_notes_group(self, root: QVBoxLayout) -> None:
         """Costruisce e restituisce note gruppo (`_build_notes_group`) di `PmsInsertDialog`.
@@ -343,16 +448,17 @@ class PmsInsertDialog(QDialog):
         Args:
             root (QVBoxLayout): Parametro relativo a radice (`root`).
         """
-        note_group = QGroupBox(self.tr("Note Prenotazione e Alloggi (modificabili)"))
+        note_group = QGroupBox(self.tr("Note Prenotazione, Mappatura PMS e Note Alloggi (modificabili)"))
         note_group.setStyleSheet("QGroupBox { font-weight: bold; }")
         note_layout = QVBoxLayout(note_group)
-        note_layout.setContentsMargins(10, 6, 10, 6)
-        note_layout.setSpacing(5)
+        note_layout.setContentsMargins(10, 6, 10, 8)
+        note_layout.setSpacing(6)
 
         self.note_edit = QTextEdit()
+        self.note_edit.setAcceptRichText(False)
         self.note_edit.setPlainText(self.request.reservation_note)
-        self.note_edit.setMinimumHeight(62)
-        self.note_edit.setMaximumHeight(86)
+        self.note_edit.setMinimumHeight(60)
+        self.note_edit.setMaximumHeight(82)
         self.note_edit.setStyleSheet("font-weight: normal; font-size: 12px;")
         note_layout.addWidget(self.note_edit)
 
@@ -360,42 +466,132 @@ class PmsInsertDialog(QDialog):
             bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
             for r in self.request.rooms
         )
+        has_multi_or_group = bool(
+            len(self.request.rooms) > 1
+            or sum(max(1, r.quantity) for r in self.request.rooms) > 1
+            or getattr(self.request, "is_group", False)
+            or any(str(getattr(r, "pms_room_code", "") or "").strip() for r in self.request.rooms)
+        )
+        expand_initially = bool(has_initial_rn or has_multi_or_group)
+
         self.room_notes_toggle_btn = QPushButton()
         self.room_notes_toggle_btn.setCheckable(True)
-        self.room_notes_toggle_btn.setChecked(has_initial_rn)
+        self.room_notes_toggle_btn.setChecked(expand_initially)
+        self.room_notes_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.room_notes_toggle_btn.setStyleSheet(
             "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; padding: 4px 8px; font-weight: 500; font-size: 11px; color: #334155; } "
+            "border-radius: 4px; padding: 6px 10px; font-weight: 500; font-size: 12px; color: #334155; } "
             "QPushButton:checked { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: bold; }"
         )
 
         self.room_notes_container = QFrame()
-        rn_vbox = QVBoxLayout(self.room_notes_container)
-        rn_vbox.setContentsMargins(2, 4, 2, 2)
-        rn_vbox.setSpacing(4)
+        self.room_notes_container.setStyleSheet(
+            "QFrame { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }"
+        )
+        rn_outer_vbox = QVBoxLayout(self.room_notes_container)
+        rn_outer_vbox.setContentsMargins(8, 6, 8, 6)
+        rn_outer_vbox.setSpacing(6)
+
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        lbl_cam_h = QLabel(self.tr("Camera / Q.tà"))
+        lbl_cam_h.setMinimumWidth(175)
+        lbl_cam_h.setMaximumWidth(210)
+        lbl_pms_h = QLabel(self.tr("Tipologia PMS"))
+        lbl_pms_h.setMinimumWidth(145)
+        lbl_pms_h.setMaximumWidth(205)
+        lbl_stay_h = QLabel(self.tr("Nota Soggiorno"))
+        lbl_clean_h = QLabel(self.tr("Nota Pulizia"))
+        lbl_meal_h = QLabel(self.tr("Nota Pasti"))
+        for h_lbl in (lbl_cam_h, lbl_pms_h, lbl_stay_h, lbl_clean_h, lbl_meal_h):
+            h_lbl.setStyleSheet(
+                "font-weight: bold; font-size: 11px; color: #475569; border: none; background: transparent;"
+            )
+        hdr_row.addWidget(lbl_cam_h)
+        hdr_row.addWidget(lbl_pms_h)
+        hdr_row.addWidget(lbl_stay_h, 1)
+        hdr_row.addWidget(lbl_clean_h, 1)
+        hdr_row.addWidget(lbl_meal_h, 1)
+        rn_outer_vbox.addLayout(hdr_row)
+
+        self.room_notes_scroll = QScrollArea()
+        self.room_notes_scroll.setWidgetResizable(True)
+        self.room_notes_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.room_notes_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        rows_holder = QWidget()
+        rows_holder.setStyleSheet("background: transparent;")
+        rn_vbox = QVBoxLayout(rows_holder)
+        rn_vbox.setContentsMargins(0, 2, 4, 2)
+        rn_vbox.setSpacing(6)
 
         self._room_note_edits = []
+        self._room_pms_code_combos = []
+        note_input_style = (
+            "QLineEdit { font-weight: normal; font-size: 12px; padding: 4px 8px; "
+            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #0f172a; } "
+            "QLineEdit:focus { border-color: #0284c7; background-color: #ffffff; }"
+        )
+
         for idx, r in enumerate(self.request.rooms, start=1):
             r_row = QHBoxLayout()
-            r_row.setSpacing(6)
-            r_lbl = QLabel(f"<b>Cam. {idx}</b> ({html.escape(r.room_name)}):")
-            r_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #334155;")
+            r_row.setSpacing(8)
+            qty_badge = f"<b>{r.quantity}x</b> " if r.quantity > 1 else ""
+            occ_txt = f"{r.adults} Ad."
+            if r.children > 0:
+                occ_txt += f", {r.children} B."
+            if r.infants > 0:
+                occ_txt += f", {r.infants} I."
+            r_lbl = QLabel(
+                f"<b>Cam. {idx}</b> — {qty_badge}{html.escape(r.room_name)} "
+                f"<span style='color:#64748b;'>({occ_txt})</span>"
+            )
+            r_lbl.setWordWrap(True)
+            r_lbl.setMinimumWidth(175)
+            r_lbl.setMaximumWidth(210)
+            r_lbl.setMinimumHeight(30)
+            r_lbl.setToolTip(f"{r.quantity}x {r.room_name} ({occ_txt})")
+            r_lbl.setStyleSheet(
+                "font-weight: normal; font-size: 11px; color: #1e293b; border: none; background: transparent;"
+            )
             r_row.addWidget(r_lbl)
+
+            pms_combo = self._build_pms_code_combo(str(getattr(r, "pms_room_code", "") or ""))
+            pms_combo.setToolTip(
+                self.tr(
+                    "Tipologia camera esistente su TeamSystem PMS da usare per '{room}'. "
+                    "Lascia 'Auto' per il riconoscimento automatico."
+                ).format(room=r.room_name)
+            )
+            r_row.addWidget(pms_combo)
+            self._room_pms_code_combos.append(pms_combo)
 
             s_edit = QLineEdit(r.stay_note)
             s_edit.setPlaceholderText(self.tr("Soggiorno (es. matrimoniale, culla)"))
+            s_edit.setToolTip(self.tr("Nota Soggiorno (CHECKIN) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
             c_edit = QLineEdit(r.cleaning_note)
-            c_edit.setPlaceholderText(self.tr("Pulizia (es. anallergica)"))
+            c_edit.setPlaceholderText(self.tr("Pulizia (es. 2 kit di cortesia)"))
+            c_edit.setToolTip(self.tr("Nota Pulizia (HOUSEKEEPING) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
             m_edit = QLineEdit(r.meal_note)
             m_edit.setPlaceholderText(self.tr("Pasti (es. celiachia)"))
+            m_edit.setToolTip(self.tr("Nota Pasti (RESTAURANT) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
             for ed in (s_edit, c_edit, m_edit):
-                ed.setStyleSheet("font-weight: normal; font-size: 11px;")
+                ed.setMinimumHeight(30)
+                ed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                ed.setStyleSheet(note_input_style)
                 ed.textChanged.connect(lambda _t: self._on_room_notes_edited())
                 r_row.addWidget(ed, 1)
             rn_vbox.addLayout(r_row)
             self._room_note_edits.append({"stay": s_edit, "cleaning": c_edit, "meal": m_edit})
 
-        self.room_notes_container.setVisible(has_initial_rn)
+        rn_vbox.addStretch()
+        self.room_notes_scroll.setWidget(rows_holder)
+        scroll_h = min(240, max(88, 16 + len(self.request.rooms) * 42))
+        self.room_notes_scroll.setMinimumHeight(scroll_h)
+        self.room_notes_scroll.setMaximumHeight(260)
+        rn_outer_vbox.addWidget(self.room_notes_scroll)
+
+        self.room_notes_container.setVisible(expand_initially)
         self.room_notes_toggle_btn.toggled.connect(self._on_toggle_room_notes)
         self._update_room_notes_toggle_text()
         note_layout.addWidget(self.room_notes_toggle_btn)
@@ -415,9 +611,13 @@ class PmsInsertDialog(QDialog):
         options_vbox.setSpacing(6)
 
         self.deposit_row_container = QWidget()
-        deposit_row = QHBoxLayout(self.deposit_row_container)
+        deposit_vbox = QVBoxLayout(self.deposit_row_container)
+        deposit_vbox.setContentsMargins(0, 0, 0, 0)
+        deposit_vbox.setSpacing(4)
+
+        deposit_row = QHBoxLayout()
         deposit_row.setContentsMargins(0, 0, 0, 0)
-        deposit_row.setSpacing(10)
+        deposit_row.setSpacing(8)
 
         verified_amount = float(self.request.payment_verified_amount or 0.0)
         manual_amount = float(getattr(self.request, "deposit_amount", 0.0) or 0.0)
@@ -458,12 +658,47 @@ class PmsInsertDialog(QDialog):
         self.deposit_amount_spin.setSingleStep(10.0)
         self.deposit_amount_spin.setSuffix(" €")
         self.deposit_amount_spin.setValue(initial_amount)
-        self.deposit_amount_spin.setMaximumWidth(125)
+        self.deposit_amount_spin.setMaximumWidth(115)
         self.deposit_amount_spin.setEnabled(initial_checked)
         self.deposit_amount_spin.setToolTip(
             self.tr("Importo della caparra confirmatoria da registrare sul conto della prenotazione.")
         )
         self.deposit_amount_spin.valueChanged.connect(lambda _v: self._update_estimated_steps())
+
+        self.deposit_payment_method_lbl = QLabel(self.tr("Modalità:"))
+        self.deposit_payment_method_lbl.setStyleSheet("color: #334155; font-weight: normal;")
+        self.deposit_payment_method_combo = QComboBox()
+        self.deposit_payment_method_combo.setMinimumWidth(145)
+        self.deposit_payment_method_combo.setMaximumWidth(215)
+        self.deposit_payment_method_combo.setEnabled(initial_checked)
+        self.deposit_payment_method_combo.setStyleSheet("font-weight: normal; font-size: 12px;")
+        self.deposit_payment_method_combo.setToolTip(
+            self.tr(
+                "Modalità di pagamento PMS da applicare alla caparra confirmatoria.\n"
+                "Se la verifica Teya è assente o fallita, seleziona manualmente il metodo utilizzato dall'ospite "
+                "(es. Mastercard, Visa, Bonifico, Contanti, Bancomat)."
+            )
+        )
+        self.deposit_payment_method_combo.currentIndexChanged.connect(
+            self._on_deposit_payment_method_changed
+        )
+
+        self.refresh_payment_methods_btn = QPushButton("↻")
+        self.refresh_payment_methods_btn.setFixedWidth(28)
+        self.refresh_payment_methods_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_payment_methods_btn.setEnabled(initial_checked)
+        self.refresh_payment_methods_btn.setToolTip(
+            self.tr("Aggiorna le modalità di pagamento attive dal PMS tramite Layer 1 API")
+        )
+        self.refresh_payment_methods_btn.setStyleSheet(
+            "QPushButton { padding: 3px; font-weight: bold; border: 1px solid #cbd5e1; "
+            "border-radius: 4px; background-color: #f8fafc; color: #334155; } "
+            "QPushButton:hover { background-color: #e2e8f0; } "
+            "QPushButton:disabled { color: #94a3b8; background-color: #f1f5f9; }"
+        )
+        self.refresh_payment_methods_btn.clicked.connect(
+            lambda _checked=False: self.refresh_pms_payment_methods()
+        )
 
         self.auto_emit_deposit_cb = QCheckBox(
             self.tr("Emetti documento automaticamente (conferma fiscale)")
@@ -484,6 +719,11 @@ class PmsInsertDialog(QDialog):
         self.auto_emit_deposit_cb.setEnabled(initial_checked)
         self.auto_emit_deposit_cb.setStyleSheet("color: #9a3412; font-weight: normal;")
 
+        self.deposit_payment_source_lbl = QLabel()
+        self.deposit_payment_source_lbl.setStyleSheet("color: #64748b; font-size: 11px; font-weight: normal;")
+
+        self._populate_payment_methods_combo([], is_live=False)
+
         def _on_register_deposit_toggled(checked: bool) -> None:
             """Gestisce l'evento o il callback relativo a registrazione caparra toggled (`_on_register_deposit_toggled`) di `PmsInsertDialog`.
 
@@ -499,14 +739,30 @@ class PmsInsertDialog(QDialog):
                 if checked and self.deposit_amount_spin.value() <= 0.0:
                     self.deposit_amount_spin.setFocus()
                     self.deposit_amount_spin.selectAll()
+            if hasattr(self, "deposit_payment_method_combo"):
+                self.deposit_payment_method_combo.setEnabled(checked)
+            if hasattr(self, "refresh_payment_methods_btn"):
+                self.refresh_payment_methods_btn.setEnabled(checked)
             self._update_estimated_steps()
 
         self.register_deposit_cb.toggled.connect(_on_register_deposit_toggled)
         deposit_row.addWidget(self.register_deposit_cb)
         deposit_row.addWidget(self.deposit_amount_lbl)
         deposit_row.addWidget(self.deposit_amount_spin)
-        deposit_row.addWidget(self.auto_emit_deposit_cb)
+        deposit_row.addWidget(self.deposit_payment_method_lbl)
+        deposit_row.addWidget(self.deposit_payment_method_combo)
+        deposit_row.addWidget(self.refresh_payment_methods_btn)
         deposit_row.addStretch()
+
+        deposit_meta_row = QHBoxLayout()
+        deposit_meta_row.setContentsMargins(0, 0, 0, 0)
+        deposit_meta_row.setSpacing(10)
+        deposit_meta_row.addWidget(self.auto_emit_deposit_cb)
+        deposit_meta_row.addWidget(self.deposit_payment_source_lbl)
+        deposit_meta_row.addStretch()
+
+        deposit_vbox.addLayout(deposit_row)
+        deposit_vbox.addLayout(deposit_meta_row)
         self.deposit_row_container.setVisible(not bool(self.request.is_optioned))
         options_vbox.addWidget(self.deposit_row_container)
 
@@ -529,6 +785,28 @@ class PmsInsertDialog(QDialog):
         flags_row.addWidget(self.show_browser_cb)
         flags_row.addStretch()
         options_vbox.addLayout(flags_row)
+
+        self.group_row_container = QWidget()
+        grp_row = QHBoxLayout(self.group_row_container)
+        grp_row.setContentsMargins(0, 0, 0, 0)
+        grp_row.setSpacing(8)
+        self.is_group_cb = QCheckBox(self.tr("Prenotazione di Gruppo (isGroup su TeamSystem)"))
+        self.is_group_cb.setChecked(bool(getattr(self.request, "is_group", False)))
+        self.is_group_cb.setStyleSheet("color: #6b21a8; font-weight: bold;")
+        grp_row.addWidget(self.is_group_cb)
+        grp_name_lbl = QLabel(self.tr("Nome Gruppo:"))
+        grp_name_lbl.setStyleSheet("font-weight: normal; color: #334155;")
+        grp_row.addWidget(grp_name_lbl)
+        self.group_name_edit = QLineEdit(
+            str(getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "")
+        )
+        self.group_name_edit.setPlaceholderText(self.tr("Denominazione gruppo su TeamSystem PMS"))
+        self.group_name_edit.setMinimumHeight(26)
+        self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
+        self.is_group_cb.toggled.connect(self.group_name_edit.setEnabled)
+        grp_row.addWidget(self.group_name_edit, 1)
+        self.group_row_container.setVisible(bool(getattr(self.request, "is_group", False)))
+        options_vbox.addWidget(self.group_row_container)
 
         self.opt_dt_container = QWidget()
         dt_row = QHBoxLayout(self.opt_dt_container)
@@ -655,6 +933,12 @@ class PmsInsertDialog(QDialog):
         """
         if hasattr(self, "room_notes_container"):
             self.room_notes_container.setVisible(checked)
+            if checked:
+                screen = QApplication.primaryScreen()
+                max_h = (screen.availableGeometry().height() - 60) if screen is not None else 820
+                desired_h = min(max_h, max(self.height(), 740))
+                if desired_h > self.height():
+                    self.resize(self.width(), desired_h)
         self._update_room_notes_toggle_text()
 
     def _on_room_notes_edited(self) -> None:
@@ -782,6 +1066,12 @@ class PmsInsertDialog(QDialog):
         dep_spin = getattr(self, "deposit_amount_spin", None)
         if dep_spin is not None:
             dep_spin.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+        dep_pm_combo = getattr(self, "deposit_payment_method_combo", None)
+        if dep_pm_combo is not None:
+            dep_pm_combo.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+        dep_pm_refresh = getattr(self, "refresh_payment_methods_btn", None)
+        if dep_pm_refresh is not None:
+            dep_pm_refresh.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         if auto_emit_cb is not None:
             auto_emit_cb.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
@@ -818,6 +1108,322 @@ class PmsInsertDialog(QDialog):
                 self.note_edit.setPlainText(updated_note)
 
         self._update_estimated_steps()
+
+    @staticmethod
+    def _infer_payment_method_hint_from_note(note_text: str) -> Optional[str]:
+        """Deduce un eventuale suggerimento di modalità di pagamento PMS dalle note prenotazione (`_infer_payment_method_hint_from_note`).
+
+        Args:
+            note_text (str): Testo delle note prenotazione.
+
+        Returns:
+            Optional[str]: Nome modalità suggerita oppure `None` se nessun indizio chiaro è presente.
+        """
+        low = (note_text or "").lower()
+        if not low:
+            return None
+        if any(kw in low for kw in ("bonifico", "bank transfer", "iban", "sepa")):
+            return "Bonifico Bancario"
+        if any(kw in low for kw in ("contanti", "cash")):
+            return "Contanti"
+        if any(kw in low for kw in ("assegno", "cheque")):
+            return "Assegno"
+        if "american express" in low or "amex" in low:
+            return "Amexo"
+        if "visa" in low:
+            return "Visa"
+        if any(kw in low for kw in ("bancomat", "maestro", "v-pay", "vpay")):
+            return "Bancomat"
+        if "mastercard" in low:
+            return "Mastercard"
+        return None
+
+    def _on_deposit_payment_method_changed(self, _index: int) -> None:
+        """Registra la scelta manuale della modalità di pagamento da parte dell'operatore (`_on_deposit_payment_method_changed`).
+
+        Args:
+            _index (int): Indice selezionato nella `QComboBox`.
+        """
+        self._user_edited_payment_method = True
+        self._update_payment_source_hint()
+
+    def _update_payment_source_hint(self) -> None:
+        """Aggiorna l'etichetta informativa sulla provenienza della modalità di pagamento caparra (`_update_payment_source_hint`)."""
+        lbl = getattr(self, "deposit_payment_source_lbl", None)
+        if lbl is None:
+            return
+        live_tag = self.tr(" (elenco PMS live)") if self._pms_payment_methods_loaded_live else ""
+        if self.request.payment_card_circuit:
+            if self._user_edited_payment_method:
+                sel_name, _sel_id = self.selected_deposit_payment_method()
+                lbl.setText(
+                    self.tr("Modalità manuale: {method}{live}").format(
+                        method=sel_name or "-",
+                        live=live_tag,
+                    )
+                )
+                lbl.setStyleSheet("color: #0369a1; font-size: 11px; font-weight: normal;")
+            else:
+                lbl.setText(
+                    self.tr("✓ Circuito da verifica gateway: {circuit}{live}").format(
+                        circuit=self.request.payment_card_circuit,
+                        live=live_tag,
+                    )
+                )
+                lbl.setStyleSheet("color: #15803d; font-size: 11px; font-weight: normal;")
+        else:
+            lbl.setText(
+                self.tr("Seleziona la modalità PMS utilizzata dall'ospite{live}").format(live=live_tag)
+            )
+            lbl.setStyleSheet("color: #b45309; font-size: 11px; font-weight: normal;")
+
+    def _select_combo_method(self, target_id: Optional[str], target_name: Optional[str]) -> bool:
+        """Seleziona nella combo la modalità corrispondente per ID, nome esatto o famiglia (`_select_combo_method`).
+
+        Args:
+            target_id (Optional[str]): Eventuale `paymentActiveId` PMS.
+            target_name (Optional[str]): Eventuale nome modalità PMS.
+
+        Returns:
+            bool: `True` se è stata trovata e selezionata una voce compatibile, `False` altrimenti.
+        """
+        combo = getattr(self, "deposit_payment_method_combo", None)
+        if combo is None or combo.count() == 0:
+            return False
+        clean_id = str(target_id or "").strip()
+        clean_name = str(target_name or "").strip()
+        if clean_id:
+            for idx in range(combo.count()):
+                data = combo.itemData(idx) or {}
+                if isinstance(data, dict) and str(data.get("id") or "").strip() == clean_id:
+                    combo.setCurrentIndex(idx)
+                    return True
+        if clean_name:
+            low = clean_name.lower()
+            for idx in range(combo.count()):
+                data = combo.itemData(idx) or {}
+                item_name = str(data.get("name") or combo.itemText(idx) or "").strip().lower()
+                if item_name == low:
+                    combo.setCurrentIndex(idx)
+                    return True
+            if len(low) >= 4:
+                for idx in range(combo.count()):
+                    data = combo.itemData(idx) or {}
+                    item_name = str(data.get("name") or combo.itemText(idx) or "").strip().lower()
+                    if low in item_name or (len(item_name) >= 4 and item_name in low):
+                        combo.setCurrentIndex(idx)
+                        return True
+            family_stems = (
+                ("bonifico", "BANK_TRANSFER"),
+                ("contant", "CASH"),
+                ("assegn", "CHECK"),
+                ("amex", "AMEX"),
+                ("master", "MASTERCARD"),
+                ("visa", "VISA"),
+                ("bancomat", "DEBIT_CARD"),
+                ("carta di credito", "CREDIT_CARD"),
+            )
+            for stem, pt_code in family_stems:
+                if stem in low:
+                    for idx in range(combo.count()):
+                        data = combo.itemData(idx) or {}
+                        item_name = str(data.get("name") or combo.itemText(idx) or "").strip().lower()
+                        item_code = str(data.get("payment_type_code") or "").strip().upper()
+                        if item_code == pt_code or stem in item_name:
+                            combo.setCurrentIndex(idx)
+                            return True
+        return False
+
+    def _populate_payment_methods_combo(
+        self,
+        methods: list[dict[str, Any]],
+        *,
+        is_live: bool = False,
+    ) -> None:
+        """Popola la `QComboBox` delle modalità di pagamento PMS preservando la scelta utente (`_populate_payment_methods_combo`).
+
+        Args:
+            methods (list[dict[str, Any]]): Elenco di dizionari `{id, name, payment_type_code}` dal PMS.
+            is_live (bool): `True` se l'elenco proviene dalla query Layer 1 `PaymentActives`.
+        """
+        combo = getattr(self, "deposit_payment_method_combo", None)
+        if combo is None:
+            return
+        prev_name, prev_id = self.selected_deposit_payment_method() if combo.count() > 0 else (None, None)
+
+        normalized_items: list[dict[str, str]] = []
+        seen_names: set[str] = set()
+        for raw in (methods or []):
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("name") or "").strip()
+            if not name:
+                continue
+            key = name.casefold()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+            normalized_items.append(
+                {
+                    "id": str(raw.get("id") or "").strip(),
+                    "name": name,
+                    "payment_type_code": str(raw.get("payment_type_code") or "").strip().upper(),
+                }
+            )
+        if not normalized_items:
+            normalized_items = [
+                {"id": "", "name": name, "payment_type_code": ""}
+                for name in DEFAULT_PMS_PAYMENT_METHODS
+            ]
+            is_live = False
+
+        req_method = str(getattr(self.request, "deposit_payment_method", None) or "").strip()
+        req_method_id = str(getattr(self.request, "deposit_payment_method_id", None) or "").strip()
+        if req_method and req_method.casefold() not in {it["name"].casefold() for it in normalized_items}:
+            normalized_items.append(
+                {"id": req_method_id, "name": req_method, "payment_type_code": ""}
+            )
+
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            for item in normalized_items:
+                combo.addItem(item["name"], item)
+
+            selected = False
+            if self._user_edited_payment_method and (prev_id or prev_name):
+                selected = self._select_combo_method(prev_id, prev_name)
+            if not selected and (req_method_id or req_method):
+                selected = self._select_combo_method(req_method_id, req_method)
+            if not selected and self.request.payment_card_circuit:
+                mapped = map_circuit_to_teamsystem(self.request.payment_card_circuit)
+                selected = self._select_combo_method(None, mapped)
+            if not selected:
+                note_hint = self._infer_payment_method_hint_from_note(self.request.reservation_note)
+                if note_hint:
+                    selected = self._select_combo_method(None, note_hint)
+            if not selected:
+                selected = (
+                    self._select_combo_method(None, "Mastercard")
+                    or self._select_combo_method(None, "Carta di Credito")
+                )
+            if not selected and combo.count() > 0:
+                combo.setCurrentIndex(0)
+        finally:
+            combo.blockSignals(False)
+
+        self._pms_payment_methods_loaded_live = bool(is_live)
+        self._update_payment_source_hint()
+
+    def selected_deposit_payment_method(self) -> tuple[Optional[str], Optional[str]]:
+        """Restituisce nome e ID della modalità di pagamento PMS attualmente selezionata (`selected_deposit_payment_method`).
+
+        Returns:
+            tuple[Optional[str], Optional[str]]: Coppia `(deposit_payment_method, deposit_payment_method_id)`.
+        """
+        combo = getattr(self, "deposit_payment_method_combo", None)
+        if combo is None or combo.count() == 0:
+            return (
+                getattr(self.request, "deposit_payment_method", None),
+                getattr(self.request, "deposit_payment_method_id", None),
+            )
+        idx = combo.currentIndex()
+        data = combo.itemData(idx) if idx >= 0 else None
+        if isinstance(data, dict):
+            name = str(data.get("name") or combo.currentText() or "").strip() or None
+            pa_id = str(data.get("id") or "").strip() or None
+            return name, pa_id
+        text = str(combo.currentText() or "").strip() or None
+        return text, None
+
+    def _fetch_payment_methods_sync(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
+        """Interroga il servizio PMS in modalità Layer 1 pura per ottenere le modalità di pagamento attive (`_fetch_payment_methods_sync`).
+
+        Args:
+            force_refresh (bool): Se `True`, ignora eventuali cache lato Server/client.
+
+        Returns:
+            list[dict[str, Any]]: Elenco modalità di pagamento PMS oppure lista vuota in caso di fallback.
+        """
+        try:
+            if hasattr(self.pms_service, "get_payment_methods"):
+                return list(
+                    self.pms_service.get_payment_methods(
+                        force_refresh=force_refresh,
+                        unattended=True,
+                        layer1_only=True,
+                    )
+                    or []
+                )
+            if hasattr(self.pms_service, "get_active_payment_methods"):
+                return list(
+                    self.pms_service.get_active_payment_methods(
+                        force_refresh=force_refresh,
+                        allow_browser_refresh=False,
+                    )
+                    or []
+                )
+            if hasattr(self.pms_service, "as_pms_client"):
+                client = self.pms_service.as_pms_client(headless_override=True)
+                fetch_fn = getattr(client, "fetch_active_payment_methods", None)
+                if callable(fetch_fn):
+                    return list(
+                        fetch_fn(
+                            force_refresh=force_refresh,
+                            unattended=True,
+                            allow_browser_refresh=False,
+                        )
+                        or []
+                    )
+        except Exception:
+            return []
+        return []
+
+    def _on_payment_methods_loaded(self, methods: Any) -> None:
+        """Applica le modalità di pagamento PMS caricate in background nella `QComboBox` (`_on_payment_methods_loaded`).
+
+        Args:
+            methods (Any): Lista di modalità restituita dal worker di caricamento Layer 1.
+        """
+        self._payment_methods_worker = None
+        btn = getattr(self, "refresh_payment_methods_btn", None)
+        if btn is not None:
+            is_opt = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
+            reg_dep_cb = getattr(self, "register_deposit_cb", None)
+            btn.setEnabled(bool((not self.is_running()) and (not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+            btn.setText("↻")
+        if isinstance(methods, list) and methods:
+            self._populate_payment_methods_combo(methods, is_live=True)
+
+    def _load_pms_payment_methods_async(self, *, force_refresh: bool = False) -> None:
+        """Avvia il caricamento asincrono Layer 1 delle modalità di pagamento PMS (`_load_pms_payment_methods_async`).
+
+        Args:
+            force_refresh (bool): Se `True`, richiede l'aggiornamento live bypassando la cache.
+        """
+        if self._payment_methods_worker is not None and self._payment_methods_worker.isRunning():
+            return
+        btn = getattr(self, "refresh_payment_methods_btn", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText("…")
+        worker = create_background_task(
+            lambda: self._fetch_payment_methods_sync(force_refresh=force_refresh),
+            error_fallback=lambda _exc: [],
+            parent=self,
+        )
+        worker.result_ready.connect(self._on_payment_methods_loaded)
+        worker.finished.connect(worker.deleteLater)
+        self._payment_methods_worker = worker
+        worker.start()
+
+    def refresh_pms_payment_methods(self) -> None:
+        """Ricarica esplicitamente l'elenco delle modalità di pagamento attive dal PMS via Layer 1 (`refresh_pms_payment_methods`)."""
+        if not self._run_async:
+            methods = self._fetch_payment_methods_sync(force_refresh=True)
+            self._on_payment_methods_loaded(methods)
+            return
+        self._load_pms_payment_methods_async(force_refresh=True)
 
     def _set_progress_bar_color(self, hex_color: str) -> None:
         """Imposta e aggiorna avanzamento barra colore (`_set_progress_bar_color`) di `PmsInsertDialog`.
@@ -892,6 +1498,10 @@ class PmsInsertDialog(QDialog):
                 ),
             )
             return
+        selected_dep_method: Optional[str] = None
+        selected_dep_method_id: Optional[str] = None
+        if reg_dep:
+            selected_dep_method, selected_dep_method_id = self.selected_deposit_payment_method()
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         raw_auto_emit = (
             auto_emit_cb.isChecked()
@@ -904,15 +1514,16 @@ class PmsInsertDialog(QDialog):
         auto_emit = bool(reg_dep and raw_auto_emit)
         if auto_emit:
             eff_amount = float(manual_deposit_amount or self.request.payment_verified_amount or 0.0)
+            method_part = f", {selected_dep_method}" if selected_dep_method else ""
             confirm_fiscal = QMessageBox.question(
                 self,
                 self.tr("Conferma Emissione Fiscale Caparra"),
                 self.tr(
                     "Hai attivato l'emissione automatica immediata del documento di caparra "
-                    "(€ {amount:.2f}) sul PMS.\n\n"
+                    "(€ {amount:.2f}{method}) sul PMS.\n\n"
                     "Confermi di voler emettere automaticamente il documento fiscale/contabile "
                     "senza revisione manuale in modalità assistita?"
-                ).format(amount=eff_amount),
+                ).format(amount=eff_amount, method=method_part),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -947,15 +1558,33 @@ class PmsInsertDialog(QDialog):
             )
 
         updated_rooms = []
-        for r, edits in zip(self.request.rooms, self._room_note_edits):
+        combos = getattr(self, "_room_pms_code_combos", [])
+        for idx, (r, edits) in enumerate(zip(self.request.rooms, self._room_note_edits)):
+            selected_pms_code = (
+                self._extract_pms_code_from_combo(combos[idx])
+                if idx < len(combos)
+                else str(getattr(r, "pms_room_code", "") or "").strip().upper()
+            )
             updated_rooms.append(
                 replace(
                     r,
                     stay_note=edits["stay"].text().strip(),
                     cleaning_note=edits["cleaning"].text().strip(),
                     meal_note=edits["meal"].text().strip(),
+                    pms_room_code=selected_pms_code,
                 )
             )
+
+        is_grp = (
+            self.is_group_cb.isChecked()
+            if hasattr(self, "is_group_cb")
+            else bool(getattr(self.request, "is_group", False))
+        )
+        grp_name = (
+            (self.group_name_edit.text().strip() or self.request.pms_customer_full_name)
+            if (is_grp and hasattr(self, "group_name_edit"))
+            else (getattr(self.request, "group_name", None) if is_grp else None)
+        )
 
         active_request = replace(
             self.request,
@@ -968,7 +1597,11 @@ class PmsInsertDialog(QDialog):
             option_expiration_time=opt_time,
             register_deposit=reg_dep,
             deposit_amount=manual_deposit_amount,
+            deposit_payment_method=selected_dep_method,
+            deposit_payment_method_id=selected_dep_method_id,
             convert_existing_option=conv_opt,
+            is_group=is_grp,
+            group_name=grp_name,
         )
         self._active_request = active_request
         headless_mode = not self.show_browser_cb.isChecked()
@@ -981,8 +1614,21 @@ class PmsInsertDialog(QDialog):
             edits["stay"].setReadOnly(True)
             edits["cleaning"].setReadOnly(True)
             edits["meal"].setReadOnly(True)
+        for pms_cb in getattr(self, "_room_pms_code_combos", ()):
+            pms_cb.setEnabled(False)
+        if hasattr(self, "is_group_cb"):
+            self.is_group_cb.setEnabled(False)
+        if hasattr(self, "group_name_edit"):
+            self.group_name_edit.setEnabled(False)
         self.show_browser_cb.setEnabled(False)
-        for attr_name in ("auto_emit_deposit_cb", "register_deposit_cb", "convert_option_cb", "deposit_amount_spin"):
+        for attr_name in (
+            "auto_emit_deposit_cb",
+            "register_deposit_cb",
+            "convert_option_cb",
+            "deposit_amount_spin",
+            "deposit_payment_method_combo",
+            "refresh_payment_methods_btn",
+        ):
             w = getattr(self, attr_name, None)
             if w is not None:
                 w.setEnabled(False)
@@ -1119,6 +1765,12 @@ class PmsInsertDialog(QDialog):
             edits["stay"].setReadOnly(False)
             edits["cleaning"].setReadOnly(False)
             edits["meal"].setReadOnly(False)
+        for pms_cb in getattr(self, "_room_pms_code_combos", ()):
+            pms_cb.setEnabled(True)
+        if hasattr(self, "is_group_cb"):
+            self.is_group_cb.setEnabled(True)
+            if hasattr(self, "group_name_edit"):
+                self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
         self.show_browser_cb.setEnabled(True)
         is_opt_now = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
         reg_dep_cb = getattr(self, "register_deposit_cb", None)
@@ -1127,6 +1779,12 @@ class PmsInsertDialog(QDialog):
         dep_spin = getattr(self, "deposit_amount_spin", None)
         if dep_spin is not None:
             dep_spin.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+        dep_pm_combo = getattr(self, "deposit_payment_method_combo", None)
+        if dep_pm_combo is not None:
+            dep_pm_combo.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+        dep_pm_refresh = getattr(self, "refresh_payment_methods_btn", None)
+        if dep_pm_refresh is not None:
+            dep_pm_refresh.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         if auto_emit_cb is not None:
             auto_emit_cb.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
@@ -1201,6 +1859,19 @@ class PmsInsertDialog(QDialog):
                 result.message,
             )
 
+    def _stop_payment_methods_worker(self) -> None:
+        """Arresto pulito di un eventuale caricamento in background delle modalità di pagamento (`_stop_payment_methods_worker`)."""
+        worker = getattr(self, "_payment_methods_worker", None)
+        if worker is not None:
+            try:
+                worker.result_ready.disconnect(self._on_payment_methods_loaded)
+            except Exception:
+                pass
+            if worker.isRunning():
+                worker.quit()
+                worker.wait(1000)
+            self._payment_methods_worker = None
+
     def reject(self) -> None:
         """Esegue l'operazione di rifiuto (`reject`) di `PmsInsertDialog`."""
         if self.is_running():
@@ -1213,6 +1884,7 @@ class PmsInsertDialog(QDialog):
                 ),
             )
             return
+        self._stop_payment_methods_worker()
         super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -1225,4 +1897,5 @@ class PmsInsertDialog(QDialog):
             event.ignore()
             self.reject()
             return
+        self._stop_payment_methods_worker()
         super().closeEvent(event)
