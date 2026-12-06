@@ -403,7 +403,8 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
     )
     dlg = CheckinDesktopDialog(client=reg.checkin)
     try:
-        # 1. Mentre lo slot 1 è PROCESSING: form bloccato, barra visibile, pulsanti disabilitati, polling attivo!
+        # 1. Mentre lo slot 1 è PROCESSING: form dello slot bloccato, barra visibile, polling attivo,
+        # MA Invia a TeamSystem e Aggiungi Ospite NON vengono bloccati dall'OCR!
         ed = dlg._guest_editors[1]
         assert ed.is_processing() is True
         assert ed._form_content.isEnabled() is False
@@ -411,8 +412,8 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         assert ed.ocr_progress_frame.isHidden() is False
         assert ed.ocr_progress_bar.value() == 45
         assert dlg.btn_save_slot.isEnabled() is False
-        assert dlg.btn_submit_pms.isEnabled() is False
-        assert dlg.btn_add_slot.isEnabled() is False
+        assert dlg.btn_submit_pms.isEnabled() is True
+        assert dlg.btn_add_slot.isEnabled() is True
         assert dlg._ocr_poll_timer.isActive() is True
         assert dlg._save_current_guest_slot() is False
 
@@ -852,6 +853,134 @@ def test_checkin_desktop_auth_form_viewer_and_mobile_pms_toggle() -> None:
         dlg.close()
 
 
+def test_checkin_desktop_partial_submit_preserves_doc_id_and_shows_422_field_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica invio parziale (1/2 ospiti compilati senza AttributeError), preservazione `document_id` con fallback doc types e visualizzazione dettagli errori HTTP 422 (`test_checkin_desktop_partial_submit_preserves_doc_id_and_shows_422_field_errors`)."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    _ensure_qapp()
+    question_calls: list[str] = []
+    critical_calls: list[str] = []
+    patched_payloads: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda _p, _t, txt, *_a, **_k: (question_calls.append(str(txt)), QMessageBox.StandardButton.Yes)[1],
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        lambda _p, _t, txt, *_a, **_k: (critical_calls.append(str(txt)), QMessageBox.StandardButton.Ok)[1],
+    )
+
+    sess_006 = {
+        "id": "sess-006",
+        "room_number": "006",
+        "room_type_label": "DOUBLE",
+        "arrival_date": "2026-12-04",
+        "departure_date": "2026-12-06",
+        "main_guest_name": "MULLER HANS",
+        "status": "QUEUED_FOR_PC",
+        "guarantee_media": [],
+        "active_media_count": 0,
+        "active_media_bytes": 0,
+        "guests": [
+            {
+                "id": "g-1",
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {
+                    "guest_type": "SINGLE_GUEST",
+                    "last_name": "MULLER",
+                    "first_name": "HANS",
+                    "gender": "MALE",
+                    "birth_date": "1985-04-12",
+                    "birth_address": {"country_id": "c-de", "country_iso": "DE", "country_name": "Germania"},
+                    "residence_address": {"country_id": "c-de", "country_iso": "DE", "country_name": "Germania"},
+                    "citizenship_country_id": "c-de",
+                    "citizenship_iso": "DE",
+                    "citizenship_name": "Germania",
+                    "document": {
+                        "document_id": "d-pas",
+                        "document_ps_code": "PASOR",
+                        "document_label": "Passaporto",
+                        "number": "C01X00T47",
+                        "expiration_date": "2031-04-12",
+                        "issue_country_id": "c-de",
+                        "issue_country_iso": "DE",
+                        "issue_country_name": "Germania",
+                    },
+                },
+                "media": [],
+            },
+            {
+                "id": "g-2",
+                "slot_index": 2,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "PENDING",
+                "data": {},
+                "media": [],
+            },
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Simula lookup vuoti + patch slot + HTTP 422 con elenco `errors` dettagliato (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta JSON simulata del Server.
+        """
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            # Cataloghi vuoti per verificare che _FALLBACK_DOC_TYPES non cancelli document_id='d-pas'
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "items": [sess_006]})
+        if p == "/api/v1/checkin/sessions/sess-006" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "session": sess_006})
+        if p.startswith("/api/v1/checkin/sessions/sess-006/guests/") and request.method == "PATCH":
+            patched_payloads.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"ok": True, "session": sess_006})
+        if p == "/api/v1/checkin/sessions/sess-006/submit-pms" and request.method == "POST":
+            return httpx.Response(
+                422,
+                json={
+                    "error_code": "PS-CHK-005",
+                    "message": "Impossibile inviare a TeamSystem: completare i campi obbligatori.",
+                    "details": {
+                        "errors": ["Ospite 1: Genere obbligatorio (M/F)."],
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        # 1. Invio parziale 1 su 2 -> deve chiedere conferma SENZA crash AttributeError e preservare document_id='d-pas'
+        dlg._submit_current_session_to_pms()
+        assert len(question_calls) == 1
+        assert "1 ospite/i su 2" in question_calls[0]
+        assert patched_payloads[0]["data"]["document"]["document_id"] == "d-pas"
+        # 2. L'errore HTTP 422 deve mostrare esplicitamente il dettaglio del campo mancante nel QMessageBox
+        assert len(critical_calls) == 1
+        assert "Ospite 1: Genere obbligatorio (M/F)." in critical_calls[0]
+    finally:
+        dlg.close()
+
+
 def test_multi_ipad_pairing_dialog_and_desktop_lease_badges(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verifica gestione multi-iPad in `SmartphonePairingDialog` (lista, rinomina, revoca) e badge lease in `CheckinDesktopDialog`."""
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
@@ -968,6 +1097,197 @@ def test_multi_ipad_pairing_dialog_and_desktop_lease_badges(monkeypatch: pytest.
         assert "In firma su iPad Bancone 1" in desk_dlg.session_header_lbl.text()
     finally:
         desk_dlg.close()
+
+
+def test_checkin_photo_viewer_large_preview_live_resize_and_fullscreen_dialog() -> None:
+    """Verifica che l'anteprima documento occupi la colonna più ampia, si ridimensioni dinamicamente e apra la finestra ingrandita Fronte/Retro (`test_checkin_photo_viewer_large_preview_live_resize_and_fullscreen_dialog`)."""
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtCore import QBuffer, QIODevice
+
+    app = _ensure_qapp()
+
+    def _make_doc_png(w: int, h: int) -> bytes:
+        """Crea un PNG realistico di dimensioni `w x h` per testare il ridimensionamento del visualizzatore (`_make_doc_png`).
+
+        Args:
+            w (int): Larghezza in pixel.
+            h (int): Altezza in pixel.
+
+        Returns:
+            bytes: Immagine PNG serializzata.
+        """
+        img = QImage(w, h, QImage.Format.Format_RGB32)
+        img.fill(0xFFE2E8F0)
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        img.save(buf, "PNG")
+        return bytes(buf.data())
+
+    front_png = _make_doc_png(1200, 760)
+    back_png = _make_doc_png(1200, 760)
+
+    sess = {
+        "id": "sess-big",
+        "room_number": "108",
+        "room_type_label": "DOUBLE",
+        "arrival_date": "2026-12-04",
+        "departure_date": "2026-12-06",
+        "main_guest_name": "MATASSA DOMENICO",
+        "expected_adults": 2,
+        "expected_children": 0,
+        "status": "QUEUED_FOR_PC",
+        "guarantee_media": [],
+        "guests": [
+            {
+                "id": "g-1",
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {"last_name": "MATASSA", "first_name": "DOMENICO"},
+                "media": [
+                    {"id": "m-front", "media_role": "DOC_FRONT", "mime_type": "image/png", "width": 1200, "height": 760, "file_size_bytes": len(front_png), "slot_index": 1},
+                    {"id": "m-back", "media_role": "DOC_BACK", "mime_type": "image/png", "width": 1200, "height": 760, "file_size_bytes": len(back_png), "slot_index": 1},
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Simula sessione e download fronte/retro ad alta risoluzione (`handler`).
+
+        Args:
+            request (httpx.Request): Richiesta HTTP intercettata.
+
+        Returns:
+            httpx.Response: Risposta HTTP simulata.
+        """
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": False, "vlm_model_available": False})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions":
+            return httpx.Response(200, json={"ok": True, "items": [sess]})
+        if p == "/api/v1/checkin/sessions/sess-big":
+            return httpx.Response(200, json={"ok": True, "session": sess})
+        if p == "/api/v1/checkin/media/m-front":
+            return httpx.Response(200, content=front_png, headers={"Content-Type": "image/png"})
+        if p == "/api/v1/checkin/media/m-back":
+            return httpx.Response(200, content=back_png, headers={"Content-Type": "image/png"})
+        return httpx.Response(404)
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+    dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        dlg.resize(1600, 900)
+        dlg.show()
+        app.processEvents()
+
+        # 1. La colonna destra (foto) è la più ampia del dialogo
+        sizes = dlg.main_splitter.sizes()
+        assert len(sizes) == 3
+        assert sizes[2] > sizes[0]
+        assert sizes[2] >= 440
+
+        # 2. L'anteprima si adatta alla reale larghezza del pannello (non resta bloccata a 260px)
+        viewer = dlg.photo_viewer
+        viewer._render_current_pixmap()
+        pix = viewer.image_label.pixmap()
+        assert pix is not None and not pix.isNull()
+        assert pix.width() >= 400
+        assert viewer.btn_zoom_fit.text() == "Adatta"
+        assert viewer.btn_fullscreen.isEnabled()
+
+        # 3. Zoom fino a 6x e aggiornamento etichetta percentuale
+        w_fit = pix.width()
+        viewer._adjust_zoom(1.5)
+        pix_zoomed = viewer.image_label.pixmap()
+        assert pix_zoomed is not None and pix_zoomed.width() > w_fit
+        assert viewer.btn_zoom_fit.text() == "150%"
+
+        # 4. Finestra ingrandita (FullscreenPhotoDialog) con navigazione Fronte <-> Retro
+        fs = viewer.build_fullscreen_dialog()
+        assert fs is not None
+        try:
+            assert "Documento — Fronte (1/2)" in fs.title_label.text()
+            fs._step_item(1)
+            assert "Documento — Retro (2/2)" in fs.title_label.text()
+            fs._set_zoom(1.5)
+            assert fs.btn_zoom_fit.text() == "150%"
+        finally:
+            fs.close()
+    finally:
+        dlg.close()
+
+
+def test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit() -> None:
+    """Verifica evidenziazione gialla (`auto_filled`/`MEDIUM`) e rossa (`LOW`) sui campi dell'editor con barra riepilogo e reset automatico su modifica (`test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit`)."""
+    from features.checkin.ui.checkin_dialog import GuestSlotEditorWidget
+
+    _ensure_qapp()
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json={"ok": True, "items": []}))
+    reg = ServiceClientRegistry(transports={"core_api": transport}, unified_base_url="http://test.local", api_token="tok")
+
+    guest = {
+        "slot_index": 1,
+        "guest_type": "SINGLE_GUEST",
+        "ocr_status": "NEEDS_REVIEW",
+        "field_confidence": {
+            "last_name": {"level": "HIGH", "source": "VLM", "auto_filled": False},
+            "first_name": {"level": "LOW", "source": "MISSING", "note": "Nome non rilevato."},
+            "gender": {
+                "level": "MEDIUM",
+                "source": "AUTO_FROM_FIRST_NAME",
+                "auto_filled": True,
+                "note": "Genere stimato dal nome: verificare.",
+            },
+        },
+        "data": {
+            "last_name": "ESPOSITO",
+            "first_name": "",
+            "gender": "MALE",
+        },
+    }
+    saved_calls: list[bool] = []
+    ed = GuestSlotEditorWidget(
+        guest=guest,
+        countries=[{"id": "c-it", "iso_code": "IT", "name_it": "Italia"}],
+        doc_types=[{"id": "d-pat", "code_italian_ps": "PATEN", "name_it": "Patente"}],
+        client=reg.checkin,
+        on_confirm_and_save=lambda: saved_calls.append(True),
+    )
+    try:
+        # Genere stimato -> crema tenue (#FFFBEB), Nome mancante -> rosa tenue (#FEF2F2), Cognome OK -> neutro
+        assert ed.gender_cb.property("reviewHighlight") == "warn"
+        assert "#FFFBEB" in ed.gender_cb.styleSheet()
+        assert "Genere stimato" in ed.gender_cb.toolTip()
+        assert ed.first_name_ed.property("reviewHighlight") == "low"
+        assert "#FEF2F2" in ed.first_name_ed.styleSheet()
+        assert not ed.last_name_ed.property("reviewHighlight")
+        assert not ed.review_summary_frame.isHidden()
+        assert "1 campo da verificare" in ed.review_summary_lbl.text()
+        assert "1 da completare" in ed.review_summary_lbl.text()
+
+        # Pulsante rapido 'Verifica OK · Salva Ospite' pulisce il crema e richiama il salvataggio ospite
+        ed._handle_confirm_and_save_clicked()
+        assert saved_calls == [True]
+        assert ed.gender_cb.property("reviewHighlight") == ""
+        assert ed.gender_cb.styleSheet() == ""
+        assert ed.first_name_ed.property("reviewHighlight") == "low"
+        assert not ed.review_summary_frame.isHidden()
+
+        # Digitazione sul campo mancante rimuove automaticamente l'evidenziazione e nasconde il banner
+        ed.first_name_ed.setText("GENNARO")
+        ed.first_name_ed.textEdited.emit("GENNARO")
+        assert ed.first_name_ed.property("reviewHighlight") == ""
+        assert ed.first_name_ed.styleSheet() == ""
+        assert ed.review_summary_frame.isHidden()
+    finally:
+        ed.close()
 
 
 

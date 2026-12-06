@@ -748,6 +748,8 @@ DEFAULT_CHECKIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 1800
 DEFAULT_CHECKIN_VLM_MAX_IMAGE_DIMENSION = 1280
 DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT = False
+DEFAULT_CHECKIN_PWA_HTTPS_ENABLED = True
+DEFAULT_CHECKIN_PWA_HTTPS_PORT_OFFSET = 43
 
 _MIN_CHECKIN_NUM_CTX = 1024
 _MAX_CHECKIN_NUM_CTX = 65536
@@ -996,6 +998,34 @@ def get_checkin_config() -> dict[str, Any]:
     allow_mobile_direct_pms_submit = bool(
         sec.get("allow_mobile_direct_pms_submit", DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT)
     )
+    ocr_auto_ai_escalation = _parse_bool_env(
+        (os.environ.get("PAOLOSOFT_CHECKIN_AUTO_AI_ESCALATION") or "").strip() or sec.get("ocr_auto_ai_escalation"),
+        default=True,
+    )
+    classic_ocr_precision_model = str(
+        sec.get("classic_ocr_precision_model") or "server"
+    ).strip().lower()
+    if classic_ocr_precision_model not in ("server", "mobile"):
+        classic_ocr_precision_model = "server"
+
+    env_https_en = (os.environ.get("PAOLOSOFT_CHECKIN_HTTPS_ENABLED") or "").strip()
+    pwa_https_enabled = _parse_bool_env(
+        env_https_en if env_https_en else sec.get("pwa_https_enabled"),
+        default=DEFAULT_CHECKIN_PWA_HTTPS_ENABLED,
+    )
+
+    env_https_port = (os.environ.get("PAOLOSOFT_CHECKIN_HTTPS_PORT") or "").strip()
+    raw_https_port = env_https_port if env_https_port else sec.get("pwa_https_port", 0)
+    try:
+        pwa_https_port = int(raw_https_port or 0)
+    except (TypeError, ValueError):
+        pwa_https_port = 0
+    if pwa_https_port <= 0 or pwa_https_port > 65535:
+        pwa_https_port = get_server_port() + DEFAULT_CHECKIN_PWA_HTTPS_PORT_OFFSET
+
+    raw_tls_dir = sec.get("tls_dir")
+    default_tls_rel = os.path.join("data", "tls")
+    tls_dir = resolve_project_subpath(str(raw_tls_dir) if raw_tls_dir else None, default_tls_rel)
 
     return {
         "ocr_enabled": ocr_enabled,
@@ -1016,7 +1046,38 @@ def get_checkin_config() -> dict[str, Any]:
         "vlm_max_image_dimension": vlm_max_image_dimension,
         "media_dir": media_dir,
         "allow_mobile_direct_pms_submit": allow_mobile_direct_pms_submit,
+        "ocr_auto_ai_escalation": ocr_auto_ai_escalation,
+        "classic_ocr_precision_model": classic_ocr_precision_model,
+        "pwa_https_enabled": pwa_https_enabled,
+        "pwa_https_port": pwa_https_port,
+        "tls_dir": tls_dir,
     }
+
+
+def resolve_checkin_https_port(server_port: Optional[int] = None) -> int:
+    """Restituisce la porta TCP dedicata al listener HTTPS LAN per la PWA Smartphone (`resolve_checkin_https_port`).
+
+    Se `checkin.pwa_https_port` non è configurato esplicitamente, calcola `server_port + 43`
+    (es. `27500 -> 27543`, `27400 -> 27443`) per evitare collisioni tra produzione e staging.
+
+    Args:
+        server_port (Optional[int]): Porta HTTP del server unificato (se `None` usa `get_server_port()`).
+
+    Returns:
+        int: Numero porta TCP HTTPS valida (`1..65535`).
+    """
+    cfg = load_config()
+    sec = cfg.get("checkin") if isinstance(cfg.get("checkin"), dict) else {}
+    env_https_port = (os.environ.get("PAOLOSOFT_CHECKIN_HTTPS_PORT") or "").strip()
+    raw_port = env_https_port if env_https_port else sec.get("pwa_https_port", 0)
+    try:
+        explicit = int(raw_port or 0)
+    except (TypeError, ValueError):
+        explicit = 0
+    if 1 <= explicit <= 65535:
+        return explicit
+    base = int(server_port or get_server_port())
+    return base + DEFAULT_CHECKIN_PWA_HTTPS_PORT_OFFSET
 
 
 def save_checkin_config(
