@@ -199,6 +199,7 @@ classDiagram
 | `PS-CHK-005` | `CheckinValidationError` | `PaoloSoftValidationError` (`ValueError`) | `services/checkin_ocr/`, `features/checkin/`, `microservices/checkin_service/` | Validazione fallita per immagine documento, dati anagrafici ospite o coerenza dei ruoli Alloggiati Web / TeamSystem. |
 | `PS-CHK-006` | `CheckinPmsSyncError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/guests.py`, `services/teamsystem/attachments.py` | Scrittura delle anagrafiche ospiti o caricamento degli allegati garanzia verso TeamSystem Hospitality PMS non riuscito. |
 | `PS-CHK-007` | `CheckinPairingError` | `PaoloSoftPermissionError` (`PermissionError`) | `microservices/checkin_service/` | Codice di pairing QR non valido o scaduto oppure sessione di autenticazione smartphone non autorizzata sulla VLAN. |
+| `PS-CHK-008` | `CheckinAuthFormRenderError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `microservices/checkin_service/`, `services/document_rendering/` | Impossibile generare o renderizzare in immagine JPEG il Modulo Autorizzazione firmato dall'ospite (errore template HTML, decodifica tracce firma o motore Chromium/Pillow). |
 
 ---
 

@@ -315,14 +315,16 @@ class CheckinServiceClient(BaseServiceClient):
         operation_id: Optional[str] = None,
         upload_guarantee: bool = True,
         upload_documents: bool = True,
+        upload_auth_form: bool = True,
     ) -> dict[str, Any]:
-        """Invia gli ospiti della sessione al tab `Alloggi` e le foto (documenti + garanzia) agli `Allegati` di TeamSystem (`submit_to_pms`).
+        """Invia gli ospiti della sessione al tab `Alloggi` e le foto (documenti, garanzia e modulo firmato) agli `Allegati` di TeamSystem (`submit_to_pms`).
 
         Args:
             session_id (str): UUID sessione.
             operation_id (Optional[str]): Eventuale ID operazione per barra di avanzamento.
             upload_guarantee (bool): Se `True`, allega anche le foto garanzia acquisite.
             upload_documents (bool): Se `True`, allega anche le foto dei documenti ospiti acquisite.
+            upload_auth_form (bool): Se `True`, allega anche il Modulo Autorizzazione firmato.
 
         Returns:
             dict[str, Any]: Risposta completa con `session`, `guests_written`, `attachments`, `message`.
@@ -330,6 +332,7 @@ class CheckinServiceClient(BaseServiceClient):
         body: dict[str, Any] = {
             "upload_guarantee": bool(upload_guarantee),
             "upload_documents": bool(upload_documents),
+            "upload_auth_form": bool(upload_auth_form),
         }
         if operation_id:
             body["operation_id"] = operation_id
@@ -337,6 +340,51 @@ class CheckinServiceClient(BaseServiceClient):
             f"/api/v1/checkin/sessions/{session_id}/submit-pms",
             json=body,
             timeout=180.0,
+        )
+
+    def get_auth_form_prefill(self, session_id: str) -> dict[str, Any]:
+        """Recupera i dati precompilati del Modulo Autorizzazione per una sessione (`get_auth_form_prefill`).
+
+        Args:
+            session_id (str): UUID sessione.
+
+        Returns:
+            dict[str, Any]: Dizionario `prefill` completo.
+        """
+        res = self._http().get(f"/api/v1/checkin/sessions/{session_id}/auth-form/prefill", timeout=30.0)
+        return dict(res.get("prefill") or {})
+
+    def update_guarantee_meta(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Aggiorna le impostazioni pre-firma e/o i campi carta in RAM sul Server (`update_guarantee_meta`).
+
+        Args:
+            session_id (str): UUID sessione.
+            payload (dict[str, Any]): Campi metadati e/o carta.
+
+        Returns:
+            dict[str, Any]: Risposta completa con `session` e `card_data`.
+        """
+        return self._http().patch(
+            f"/api/v1/checkin/sessions/{session_id}/guarantee/meta",
+            json=payload,
+            timeout=30.0,
+        )
+
+    def retry_card_ocr(self, session_id: str, *, ocr_mode: str = "classic") -> dict[str, Any]:
+        """Riesegue l'OCR sulla carta di credito salvata nella sessione (`retry_card_ocr`).
+
+        Args:
+            session_id (str): UUID sessione.
+            ocr_mode (str): Modalità OCR (`'classic'` o `'ai'`).
+
+        Returns:
+            dict[str, Any]: Risposta con `session` e `card_data`.
+        """
+        mode = "ai" if str(ocr_mode or "").strip().lower() == "ai" else "classic"
+        return self._http().post(
+            f"/api/v1/checkin/sessions/{session_id}/guarantee/ocr",
+            json={"ocr_mode": mode},
+            timeout=60.0,
         )
 
     def download_media_bytes(self, media_id: str) -> bytes:
@@ -386,6 +434,7 @@ class CheckinServiceClient(BaseServiceClient):
         vlm_max_image_dimension: Optional[int] = None,
         ocr_enabled: Optional[bool] = None,
         ollama_base_url: Optional[str] = None,
+        allow_mobile_direct_pms_submit: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Aggiorna a caldo modello VLM, context window, `keep_alive` e parametri runtime AI sul Server (`update_config`).
 
@@ -437,6 +486,8 @@ class CheckinServiceClient(BaseServiceClient):
             payload["ocr_enabled"] = bool(ocr_enabled)
         if ollama_base_url is not None:
             payload["ollama_base_url"] = ollama_base_url
+        if allow_mobile_direct_pms_submit is not None:
+            payload["allow_mobile_direct_pms_submit"] = bool(allow_mobile_direct_pms_submit)
         return self._http().put("/api/v1/checkin/config", json=payload, timeout=20.0)
 
     def warmup_model(

@@ -1195,6 +1195,21 @@ class CheckinPairingError(PaoloSoftPermissionError):
     )
 
 
+class CheckinAuthFormRenderError(PaoloSoftRuntimeError):
+    """Errore durante la precompilazione o il rendering grafico del Modulo Autorizzazione firmato (Codice errore: `PS-CHK-008`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`'PS-CHK-008'`).
+        description (str): Descrizione diagnostica in italiano.
+    """
+
+    code: str = "PS-CHK-008"
+    description: str = (
+        "Impossibile generare o renderizzare in immagine JPEG il Modulo Autorizzazione "
+        "firmato dall'ospite (errore template HTML, decodifica tracce firma o motore Chromium/Pillow)."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1266,6 +1281,7 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     CheckinValidationError,
     CheckinPmsSyncError,
     CheckinPairingError,
+    CheckinAuthFormRenderError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

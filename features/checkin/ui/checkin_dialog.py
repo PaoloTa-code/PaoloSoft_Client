@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QDate, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QFont, QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtCore import QDate, Qt, QTimer, QUrl
+from PyQt6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -101,19 +101,10 @@ _DEFAULT_RECOMMENDED_VLM_MODELS: list[dict[str, Any]] = [
 _OCR_BADGE_STYLES: dict[str, str] = {
     "PROCESSING": "padding: 4px 8px; border-radius: 6px; background: #DBEAFE; color: #1D4ED8; font-weight: 700; font-size: 12px;",
     "READY": "padding: 4px 8px; border-radius: 6px; background: #DCFCE7; color: #166534; font-weight: 700; font-size: 12px;",
-    "NEEDS_REVIEW": "padding: 4px 8px; border-radius: 6px; background: #FFFBEB; color: #92400E; border: 1px solid #FDE68A; font-weight: 600; font-size: 12px;",
+    "NEEDS_REVIEW": "padding: 4px 8px; border-radius: 6px; background: #FEF3C7; color: #92400E; font-weight: 700; font-size: 12px;",
     "FAILED": "padding: 4px 8px; border-radius: 6px; background: #FEE2E2; color: #991B1B; font-weight: 700; font-size: 12px;",
     "PENDING": "padding: 4px 8px; border-radius: 6px; background: #F1F5F9; color: #334155; font-weight: 700; font-size: 12px;",
 }
-
-_FIELD_STYLE_WARN = (
-    "QLineEdit, QComboBox { background-color: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
-)
-_FIELD_STYLE_LOW = (
-    "QLineEdit, QComboBox { background-color: #FEF2F2; border: 1px solid #FECACA; border-left: 3px solid #EF4444; border-radius: 4px; color: #1E293B; padding: 2px 5px; }"
-)
-_LABEL_STYLE_WARN = "color: #92400E; font-weight: 600;"
-_LABEL_STYLE_LOW = "color: #991B1B; font-weight: 600;"
 
 
 def _format_bytes_mb(num_bytes: int) -> str:
@@ -292,15 +283,11 @@ class GuestSlotEditorWidget(QWidget):
         _doc_types (list[dict[str, Any]]): Catalogo Tipi Documento TeamSystem.
         _on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback attivata sul toggle minore senza documento.
         _on_retry_ocr (Optional[Callable[[int, str], None]]): Callback per riavviare l'OCR (`'classic'` o `'ai'`) sulle foto salvate.
-        _on_confirm_and_save (Optional[Callable[[], Any]]): Callback opzionale per il pulsante 1-clic `Verifica OK · Salva Ospite`.
         _ocr_status (str): Stato OCR corrente dello slot (`PENDING`, `PROCESSING`, `READY`, `NEEDS_REVIEW`, `FAILED`).
         _form_content (QWidget): Contenitore del form bloccato automaticamente durante `PROCESSING`.
         ocr_progress_frame (QFrame): Pannello barra di avanzamento OCR visibile solo in stato `PROCESSING`.
         ocr_progress_lbl (QLabel): Etichetta testuale della fase OCR corrente.
         ocr_progress_bar (QProgressBar): Barra percentuale di avanzamento OCR live.
-        review_summary_frame (QFrame): Barra discreta di controllo rapido visibile quando esistono campi da verificare o completare.
-        review_summary_lbl (QLabel): Testo riepilogativo dei campi da verificare rispetto alla foto.
-        btn_confirm_yellow (QPushButton): Pulsante 1-clic `Verifica OK · Salva Ospite` per confermare e salvare subito lo slot.
         btn_retry_ocr (Optional[QPushButton]): Pulsante 1-click per rieseguire l'OCR classico sulla foto già caricata.
         btn_extract_ai (Optional[QPushButton]): Pulsante 1-click per migliorare/estrarre i campi con l'AI Ollama locale.
     """
@@ -315,12 +302,11 @@ class GuestSlotEditorWidget(QWidget):
         on_minor_toggle: Optional[Callable[[int, bool], None]] = None,
         on_copy_from_guarantor: Optional[Callable[[int], None]] = None,
         on_retry_ocr: Optional[Callable[[int, str], None]] = None,
-        on_confirm_and_save: Optional[Callable[[], Any]] = None,
         is_group_reservation: bool = False,
         ai_available: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
-        """Costruisce l'editor completo per uno slot ospite con evidenziazione delicata dei campi da verificare, limiti Alloggiati, switch senza documento e scelta Classico/AI (`__init__`).
+        """Costruisce l'editor completo per uno slot ospite con evidenziazione confidenza, limiti Alloggiati, switch senza documento e scelta Classico/AI (`__init__`).
 
         Args:
             guest (dict[str, Any]): DTO dello slot ospite restituito dal Server.
@@ -330,7 +316,6 @@ class GuestSlotEditorWidget(QWidget):
             on_minor_toggle (Optional[Callable[[int, bool], None]]): Callback per lo switch Familiare / Membro gruppo senza documento.
             on_copy_from_guarantor (Optional[Callable[[int], None]]): Callback 1-click per copiare Cognome/Cittadinanza/Residenza da Ospite 1.
             on_retry_ocr (Optional[Callable[[int, str], None]]): Callback `(slot_index, ocr_mode)` per rilanciare OCR classico o AI.
-            on_confirm_and_save (Optional[Callable[[], Any]]): Callback opzionale invocata dal pulsante 1-clic `Verifica OK · Salva Ospite`.
             is_group_reservation (bool): `True` se la prenotazione è di gruppo (`isGroup=True`).
             ai_available (bool): Indica se Ollama AI è raggiungibile e pronto per l'estrazione opzionale.
             parent (Optional[QWidget]): Widget padre PyQt6.
@@ -344,14 +329,12 @@ class GuestSlotEditorWidget(QWidget):
         self._on_minor_toggle = on_minor_toggle
         self._on_copy_from_guarantor = on_copy_from_guarantor
         self._on_retry_ocr = on_retry_ocr
-        self._on_confirm_and_save = on_confirm_and_save
         self._is_group_reservation = bool(is_group_reservation)
         self._ai_available = bool(ai_available)
         self._ocr_status = str(guest.get("ocr_status") or "PENDING").upper()
         self.btn_retry_ocr: Optional[QPushButton] = None
         self.btn_extract_ai: Optional[QPushButton] = None
         self.btn_copy_from_guarantor: Optional[QPushButton] = None
-        self._field_highlights: dict[str, tuple[str, list[QLabel], list[QWidget]]] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -442,31 +425,6 @@ class GuestSlotEditorWidget(QWidget):
         self.ocr_progress_frame.setVisible(ocr_st == "PROCESSING")
         outer.addWidget(self.ocr_progress_frame)
 
-        # Barra discreta di invito alla verifica rapida con salvataggio 1-clic
-        self.review_summary_frame = QFrame()
-        self.review_summary_frame.setStyleSheet(
-            "QFrame { background: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 6px; }"
-        )
-        rev_lay = QHBoxLayout(self.review_summary_frame)
-        rev_lay.setContentsMargins(8, 5, 8, 5)
-        rev_lay.setSpacing(8)
-        self.review_summary_lbl = QLabel("")
-        self.review_summary_lbl.setWordWrap(True)
-        self.review_summary_lbl.setStyleSheet("border: none; color: #78350F; font-weight: 600; font-size: 11.5px;")
-        rev_lay.addWidget(self.review_summary_lbl, 1)
-        self.btn_confirm_yellow = QPushButton("✓ Verifica OK · Salva Ospite")
-        self.btn_confirm_yellow.setToolTip(
-            "Conferma i campi verificati rispetto alla foto e salva subito le modifiche dello slot ospite."
-        )
-        self.btn_confirm_yellow.setStyleSheet(
-            "QPushButton { background: #FFFFFF; color: #166534; border: 1px solid #86EFAC; border-radius: 5px; font-weight: 600; padding: 3px 10px; font-size: 11.5px; }"
-            "QPushButton:hover { background: #F0FDF4; }"
-        )
-        self.btn_confirm_yellow.clicked.connect(self._handle_confirm_and_save_clicked)
-        rev_lay.addWidget(self.btn_confirm_yellow)
-        self.review_summary_frame.setVisible(False)
-        outer.addWidget(self.review_summary_frame)
-
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -484,11 +442,10 @@ class GuestSlotEditorWidget(QWidget):
         if warnings:
             warn_lbl = QLabel("\n".join(f"• {w}" for w in warnings))
             warn_lbl.setWordWrap(True)
-            warn_bg = "#FEF2F2" if ocr_st == "FAILED" else "#FFFBEB"
-            warn_fg = "#991B1B" if ocr_st == "FAILED" else "#78350F"
-            warn_border = "#FECACA" if ocr_st == "FAILED" else "#FDE68A"
+            warn_bg = "#FEE2E2" if ocr_st == "FAILED" else "#FEF3C7"
+            warn_fg = "#991B1B" if ocr_st == "FAILED" else "#92400E"
             warn_lbl.setStyleSheet(
-                f"padding: 6px 8px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; border: 1px solid {warn_border}; font-size: 11.5px;"
+                f"padding: 6px 8px; border-radius: 6px; background: {warn_bg}; color: {warn_fg}; font-size: 11.5px;"
             )
             form.addRow(warn_lbl)
 
@@ -529,12 +486,12 @@ class GuestSlotEditorWidget(QWidget):
             selected_name=self._guest_data.get("citizenship_name"),
         )
 
-        self._add_conf_row(form, "Cognome * (max 50):", "last_name", conf.get("last_name"), self.last_name_ed)
-        self._add_conf_row(form, "Nome * (max 30):", "first_name", conf.get("first_name"), self.first_name_ed)
-        self._add_conf_row(form, "Genere *:", "gender", conf.get("gender"), self.gender_cb)
-        self._add_conf_row(form, "Data nascita *:", "birth_date", conf.get("birth_date"), self.birth_date_ed)
-        self._add_conf_row(form, "Cittadinanza *:", "citizenship", conf.get("citizenship"), self.citizenship_cb)
-        self._add_conf_row(form, "Codice Fiscale:", "fiscal_code", conf.get("fiscal_code"), self.fiscal_code_ed)
+        form.addRow(self._label_with_conf("Cognome * (max 50):", conf.get("last_name")), self.last_name_ed)
+        form.addRow(self._label_with_conf("Nome * (max 30):", conf.get("first_name")), self.first_name_ed)
+        form.addRow(self._label_with_conf("Genere *:", conf.get("gender")), self.gender_cb)
+        form.addRow(self._label_with_conf("Data nascita *:", conf.get("birth_date")), self.birth_date_ed)
+        form.addRow(self._label_with_conf("Cittadinanza *:", conf.get("citizenship")), self.citizenship_cb)
+        form.addRow(self._label_with_conf("Codice Fiscale:", conf.get("fiscal_code")), self.fiscal_code_ed)
 
         # Luogo di nascita
         ba = self._guest_data.get("birth_address") if isinstance(self._guest_data.get("birth_address"), dict) else {}
@@ -553,20 +510,9 @@ class GuestSlotEditorWidget(QWidget):
         )
         self.birth_city_foreign_ed = QLineEdit(str(ba.get("city") or ""))
         birth_conf = conf.get("birth_address") or conf.get("birth_place")
-        birth_is_it = str(ba.get("country_iso") or "").upper() in ("", "IT")
-        birth_muni_lbl = QLabel("Comune nascita (IT):")
-        birth_city_lbl = QLabel("Città nascita (Estero):")
-        self._add_conf_row(
-            form,
-            "Stato nascita *:",
-            "birth_address",
-            birth_conf,
-            self.birth_country_cb,
-            extra_labels=[birth_muni_lbl] if birth_is_it else [],
-            extra_widgets=[self.birth_muni.line_edit] if birth_is_it else [],
-        )
-        form.addRow(birth_muni_lbl, self.birth_muni)
-        form.addRow(birth_city_lbl, self.birth_city_foreign_ed)
+        form.addRow(self._label_with_conf("Stato nascita *:", birth_conf), self.birth_country_cb)
+        form.addRow("Comune nascita (IT):", self.birth_muni)
+        form.addRow("Città nascita (Estero):", self.birth_city_foreign_ed)
 
         # Residenza (solo TeamSystem PMS, non trasmessa ad Alloggiati Web)
         ra = self._guest_data.get("residence_address") if isinstance(self._guest_data.get("residence_address"), dict) else {}
@@ -585,20 +531,9 @@ class GuestSlotEditorWidget(QWidget):
         )
         self.res_address_ed = QLineEdit(str(ra.get("address") or ""))
         res_conf = conf.get("residence_address") or conf.get("residence")
-        res_is_it = str(ra.get("country_iso") or "").upper() in ("", "IT")
-        res_muni_lbl = QLabel("Comune residenza (IT):")
-        res_addr_lbl = QLabel("Indirizzo residenza:")
-        self._add_conf_row(
-            form,
-            "Stato residenza (solo PMS) *:",
-            "residence_address",
-            res_conf,
-            self.res_country_cb,
-            extra_labels=[res_muni_lbl] if res_is_it else [],
-            extra_widgets=[self.res_muni.line_edit] if res_is_it else [],
-        )
-        form.addRow(res_muni_lbl, self.res_muni)
-        form.addRow(res_addr_lbl, self.res_address_ed)
+        form.addRow(self._label_with_conf("Stato residenza (solo PMS) *:", res_conf), self.res_country_cb)
+        form.addRow("Comune residenza (IT):", self.res_muni)
+        form.addRow("Indirizzo residenza:", self.res_address_ed)
 
         # Documento d'Identità
         doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
@@ -631,27 +566,16 @@ class GuestSlotEditorWidget(QWidget):
         )
 
         exp_conf = conf.get("document_expiry_date") or conf.get("document_expiration")
-        doc_is_it = str(doc.get("issue_country_iso") or "").upper() in ("", "IT")
-        doc_city_lbl = QLabel("Comune emissione (IT):")
-        self._add_conf_row(doc_form, "Tipo Documento *:", "document_type", conf.get("document_type"), self.doc_type_cb)
-        self._add_conf_row(doc_form, "Numero * (max 20):", "document_number", conf.get("document_number"), self.doc_number_ed)
-        self._add_conf_row(doc_form, "Scadenza (TeamSystem) *:", "document_expiry_date", exp_conf, self.doc_exp_ed)
-        self._add_conf_row(
-            doc_form,
-            "Stato emissione *:",
-            "document_issue_place",
-            conf.get("document_issue_place"),
-            self.doc_country_cb,
-            extra_labels=[doc_city_lbl] if doc_is_it else [],
-            extra_widgets=[self.doc_city_muni.line_edit] if doc_is_it else [],
-        )
-        doc_form.addRow(doc_city_lbl, self.doc_city_muni)
+        doc_form.addRow(self._label_with_conf("Tipo Documento *:", conf.get("document_type")), self.doc_type_cb)
+        doc_form.addRow(self._label_with_conf("Numero * (max 20):", conf.get("document_number")), self.doc_number_ed)
+        doc_form.addRow(self._label_with_conf("Scadenza (TeamSystem) *:", exp_conf), self.doc_exp_ed)
+        doc_form.addRow(self._label_with_conf("Stato emissione *:", conf.get("document_issue_place")), self.doc_country_cb)
+        doc_form.addRow("Comune emissione (IT):", self.doc_city_muni)
         form.addRow(self.doc_group)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
         self._refresh_conditional_state()
-        self._refresh_review_summary()
         self.update_ocr_progress(guest)
 
     def is_processing(self) -> bool:
@@ -718,140 +642,8 @@ class GuestSlotEditorWidget(QWidget):
             self._on_copy_from_guarantor(self.slot_index)
 
     @staticmethod
-    def _classify_confidence_tier(fc: Any) -> str:
-        """Determina il livello visivo di evidenziazione del campo (`'warn'` giallo, `'low'` rosso, `''` normale) (`_classify_confidence_tier`).
-
-        Args:
-            fc (Any): Dizionario `FieldConfidence` restituito dal Server.
-
-        Returns:
-            str: `'warn'` per campi stimati/da verificare (`auto_filled` o `MEDIUM`), `'low'` per `LOW`, oppure `''`.
-        """
-        if not isinstance(fc, dict):
-            return ""
-        lvl = str(fc.get("level") or "").upper()
-        if lvl == "LOW":
-            return "low"
-        if fc.get("auto_filled") or lvl == "MEDIUM":
-            return "warn"
-        return ""
-
-    def _add_conf_row(
-        self,
-        form_layout: QFormLayout,
-        base_text: str,
-        field_key: str,
-        fc: Any,
-        widget: QWidget,
-        *,
-        extra_labels: Optional[list[QLabel]] = None,
-        extra_widgets: Optional[list[QWidget]] = None,
-    ) -> None:
-        """Aggiunge una riga al form applicando evidenziazione gialla/rossa, tooltip diagnostico e reset automatico su modifica (`_add_conf_row`).
-
-        Args:
-            form_layout (QFormLayout): Layout form di destinazione.
-            base_text (str): Etichetta testuale base della riga.
-            field_key (str): Chiave logica del campo in `field_confidence`.
-            fc (Any): Metadati `FieldConfidence` del campo.
-            widget (QWidget): Controllo di input principale della riga.
-            extra_labels (Optional[list[QLabel]]): Eventuali etichette secondarie collegate (es. Comune IT).
-            extra_widgets (Optional[list[QWidget]]): Eventuali controlli secondari collegati.
-        """
-        lbl = QLabel(self._label_with_conf(base_text, fc))
-        form_layout.addRow(lbl, widget)
-
-        tier = self._classify_confidence_tier(fc)
-        if not tier:
-            return
-
-        all_labels = [lbl] + list(extra_labels or [])
-        all_widgets = [widget] + list(extra_widgets or [])
-        note = str(fc.get("note") or "").strip() if isinstance(fc, dict) else ""
-        tooltip = note or (
-            "Campo mancante o incerto: controllare sulla foto del documento."
-            if tier == "low"
-            else "Campo stimato automaticamente o da verificare sulla foto del documento."
-        )
-        lbl_style = _LABEL_STYLE_LOW if tier == "low" else _LABEL_STYLE_WARN
-        inp_style = _FIELD_STYLE_LOW if tier == "low" else _FIELD_STYLE_WARN
-
-        for l_item in all_labels:
-            l_item.setStyleSheet(lbl_style)
-            l_item.setToolTip(tooltip)
-        for w_item in all_widgets:
-            w_item.setStyleSheet(inp_style)
-            w_item.setToolTip(tooltip)
-            w_item.setProperty("reviewHighlight", tier)
-            if isinstance(w_item, QLineEdit):
-                w_item.textEdited.connect(lambda _t, k=field_key: self._clear_field_highlight(k))
-            elif isinstance(w_item, QComboBox):
-                w_item.currentIndexChanged.connect(lambda _i, k=field_key: self._clear_field_highlight(k))
-                if w_item.isEditable() and w_item.lineEdit() is not None:
-                    w_item.lineEdit().textEdited.connect(lambda _t, k=field_key: self._clear_field_highlight(k))
-
-        self._field_highlights[field_key] = (tier, all_labels, all_widgets)
-
-    def _clear_field_highlight(self, field_key: str) -> None:
-        """Rimuove l'evidenziazione gialla/rossa da un campo appena verificato o modificato dall'operatore (`_clear_field_highlight`).
-
-        Args:
-            field_key (str): Chiave del campo da ripristinare allo stile normale.
-        """
-        entry = self._field_highlights.pop(field_key, None)
-        if entry is None:
-            return
-        _tier, labels, widgets = entry
-        for l_item in labels:
-            l_item.setStyleSheet("")
-        for w_item in widgets:
-            w_item.setStyleSheet("")
-            w_item.setProperty("reviewHighlight", "")
-        self._refresh_review_summary()
-
-    def _handle_confirm_and_save_clicked(self) -> None:
-        """Conferma i campi evidenziati in crema tenue e, se disponibile, salva subito lo slot ospite (`_handle_confirm_and_save_clicked`)."""
-        self.clear_yellow_highlights()
-        if self._on_confirm_and_save is not None and not self.is_processing():
-            self._on_confirm_and_save()
-
-    def clear_yellow_highlights(self) -> None:
-        """Conferma in un clic tutti i campi evidenziati in crema tenue lasciando accesi eventuali campi mancanti (`clear_yellow_highlights`)."""
-        yellow_keys = [k for k, (tier, _ls, _ws) in self._field_highlights.items() if tier == "warn"]
-        for key in yellow_keys:
-            self._clear_field_highlight(key)
-
-    def _refresh_review_summary(self) -> None:
-        """Aggiorna la barra discreta di controllo rapido in cima allo slot (`_refresh_review_summary`)."""
-        warn_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "warn")
-        low_count = sum(1 for tier, _ls, _ws in self._field_highlights.values() if tier == "low")
-        if warn_count == 0 and low_count == 0:
-            self.review_summary_frame.setVisible(False)
-            return
-        if low_count > 0 and warn_count == 0:
-            lbl_low = f"{low_count} campo da completare" if low_count == 1 else f"{low_count} campi da completare"
-            self.review_summary_lbl.setText(f"Controllo rapido: {lbl_low} (evidenziati in rosa tenue), poi clicca \"Salva Modifiche Ospite\".")
-            self.review_summary_frame.setStyleSheet(
-                "QFrame { background: #FEF2F2; border: 1px solid #FECACA; border-left: 3px solid #EF4444; border-radius: 6px; }"
-            )
-            self.review_summary_lbl.setStyleSheet("border: none; color: #991B1B; font-weight: 600; font-size: 11.5px;")
-            self.btn_confirm_yellow.setVisible(False)
-        else:
-            lbl_warn = f"{warn_count} campo da verificare" if warn_count == 1 else f"{warn_count} campi da verificare"
-            extra_low = f" e {low_count} da completare" if low_count else ""
-            self.review_summary_lbl.setText(
-                f"Controllo rapido: {lbl_warn}{extra_low} rispetto alla foto, poi clicca \"Salva Modifiche Ospite\"."
-            )
-            self.review_summary_frame.setStyleSheet(
-                "QFrame { background: #FFFBEB; border: 1px solid #FDE68A; border-left: 3px solid #F59E0B; border-radius: 6px; }"
-            )
-            self.review_summary_lbl.setStyleSheet("border: none; color: #78350F; font-weight: 600; font-size: 11.5px;")
-            self.btn_confirm_yellow.setVisible(low_count == 0)
-        self.review_summary_frame.setVisible(True)
-
-    @staticmethod
     def _label_with_conf(base_text: str, fc: Any) -> str:
-        """Arricchisce l'etichetta di campo con un'indicazione discreta `(da verificare)` o `(da completare)` basata sulla confidenza OCR (`_label_with_conf`).
+        """Arricchisce l'etichetta di campo con un tag `[AUTO]` o `[VERIFICA]` basato sulla confidenza OCR (`_label_with_conf`).
 
         Args:
             base_text (str): Etichetta testuale di base.
@@ -863,12 +655,12 @@ class GuestSlotEditorWidget(QWidget):
         if not isinstance(fc, dict):
             return base_text
         if fc.get("auto_filled"):
-            return f"{base_text} (da verificare)"
+            return f"{base_text} [AUTO]"
         lvl = str(fc.get("level") or "").upper()
         if lvl == "LOW":
-            return f"{base_text} (da completare)"
+            return f"{base_text} [CONTROLLA]"
         if lvl == "MEDIUM":
-            return f"{base_text} (da verificare)"
+            return f"{base_text} [VERIFICA]"
         return base_text
 
     def _build_country_combo(
@@ -948,7 +740,7 @@ class GuestSlotEditorWidget(QWidget):
 
     @staticmethod
     def _current_country_meta(cb: QComboBox) -> dict[str, Any]:
-        """Restituisce i metadati Paese associati all'elemento corrente (o digitato) della combobox (`_current_country_meta`).
+        """Restituisce i metadati Paese associati all'elemento corrente della combobox (`_current_country_meta`).
 
         Args:
             cb (QComboBox): Combobox Paesi.
@@ -956,24 +748,6 @@ class GuestSlotEditorWidget(QWidget):
         Returns:
             dict[str, Any]: Dizionario con `id`, `iso_code`, `name_it`, `language` (vuoto se non selezionato).
         """
-        cur_txt = cb.currentText().strip()
-        cur_idx = cb.currentIndex()
-        if cur_idx >= 0 and cb.itemText(cur_idx).strip().lower() == cur_txt.lower():
-            data = cb.itemData(cur_idx)
-            if isinstance(data, dict):
-                return dict(data)
-        if cur_txt:
-            low = cur_txt.lower()
-            for idx in range(1, cb.count()):
-                meta = cb.itemData(idx)
-                if not isinstance(meta, dict):
-                    continue
-                lbl = cb.itemText(idx).strip().lower()
-                name_it = str(meta.get("name_it") or "").strip().lower()
-                name_en = str(meta.get("name_en") or "").strip().lower()
-                iso = str(meta.get("iso_code") or "").strip().lower()
-                if low in (lbl, name_it, name_en, iso):
-                    return dict(meta)
         data = cb.currentData()
         return dict(data) if isinstance(data, dict) else {}
 
@@ -1050,23 +824,18 @@ class GuestSlotEditorWidget(QWidget):
 
         d_iso = str(dc.get("iso_code") or "").upper() or None
         dm = self.doc_city_muni.get_value() if d_iso in (None, "IT") else {}
-        prev_doc = self._guest_data.get("document") if isinstance(self._guest_data.get("document"), dict) else {}
-        sel_doc_ps = doc_meta.get("code_italian_ps") or None
-        sel_doc_id = doc_meta.get("id") or None
-        if not sel_doc_id and sel_doc_ps and prev_doc.get("document_ps_code") == sel_doc_ps:
-            sel_doc_id = prev_doc.get("document_id") or None
         document = {
-            "document_id": sel_doc_id,
-            "document_ps_code": sel_doc_ps,
+            "document_id": doc_meta.get("id") or None,
+            "document_ps_code": doc_meta.get("code_italian_ps") or None,
             "document_label": doc_meta.get("name_it") or None,
             "number": self.doc_number_ed.text().strip().upper() or None,
             "expiration_date": self.doc_exp_ed.text().strip() or None,
-            "issue_date": prev_doc.get("issue_date"),
+            "issue_date": (self._guest_data.get("document") or {}).get("issue_date"),
             "issue_country_id": dc.get("id"),
             "issue_country_iso": d_iso,
             "issue_country_name": dc.get("name_it") or dc.get("name_en"),
             "issue_city": dm.get("city") if d_iso == "IT" else None,
-            "release_by": prev_doc.get("release_by"),
+            "release_by": (self._guest_data.get("document") or {}).get("release_by"),
         }
 
         data = {
@@ -1271,6 +1040,7 @@ class CheckinDesktopDialog(QDialog):
         self._ollama_reachable: bool = False
         self._ai_model_ready: bool = False
         self._pulling_model: bool = False
+        self._checkin_base_url: str = ""
 
         self._ocr_poll_timer = QTimer(self)
         self._ocr_poll_timer.setInterval(1500)
@@ -1314,6 +1084,13 @@ class CheckinDesktopDialog(QDialog):
         top.addWidget(btn_refresh)
 
         top.addStretch()
+
+        self.allow_mobile_pms_cb = QCheckBox("Invio diretto PMS da iPad/Smartphone")
+        self.allow_mobile_pms_cb.setToolTip(
+            "Se attivo, abilita il pulsante 'Invia a TeamSystem' direttamente dalla PWA su iPad/Smartphone."
+        )
+        self.allow_mobile_pms_cb.toggled.connect(self._on_allow_mobile_pms_toggled)
+        top.addWidget(self.allow_mobile_pms_cb)
 
         btn_pair = QPushButton("Associa Smartphone (QR)")
         btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 5px 10px;")
@@ -1404,13 +1181,11 @@ class CheckinDesktopDialog(QDialog):
         ai_bar.addStretch()
         root.addWidget(ai_bar_frame)
 
-        # Splitter a 3 colonne: Coda compatta | Editor Ospiti | Visualizzatore Foto ampio
+        # Splitter a 3 colonne: Coda | Editor Ospiti | Visualizzatore Foto
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.main_splitter = splitter
 
         # Colonna 1: Coda Sessioni
         left_w = QWidget()
-        left_w.setMinimumWidth(175)
         left_l = QVBoxLayout(left_w)
         left_l.setContentsMargins(0, 0, 0, 0)
         left_l.setSpacing(5)
@@ -1494,9 +1269,15 @@ class CheckinDesktopDialog(QDialog):
 
         pms_bar = QHBoxLayout()
         pms_bar.setSpacing(6)
-        self.upload_guarantee_cb = QCheckBox("Carica foto (Documenti + Garanzia) in Allegati TeamSystem")
+        self.upload_guarantee_cb = QCheckBox("Allega foto (Documenti + Carta + Modulo Firmato) su TeamSystem")
         self.upload_guarantee_cb.setChecked(True)
         pms_bar.addWidget(self.upload_guarantee_cb)
+
+        self.btn_open_auth_form = QPushButton("Apri Modulo (Browser)")
+        self.btn_open_auth_form.setEnabled(False)
+        self.btn_open_auth_form.setToolTip("Apre il Modulo Autorizzazione precompilato nel browser del PC.")
+        self.btn_open_auth_form.clicked.connect(self._open_auth_form_in_browser)
+        pms_bar.addWidget(self.btn_open_auth_form)
         pms_bar.addStretch()
 
         self.btn_submit_pms = QPushButton("Invia a TeamSystem (Alloggi + Allegati)")
@@ -1509,9 +1290,8 @@ class CheckinDesktopDialog(QDialog):
         center_l.addLayout(pms_bar)
         splitter.addWidget(center_w)
 
-        # Colonna 3: Anteprima Foto Affiancata Ampia
+        # Colonna 3: Anteprima Foto Affiancata
         right_w = QWidget()
-        right_w.setMinimumWidth(340)
         right_l = QVBoxLayout(right_w)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(5)
@@ -1523,9 +1303,7 @@ class CheckinDesktopDialog(QDialog):
         right_l.addWidget(self.photo_viewer, 1)
         splitter.addWidget(right_w)
 
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 3)
-        splitter.setStretchFactor(2, 5)
+        splitter.setSizes([260, 580, 400])
         root.addWidget(splitter, 1)
 
         self._apply_responsive_window_geometry(parent)
@@ -1534,7 +1312,7 @@ class CheckinDesktopDialog(QDialog):
             self.refresh_all()
 
     def _apply_responsive_window_geometry(self, parent: Optional[QWidget] = None) -> None:
-        """Adatta dimensioni, posizione e proporzioni delle 3 colonne al monitor attivo privilegiando l'ampiezza dell'anteprima documento (`_apply_responsive_window_geometry`).
+        """Adatta dimensioni e posizione della finestra all'area schermo disponibile evitando il taglio dei pulsanti in basso (`_apply_responsive_window_geometry`).
 
         Args:
             parent (Optional[QWidget]): Eventuale finestra genitore da cui rilevare il monitor attivo.
@@ -1550,27 +1328,20 @@ class CheckinDesktopDialog(QDialog):
 
         if screen is not None:
             avail = screen.availableGeometry()
-            max_w = max(780, avail.width() - 28)
-            max_h = max(500, avail.height() - 40)
-            target_w = min(1760, max(int(avail.width() * 0.94), min(1440, max_w)), max_w)
-            target_h = min(980, max(int(avail.height() * 0.90), min(820, max_h)), max_h)
-            min_w = min(860, max_w)
-            min_h = min(500, max_h)
+            max_w = max(720, avail.width() - 36)
+            max_h = max(460, avail.height() - 48)
+            target_w = min(1280, max_w)
+            target_h = min(720, max_h)
+            min_w = min(820, max_w)
+            min_h = min(460, max_h)
             self.setMinimumSize(min_w, min_h)
             self.resize(target_w, target_h)
             x = avail.x() + max(0, (avail.width() - target_w) // 2)
             y = avail.y() + max(0, (avail.height() - target_h) // 2)
             self.move(x, y)
         else:
-            target_w = 1520
-            self.setMinimumSize(860, 500)
-            self.resize(target_w, 860)
-
-        # Proporzioni colonne: ~14% Coda | ~37% Form anagrafico | ~49% Anteprima Documento (massima leggibilità)
-        queue_w = max(185, min(240, int(target_w * 0.14)))
-        form_w = max(420, min(610, int(target_w * 0.37)))
-        photo_w = max(440, target_w - queue_w - form_w - 24)
-        self.main_splitter.setSizes([queue_w, form_w, photo_w])
+            self.setMinimumSize(820, 480)
+            self.resize(1240, 700)
 
     def refresh_all(self) -> None:
         """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni (`refresh_all`)."""
@@ -1604,6 +1375,10 @@ class CheckinDesktopDialog(QDialog):
         """Aggiorna il badge di stato del motore Ollama GPU e il selettore live dei modelli AI sul Server (`_load_status`)."""
         try:
             st = self._client.get_status()
+            self._checkin_base_url = str(st.get("checkin_url") or "").strip().rstrip("/")
+            self.allow_mobile_pms_cb.blockSignals(True)
+            self.allow_mobile_pms_cb.setChecked(bool(st.get("allow_mobile_direct_pms_submit", False)))
+            self.allow_mobile_pms_cb.blockSignals(False)
             self._ollama_reachable = bool(st.get("ollama_reachable"))
             self._ai_model_ready = bool(self._ollama_reachable and st.get("vlm_model_available"))
             for ed in self._guest_editors.values():
@@ -1969,6 +1744,9 @@ class CheckinDesktopDialog(QDialog):
         else:
             text, fg, bg, bold = "Non inserito", "#92400E", "#FEF3C7", False
 
+        if sess.get("has_auth_form_signed"):
+            text = f"{text} · Modulo ✓"
+
         item = QTableWidgetItem(text)
         item.setForeground(QBrush(QColor(fg)))
         item.setBackground(QBrush(QColor(bg)))
@@ -2057,6 +1835,7 @@ class CheckinDesktopDialog(QDialog):
         self.btn_save_slot.setEnabled(False)
         self.btn_submit_pms.setEnabled(False)
         self.upload_guarantee_cb.setEnabled(False)
+        self.btn_open_auth_form.setEnabled(False)
         self.btn_delete_session.setEnabled(False)
         self.photo_viewer.set_media_items([])
 
@@ -2067,9 +1846,6 @@ class CheckinDesktopDialog(QDialog):
             sess (dict[str, Any]): DTO completo della sessione.
         """
         prev_tab_idx = max(0, self.guest_tabs.currentIndex())
-        # Se il dialogo era stato aperto prima del login PMS, ricarica i cataloghi reali (con UUID TeamSystem)
-        if not self._countries or not any(str(dt.get("id") or "").strip() for dt in self._doc_types):
-            self._load_lookups()
         self._current_session = sess
         st_lbl = _SESSION_STATUS_LABELS.get(str(sess.get("status") or ""), str(sess.get("status") or ""))
         guests = list(sess.get("guests") or [])
@@ -2078,10 +1854,23 @@ class CheckinDesktopDialog(QDialog):
         stay_warn = str(sess.get("stay_nights_warning") or "").strip()
         stay_part = f"\n⚠ {stay_warn}" if stay_warn else ""
         err_part = f"\nErrore: {sess['last_error']}" if sess.get("last_error") else ""
+        g_meta = sess.get("guarantee_meta") if isinstance(sess.get("guarantee_meta"), dict) else {}
+        af_lbl = "Firmato ✓" if sess.get("has_auth_form_signed") else "Non firmato"
+        g_mode = str(g_meta.get("guarantee_mode") or "").upper()
+        if g_mode == "CASH_DEPOSIT" and g_meta.get("deposit_amount"):
+            g_lbl = f"Contanti € {g_meta['deposit_amount']}"
+        elif g_meta.get("card_last4"):
+            g_lbl = f"Carta ****{g_meta['card_last4']}"
+        elif g_mode == "NONE":
+            g_lbl = "Solo Privacy"
+        else:
+            g_lbl = "Carta/Foto"
+        car_lbl = f" | Auto: {g_meta['car_option']}" if g_meta.get("car_option") else ""
         self.session_header_lbl.setText(
             f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
             f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
-            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{stay_part}{err_part}"
+            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}\n"
+            f"Modulo: {af_lbl} | Garanzia: {g_lbl}{car_lbl}{stay_part}{err_part}"
         )
 
         self.guest_tabs.blockSignals(True)
@@ -2098,7 +1887,6 @@ class CheckinDesktopDialog(QDialog):
                 on_minor_toggle=self._on_minor_toggle_changed,
                 on_copy_from_guarantor=self._on_copy_from_guarantor_clicked,
                 on_retry_ocr=self._retry_slot_ocr,
-                on_confirm_and_save=self._save_current_guest_slot,
                 is_group_reservation=bool(sess.get("is_group_reservation")),
                 ai_available=self._ai_model_ready,
             )
@@ -2132,29 +1920,30 @@ class CheckinDesktopDialog(QDialog):
             self.btn_save_slot.setEnabled(False)
             self.btn_submit_pms.setEnabled(False)
             self.upload_guarantee_cb.setEnabled(False)
+            self.btn_open_auth_form.setEnabled(False)
             self.btn_delete_session.setEnabled(False)
             return
 
         self.btn_delete_session.setEnabled(True)
+        self.btn_open_auth_form.setEnabled(True)
 
         guests = list(self._current_session.get("guests") or [])
         any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
         cur_widget = self.guest_tabs.currentWidget()
         cur_proc = isinstance(cur_widget, GuestSlotEditorWidget) and cur_widget.is_processing()
 
-        lock_tip = "Estrazione OCR AI in corso su almeno uno slot: puoi comunque inviare gli ospiti già pronti." if any_proc else ""
-        cur_tip = "Estrazione OCR AI in corso per questo ospite: attendere il completamento per modificarlo." if cur_proc else ""
+        lock_tip = "Estrazione OCR AI in corso: attendere il completamento." if any_proc else ""
+        cur_tip = "Estrazione OCR AI in corso per questo ospite: attendere il completamento." if cur_proc else ""
 
-        self.btn_add_slot.setEnabled(True)
-        self.btn_add_slot.setToolTip("")
-        self.btn_del_slot.setEnabled(len(guests) > 1 and not cur_proc)
-        self.btn_del_slot.setToolTip(cur_tip)
+        self.btn_add_slot.setEnabled(not any_proc)
+        self.btn_add_slot.setToolTip(lock_tip)
+        self.btn_del_slot.setEnabled(len(guests) > 1 and not any_proc)
+        self.btn_del_slot.setToolTip(lock_tip)
         self.btn_save_slot.setEnabled(len(guests) > 0 and not cur_proc)
         self.btn_save_slot.setToolTip(cur_tip)
-        # L'OCR in corso NON blocca mai l'invio a TeamSystem degli ospiti già pronti
-        self.btn_submit_pms.setEnabled(len(guests) > 0)
+        self.btn_submit_pms.setEnabled(len(guests) > 0 and not any_proc)
         self.btn_submit_pms.setToolTip(lock_tip)
-        self.upload_guarantee_cb.setEnabled(True)
+        self.upload_guarantee_cb.setEnabled(not any_proc)
 
     def _ensure_ocr_polling(self) -> None:
         """Avvia o arresta il polling live (1.5s) in base alla presenza di slot in stato `PROCESSING` (`_ensure_ocr_polling`)."""
@@ -2268,7 +2057,9 @@ class CheckinDesktopDialog(QDialog):
             if int(g.get("slot_index") or 0) == cur_slot:
                 for m in g.get("media") or []:
                     _append_unique(m, cur_slot)
-        # Poi le foto garanzia della camera
+        # Poi il Modulo Autorizzazione firmato e le foto garanzia della camera
+        for m in self._current_session.get("auth_form_media") or []:
+            _append_unique(m, None)
         for m in self._current_session.get("guarantee_media") or []:
             _append_unique(m, None)
         # Infine eventuali foto degli altri slot
@@ -2349,19 +2140,19 @@ class CheckinDesktopDialog(QDialog):
             return False
 
     def _save_all_guest_slots(self) -> bool:
-        """Salva in sequenza sul Server tutti gli slot ospiti non in OCR prima di inviare a TeamSystem (`_save_all_guest_slots`).
+        """Salva in sequenza sul Server tutti gli slot ospiti prima di inviare a TeamSystem (`_save_all_guest_slots`).
 
         Returns:
-            bool: `True` se tutti gli slot salvabili sono stati aggiornati correttamente.
+            bool: `True` se tutti gli slot sono stati salvati correttamente.
         """
         if not self._current_session:
+            return False
+        if any(ed.is_processing() for ed in self._guest_editors.values()):
             return False
         sid = self._current_session["id"]
         latest = self._current_session
         for slot_idx in sorted(self._guest_editors.keys()):
             editor = self._guest_editors[slot_idx]
-            if editor.is_processing():
-                continue
             gt, data = editor.collect_payload()
             try:
                 latest = self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
@@ -2373,7 +2164,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _add_guest_slot(self) -> None:
         """Aggiunge uno slot ospite alla camera corrente (`_add_guest_slot`)."""
-        if not self._current_session:
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         try:
             updated = self._client.add_guest_slot(self._current_session["id"])
@@ -2384,10 +2175,10 @@ class CheckinDesktopDialog(QDialog):
 
     def _remove_current_guest_slot(self) -> None:
         """Rimuove lo slot ospite correntemente visualizzato previa conferma (`_remove_current_guest_slot`)."""
-        if not self._current_session:
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
         widget = self.guest_tabs.currentWidget()
-        if not isinstance(widget, GuestSlotEditorWidget) or widget.is_processing():
+        if not isinstance(widget, GuestSlotEditorWidget):
             return
         ans = QMessageBox.question(
             self,
@@ -2405,46 +2196,11 @@ class CheckinDesktopDialog(QDialog):
             QMessageBox.warning(self, "Errore rimozione ospite", str(exc))
 
     def _submit_current_session_to_pms(self) -> None:
-        """Salva tutti gli slot pronti e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
-        if not self._current_session:
+        """Salva tutti gli slot e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
             return
-        processing_slots = [idx for idx, ed in sorted(self._guest_editors.items()) if ed.is_processing()]
-        if processing_slots:
-            lbls = ", ".join(f"Ospite {i}" for i in processing_slots)
-            ans_proc = QMessageBox.question(
-                self,
-                "OCR ancora in corso",
-                f"Estrazione OCR ancora in esecuzione sul Server per: {lbls}.\n\n"
-                "Vuoi inviare subito a TeamSystem gli ospiti già pronti (e le foto acquisite)?\n"
-                "L'OCR continuerà in background e potrai reinviare la camera al termine.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if ans_proc != QMessageBox.StandardButton.Yes:
-                return
         if not self._save_all_guest_slots():
             return
-        total_slots = len(self._guest_editors)
-        compiled_slots = sum(
-            1
-            for ed in self._guest_editors.values()
-            if ed.last_name_ed.text().strip()
-            or ed.first_name_ed.text().strip()
-            or ed.doc_number_ed.text().strip()
-            or ed.minor_cb.isChecked()
-        )
-        if 0 < compiled_slots < total_slots:
-            ans = QMessageBox.question(
-                self,
-                "Invio parziale ospiti",
-                f"Hai compilato {compiled_slots} ospite/i su {total_slots} previsti per questa camera.\n\n"
-                "Vuoi inviare comunque gli ospiti già compilati a TeamSystem? "
-                "Potrai tornare in seguito in questa camera per aggiungere gli altri.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if ans != QMessageBox.StandardButton.Yes:
-                return
         sid = self._current_session["id"]
         self.btn_submit_pms.setEnabled(False)
         self.btn_submit_pms.setText("Invio a TeamSystem in corso...")
@@ -2454,6 +2210,7 @@ class CheckinDesktopDialog(QDialog):
                 sid,
                 upload_guarantee=upload_photos,
                 upload_documents=upload_photos,
+                upload_auth_form=upload_photos,
             )
             updated = res.get("session") or self._client.get_session(sid)
             self._load_session_into_editor(updated)
@@ -2463,18 +2220,11 @@ class CheckinDesktopDialog(QDialog):
                 self,
                 "Inviato a TeamSystem",
                 f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
-                f"Foto allegate (Documenti + Garanzia): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
+                f"Allegati caricati (Documenti + Carta + Modulo): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
                 "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
             )
         except Exception as exc:
-            err_text = str(exc)
-            exc_details = getattr(exc, "details", None)
-            extra_errors = exc_details.get("errors") if isinstance(exc_details, dict) else None
-            if isinstance(extra_errors, list) and extra_errors:
-                missing_lines = [str(e) for e in extra_errors if str(e) and str(e) not in err_text]
-                if missing_lines:
-                    err_text = f"{err_text}\n\nDettaglio campi:\n" + "\n".join(f"• {line}" for line in missing_lines)
-            QMessageBox.critical(self, "Errore invio a TeamSystem", err_text)
+            QMessageBox.critical(self, "Errore invio a TeamSystem", str(exc))
             self.refresh_sessions()
         finally:
             self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
@@ -2501,6 +2251,30 @@ class CheckinDesktopDialog(QDialog):
             self.refresh_sessions()
         except Exception as exc:
             QMessageBox.warning(self, "Errore eliminazione foto", str(exc))
+
+    def _on_allow_mobile_pms_toggled(self, checked: bool) -> None:
+        """Abilita o disabilita sul Server l'invio diretto a TeamSystem da iPad/Smartphone (`_on_allow_mobile_pms_toggled`).
+
+        Args:
+            checked (bool): Nuovo stato della checkbox.
+        """
+        try:
+            self._client.update_config(allow_mobile_direct_pms_submit=bool(checked))
+        except Exception as exc:
+            self.allow_mobile_pms_cb.blockSignals(True)
+            self.allow_mobile_pms_cb.setChecked(not bool(checked))
+            self.allow_mobile_pms_cb.blockSignals(False)
+            self._show_checkin_api_warning("Errore aggiornamento impostazione iPad", exc)
+
+    def _open_auth_form_in_browser(self) -> None:
+        """Apre il Modulo Autorizzazione precompilato della sessione corrente nel browser predefinito (`_open_auth_form_in_browser`)."""
+        if not self._current_session:
+            return
+        sid = str(self._current_session.get("id") or "").strip()
+        if not sid:
+            return
+        base = self._checkin_base_url or "http://127.0.0.1:27400/checkin"
+        QDesktopServices.openUrl(QUrl(f"{base}/modulo?session_id={sid}"))
 
     def open_pairing_dialog(self) -> None:
         """Apre il dialogo di pairing QR Code 1-click per smartphone (`open_pairing_dialog`)."""

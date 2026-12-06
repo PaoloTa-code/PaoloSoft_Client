@@ -583,17 +583,54 @@ class CheckinServicePort(Protocol):
         operation_id: Optional[str] = None,
         upload_guarantee: bool = True,
         upload_documents: bool = True,
+        upload_auth_form: bool = True,
     ) -> dict[str, Any]:
-        """Invia gli ospiti e gli allegati (documenti e garanzia) a TeamSystem (`submit_to_pms`).
+        """Invia gli ospiti e gli allegati (documenti, garanzia e modulo firmato) a TeamSystem (`submit_to_pms`).
 
         Args:
             session_id (str): UUID sessione.
             operation_id (Optional[str]): ID operazione opzionale.
             upload_guarantee (bool): Se `True`, allega anche le foto garanzia.
             upload_documents (bool): Se `True`, allega anche le foto dei documenti ospiti.
+            upload_auth_form (bool): Se `True`, allega anche il Modulo Autorizzazione firmato.
 
         Returns:
             dict[str, Any]: Esito sincronizzazione PMS.
+        """
+        ...
+
+    def get_auth_form_prefill(self, session_id: str) -> dict[str, Any]:
+        """Recupera i dati precompilati del Modulo Autorizzazione per una sessione (`get_auth_form_prefill`).
+
+        Args:
+            session_id (str): UUID sessione.
+
+        Returns:
+            dict[str, Any]: Payload di precompilazione.
+        """
+        ...
+
+    def update_guarantee_meta(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Aggiorna le impostazioni pre-firma e/o i campi carta in RAM (`update_guarantee_meta`).
+
+        Args:
+            session_id (str): UUID sessione.
+            payload (dict[str, Any]): Campi da aggiornare.
+
+        Returns:
+            dict[str, Any]: Risposta con `session` e `card_data`.
+        """
+        ...
+
+    def retry_card_ocr(self, session_id: str, *, ocr_mode: str = "classic") -> dict[str, Any]:
+        """Riesegue l'OCR sulla carta di credito salvata nella sessione (`retry_card_ocr`).
+
+        Args:
+            session_id (str): UUID sessione.
+            ocr_mode (str): Modalità OCR (`'classic'` o `'ai'`).
+
+        Returns:
+            dict[str, Any]: Risposta con `session` e `card_data`.
         """
         ...
 
@@ -644,6 +681,7 @@ class CheckinServicePort(Protocol):
         vlm_max_image_dimension: Optional[int] = None,
         ocr_enabled: Optional[bool] = None,
         ollama_base_url: Optional[str] = None,
+        allow_mobile_direct_pms_submit: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Aggiorna a caldo modello VLM o parametri AI/runtime sul Server (`update_config`).
 

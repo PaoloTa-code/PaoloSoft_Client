@@ -143,12 +143,46 @@ MEDIA_ROLE_DOC_FRONT = "DOC_FRONT"
 MEDIA_ROLE_DOC_BACK = "DOC_BACK"
 MEDIA_ROLE_GUARANTEE_FRONT = "GUARANTEE_FRONT"
 MEDIA_ROLE_GUARANTEE_BACK = "GUARANTEE_BACK"
+MEDIA_ROLE_AUTH_FORM_SIGNED = "AUTH_FORM_SIGNED"
 
 VALID_MEDIA_ROLES: tuple[str, ...] = (
     MEDIA_ROLE_DOC_FRONT,
     MEDIA_ROLE_DOC_BACK,
     MEDIA_ROLE_GUARANTEE_FRONT,
     MEDIA_ROLE_GUARANTEE_BACK,
+    MEDIA_ROLE_AUTH_FORM_SIGNED,
+)
+
+# Modalità garanzia operative del Modulo Autorizzazione
+GUARANTEE_MODE_CREDIT_CARD = "CREDIT_CARD"
+GUARANTEE_MODE_CASH_DEPOSIT = "CASH_DEPOSIT"
+GUARANTEE_MODE_NONE = "NONE"
+
+VALID_GUARANTEE_MODES: tuple[str, ...] = (
+    GUARANTEE_MODE_CREDIT_CARD,
+    GUARANTEE_MODE_CASH_DEPOSIT,
+    GUARANTEE_MODE_NONE,
+)
+
+AUTH_FORM_LANGUAGES: tuple[str, ...] = ("it", "en", "fr", "es", "de", "ru", "ar")
+
+AUTH_FORM_CAR_OPTIONS: tuple[str, ...] = (
+    "",
+    "No Auto",
+    "1 Auto",
+    "2 Auto",
+    "3 Auto",
+    "1 Van",
+    "1 Bus",
+    "1 Moto",
+)
+
+AUTH_FORM_HOTEL_ROOMS: tuple[str, ...] = (
+    "003", "005", "006", "007", "008", "009", "010",
+    "101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "111", "112", "114", "115", "116", "118",
+    "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "214", "215", "216", "218",
+    "300", "301", "302", "303", "304", "305", "306", "307", "308", "309", "310", "311", "312", "314", "315", "316", "318", "319",
+    "Tutto il Gruppo",
 )
 
 GUARANTEE_TYPE_CREDIT_CARD_PHOTOS = "CREDIT_CARD_PHOTOS"
@@ -599,3 +633,81 @@ class VisionOcrProvider(Protocol):
             dict[str, Any]: Dizionario JSON grezzo con i campi anagrafici e le eventuali righe `mrz_lines`.
         """
         ...
+
+
+@dataclass
+class CreditCardExtractedData:
+    """Dati estratti da OCR locale per la carta di credito a garanzia (mantenuti esclusivamente in RAM) (`CreditCardExtractedData`).
+
+    Attributes:
+        card_number (Optional[str]): Numero carta formattato (es. `'4532 1234 5678 9010'`). Mai persistito su DB.
+        card_holder (Optional[str]): Nome intestatario stampato sulla carta. Mai persistito su DB.
+        card_expiry (Optional[str]): Scadenza normalizzata `MM/YY`. Mai persistita su DB.
+        card_cvv (Optional[str]): Codice CVV/CVC (3-4 cifre). Mai persistito su DB.
+        card_brand (Optional[str]): Circuito rilevato (`VISA`, `MASTERCARD`, `AMEX`, `DISCOVER`, `DINERS`, `UNKNOWN`).
+        card_last4 (Optional[str]): Ultime 4 cifre della carta per visualizzazione sicura.
+        luhn_valid (bool): `True` se il numero carta supera il controllo Luhn.
+        ocr_engine (str): Motore utilizzato (`'classic'`, `'ai'`, `'manual'`).
+        warnings (list[str]): Avvisi operativi leggibili in italiano.
+    """
+
+    card_number: Optional[str] = None
+    card_holder: Optional[str] = None
+    card_expiry: Optional[str] = None
+    card_cvv: Optional[str] = None
+    card_brand: Optional[str] = None
+    card_last4: Optional[str] = None
+    luhn_valid: bool = False
+    ocr_engine: str = "classic"
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializza tutti i campi estratti della carta per uso esclusivo in RAM (`to_dict`).
+
+        Returns:
+            dict[str, Any]: Dizionario completo dei campi carta.
+        """
+        return asdict(self)
+
+    def to_safe_summary_dict(self) -> dict[str, Any]:
+        """Restituisce il riepilogo non-PCI sicuro per persistenza DB e log (privo di PAN/CVV/Scadenza/Intestatario) (`to_safe_summary_dict`).
+
+        Returns:
+            dict[str, Any]: Dizionario sicuro con sole informazioni non sensibili.
+        """
+        return {
+            "card_brand": self.card_brand,
+            "card_last4": self.card_last4,
+            "luhn_valid": bool(self.luhn_valid),
+            "ocr_engine": self.ocr_engine,
+            "has_pan": bool(self.card_number),
+            "has_cvv": bool(self.card_cvv),
+            "has_expiry": bool(self.card_expiry),
+            "has_holder": bool(self.card_holder),
+            "warnings": list(self.warnings),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[dict[str, Any]]) -> CreditCardExtractedData:
+        """Ricostruisce un'istanza di `CreditCardExtractedData` da dizionario (`from_dict`).
+
+        Args:
+            data (Optional[dict[str, Any]]): Dizionario sorgente.
+
+        Returns:
+            CreditCardExtractedData: Istanza normalizzata.
+        """
+        if not isinstance(data, dict):
+            return cls()
+        raw_warnings = data.get("warnings")
+        return cls(
+            card_number=data.get("card_number"),
+            card_holder=data.get("card_holder"),
+            card_expiry=data.get("card_expiry"),
+            card_cvv=data.get("card_cvv"),
+            card_brand=data.get("card_brand"),
+            card_last4=data.get("card_last4"),
+            luhn_valid=bool(data.get("luhn_valid", False)),
+            ocr_engine=str(data.get("ocr_engine") or "classic"),
+            warnings=[str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else [],
+        )
