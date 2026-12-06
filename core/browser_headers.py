@@ -33,6 +33,23 @@ FORBIDDEN_CUSTOM_HEADER_NAMES: frozenset[str] = frozenset(
     }
 )
 
+# Header di navigazione documento o gestiti per singola richiesta dal browser/client HTTP:
+# se incollati da Chrome DevTools non devono MAI sovrascrivere `Accept: application/json`
+# sulle chiamate API Layer 1 né gli header XHR interni di Playwright/WebView.
+_PER_REQUEST_NAVIGATION_HEADERS: frozenset[str] = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "origin",
+        "referer",
+        "sec-fetch-dest",
+        "sec-fetch-mode",
+        "sec-fetch-site",
+        "sec-fetch-user",
+        "upgrade-insecure-requests",
+    }
+)
+
 # Header protetti nelle chiamate Layer 1 dirette (non possono essere sovrascritti da header personalizzati)
 DEFAULT_PROTECTED_LAYER1_HEADERS: frozenset[str] = frozenset(
     {
@@ -40,12 +57,12 @@ DEFAULT_PROTECTED_LAYER1_HEADERS: frozenset[str] = frozenset(
         "cookie",
         "content-type",
         "content-length",
-        "accept-encoding",
         "host",
         "hic-tenant",
         "hic-property",
         "idempotency-key",
     }
+    | _PER_REQUEST_NAVIGATION_HEADERS
 )
 
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
@@ -271,7 +288,7 @@ def split_playwright_headers(
             if not k or not v:
                 continue
             low = k.lower()
-            if low in FORBIDDEN_CUSTOM_HEADER_NAMES:
+            if low in FORBIDDEN_CUSTOM_HEADER_NAMES or low in _PER_REQUEST_NAVIGATION_HEADERS or low == "content-type":
                 continue
             if low == "user-agent":
                 effective_ua = v
