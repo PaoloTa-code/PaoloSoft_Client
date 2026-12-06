@@ -40,6 +40,7 @@ DEFAULT_PROTECTED_LAYER1_HEADERS: frozenset[str] = frozenset(
         "cookie",
         "content-type",
         "content-length",
+        "accept-encoding",
         "host",
         "hic-tenant",
         "hic-property",
