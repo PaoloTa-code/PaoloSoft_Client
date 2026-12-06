@@ -403,7 +403,8 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
     )
     dlg = CheckinDesktopDialog(client=reg.checkin)
     try:
-        # 1. Mentre lo slot 1 è PROCESSING: form bloccato, barra visibile, pulsanti disabilitati, polling attivo!
+        # 1. Mentre lo slot 1 è PROCESSING: form dello slot bloccato, barra visibile, polling attivo,
+        # MA Invia a TeamSystem e Aggiungi Ospite NON vengono bloccati dall'OCR!
         ed = dlg._guest_editors[1]
         assert ed.is_processing() is True
         assert ed._form_content.isEnabled() is False
@@ -411,8 +412,8 @@ def test_checkin_desktop_locks_ui_during_ocr_polls_to_unlock_retries_and_switche
         assert ed.ocr_progress_frame.isHidden() is False
         assert ed.ocr_progress_bar.value() == 45
         assert dlg.btn_save_slot.isEnabled() is False
-        assert dlg.btn_submit_pms.isEnabled() is False
-        assert dlg.btn_add_slot.isEnabled() is False
+        assert dlg.btn_submit_pms.isEnabled() is True
+        assert dlg.btn_add_slot.isEnabled() is True
         assert dlg._ocr_poll_timer.isActive() is True
         assert dlg._save_current_guest_slot() is False
 

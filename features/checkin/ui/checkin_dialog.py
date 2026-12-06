@@ -2142,18 +2142,19 @@ class CheckinDesktopDialog(QDialog):
         cur_widget = self.guest_tabs.currentWidget()
         cur_proc = isinstance(cur_widget, GuestSlotEditorWidget) and cur_widget.is_processing()
 
-        lock_tip = "Estrazione OCR AI in corso: attendere il completamento." if any_proc else ""
-        cur_tip = "Estrazione OCR AI in corso per questo ospite: attendere il completamento." if cur_proc else ""
+        lock_tip = "Estrazione OCR AI in corso su almeno uno slot: puoi comunque inviare gli ospiti già pronti." if any_proc else ""
+        cur_tip = "Estrazione OCR AI in corso per questo ospite: attendere il completamento per modificarlo." if cur_proc else ""
 
-        self.btn_add_slot.setEnabled(not any_proc)
-        self.btn_add_slot.setToolTip(lock_tip)
-        self.btn_del_slot.setEnabled(len(guests) > 1 and not any_proc)
-        self.btn_del_slot.setToolTip(lock_tip)
+        self.btn_add_slot.setEnabled(True)
+        self.btn_add_slot.setToolTip("")
+        self.btn_del_slot.setEnabled(len(guests) > 1 and not cur_proc)
+        self.btn_del_slot.setToolTip(cur_tip)
         self.btn_save_slot.setEnabled(len(guests) > 0 and not cur_proc)
         self.btn_save_slot.setToolTip(cur_tip)
-        self.btn_submit_pms.setEnabled(len(guests) > 0 and not any_proc)
+        # L'OCR in corso NON blocca mai l'invio a TeamSystem degli ospiti già pronti
+        self.btn_submit_pms.setEnabled(len(guests) > 0)
         self.btn_submit_pms.setToolTip(lock_tip)
-        self.upload_guarantee_cb.setEnabled(not any_proc)
+        self.upload_guarantee_cb.setEnabled(True)
 
     def _ensure_ocr_polling(self) -> None:
         """Avvia o arresta il polling live (1.5s) in base alla presenza di slot in stato `PROCESSING` (`_ensure_ocr_polling`)."""
@@ -2348,19 +2349,19 @@ class CheckinDesktopDialog(QDialog):
             return False
 
     def _save_all_guest_slots(self) -> bool:
-        """Salva in sequenza sul Server tutti gli slot ospiti prima di inviare a TeamSystem (`_save_all_guest_slots`).
+        """Salva in sequenza sul Server tutti gli slot ospiti non in OCR prima di inviare a TeamSystem (`_save_all_guest_slots`).
 
         Returns:
-            bool: `True` se tutti gli slot sono stati salvati correttamente.
+            bool: `True` se tutti gli slot salvabili sono stati aggiornati correttamente.
         """
         if not self._current_session:
-            return False
-        if any(ed.is_processing() for ed in self._guest_editors.values()):
             return False
         sid = self._current_session["id"]
         latest = self._current_session
         for slot_idx in sorted(self._guest_editors.keys()):
             editor = self._guest_editors[slot_idx]
+            if editor.is_processing():
+                continue
             gt, data = editor.collect_payload()
             try:
                 latest = self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
@@ -2372,7 +2373,7 @@ class CheckinDesktopDialog(QDialog):
 
     def _add_guest_slot(self) -> None:
         """Aggiunge uno slot ospite alla camera corrente (`_add_guest_slot`)."""
-        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
+        if not self._current_session:
             return
         try:
             updated = self._client.add_guest_slot(self._current_session["id"])
@@ -2383,10 +2384,10 @@ class CheckinDesktopDialog(QDialog):
 
     def _remove_current_guest_slot(self) -> None:
         """Rimuove lo slot ospite correntemente visualizzato previa conferma (`_remove_current_guest_slot`)."""
-        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
+        if not self._current_session:
             return
         widget = self.guest_tabs.currentWidget()
-        if not isinstance(widget, GuestSlotEditorWidget):
+        if not isinstance(widget, GuestSlotEditorWidget) or widget.is_processing():
             return
         ans = QMessageBox.question(
             self,
@@ -2404,9 +2405,23 @@ class CheckinDesktopDialog(QDialog):
             QMessageBox.warning(self, "Errore rimozione ospite", str(exc))
 
     def _submit_current_session_to_pms(self) -> None:
-        """Salva tutti gli slot e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
-        if not self._current_session or any(ed.is_processing() for ed in self._guest_editors.values()):
+        """Salva tutti gli slot pronti e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        if not self._current_session:
             return
+        processing_slots = [idx for idx, ed in sorted(self._guest_editors.items()) if ed.is_processing()]
+        if processing_slots:
+            lbls = ", ".join(f"Ospite {i}" for i in processing_slots)
+            ans_proc = QMessageBox.question(
+                self,
+                "OCR ancora in corso",
+                f"Estrazione OCR ancora in esecuzione sul Server per: {lbls}.\n\n"
+                "Vuoi inviare subito a TeamSystem gli ospiti già pronti (e le foto acquisite)?\n"
+                "L'OCR continuerà in background e potrai reinviare la camera al termine.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans_proc != QMessageBox.StandardButton.Yes:
+                return
         if not self._save_all_guest_slots():
             return
         total_slots = len(self._guest_editors)
