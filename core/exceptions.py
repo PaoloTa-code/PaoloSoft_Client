@@ -1210,6 +1210,21 @@ class CheckinAuthFormRenderError(PaoloSoftRuntimeError):
     )
 
 
+class CheckinSessionLockedError(PaoloSoftRuntimeError):
+    """La sessione check-in della camera è attualmente in uso o in firma su un altro iPad/dispositivo (Codice errore: `PS-CHK-009`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`'PS-CHK-009'`).
+        description (str): Descrizione diagnostica in italiano.
+    """
+
+    code: str = "PS-CHK-009"
+    description: str = (
+        "La camera selezionata è attualmente aperta o in fase di firma ospite su un altro "
+        "dispositivo associato. Attendere il rilascio oppure confermare la presa in carico."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1282,6 +1297,7 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     CheckinPmsSyncError,
     CheckinPairingError,
     CheckinAuthFormRenderError,
+    CheckinSessionLockedError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

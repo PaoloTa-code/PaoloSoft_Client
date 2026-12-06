@@ -418,15 +418,56 @@ class CheckinServicePort(Protocol):
         """
         ...
 
-    def create_pairing_code(self, *, server_url: Optional[str] = None, ttl_seconds: int = 300) -> dict[str, Any]:
+    def create_pairing_code(
+        self,
+        *,
+        server_url: Optional[str] = None,
+        ttl_seconds: int = 300,
+        device_label: Optional[str] = None,
+    ) -> dict[str, Any]:
         """Genera codice OTP monouso e URL QR di pairing (`create_pairing_code`).
 
         Args:
             server_url (Optional[str]): URL server opzionale.
             ttl_seconds (int): Validità codice in secondi.
+            device_label (Optional[str]): Nome suggerito opzionale per l'iPad/dispositivo.
 
         Returns:
-            dict[str, Any]: Dizionario con `code`, `pairing_url`, `checkin_url`, `ttl_seconds`.
+            dict[str, Any]: Dizionario con `code`, `pairing_url`, `checkin_url`, `ttl_seconds`, `device_label`.
+        """
+        ...
+
+    def list_devices(self, *, include_revoked: bool = False) -> list[dict[str, Any]]:
+        """Elenca i dispositivi iPad e smartphone associati al check-in (`list_devices`).
+
+        Args:
+            include_revoked (bool): Se `True`, include anche i dispositivi revocati.
+
+        Returns:
+            list[dict[str, Any]]: Elenco dispositivi associati.
+        """
+        ...
+
+    def rename_device(self, device_id: str, label: str) -> dict[str, Any]:
+        """Rinomina un dispositivo associato (`rename_device`).
+
+        Args:
+            device_id (str): Identificativo `dev_...` del dispositivo.
+            label (str): Nuova etichetta leggibile.
+
+        Returns:
+            dict[str, Any]: Record dispositivo aggiornato.
+        """
+        ...
+
+    def revoke_device(self, device_id: str) -> dict[str, Any]:
+        """Revoca l'accesso di un singolo dispositivo associato (`revoke_device`).
+
+        Args:
+            device_id (str): Identificativo `dev_...` del dispositivo.
+
+        Returns:
+            dict[str, Any]: Esito revoca con eventuale conteggio lease rilasciati.
         """
         ...
 

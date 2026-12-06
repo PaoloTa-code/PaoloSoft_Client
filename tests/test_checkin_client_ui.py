@@ -852,3 +852,122 @@ def test_checkin_desktop_auth_form_viewer_and_mobile_pms_toggle() -> None:
         dlg.close()
 
 
+def test_multi_ipad_pairing_dialog_and_desktop_lease_badges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica gestione multi-iPad in `SmartphonePairingDialog` (lista, rinomina, revoca) e badge lease in `CheckinDesktopDialog`."""
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    _ensure_qapp()
+    devices_state: list[dict[str, Any]] = [
+        {
+            "device_id": "dev_111",
+            "label": "iPad Bancone 1",
+            "platform": "iPadOS",
+            "last_seen_at": "2026-12-06T12:00:00+00:00",
+            "active": True,
+            "active_lease": {"room_number": "204", "mode": "GUEST_SIGNING"},
+        },
+        {
+            "device_id": "dev_222",
+            "label": "iPad Bancone 2",
+            "platform": "iPadOS",
+            "last_seen_at": "2026-12-06T12:01:00+00:00",
+            "active": True,
+            "active_lease": None,
+        },
+    ]
+    pair_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ollama_reachable": True, "vlm_model_available": True, "vlm_model": "qwen2.5vl:7b"})
+        if path == "/api/v1/checkin/config":
+            return httpx.Response(200, json={"ok": True, "config": {"vlm_model": "qwen2.5vl:7b"}})
+        if path == "/api/v1/checkin/pair/code":
+            body = json.loads(request.content.decode("utf-8"))
+            pair_payloads.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "code": "ABCD-1234",
+                    "pairing_url": "http://192.168.1.10:27400/checkin/pair?code=ABCD-1234",
+                    "checkin_url": "http://192.168.1.10:27400/checkin",
+                    "ttl_seconds": 300,
+                    "device_label": body.get("device_label"),
+                },
+            )
+        if path == "/api/v1/checkin/devices" and request.method == "GET":
+            return httpx.Response(200, json={"ok": True, "items": list(devices_state)})
+        if path == "/api/v1/checkin/devices/dev_222" and request.method == "PATCH":
+            body = json.loads(request.content.decode("utf-8"))
+            devices_state[1]["label"] = body["label"]
+            return httpx.Response(200, json={"ok": True, "device": devices_state[1]})
+        if path == "/api/v1/checkin/devices/dev_222" and request.method == "DELETE":
+            devices_state.pop(1)
+            return httpx.Response(200, json={"ok": True, "released_leases": 0})
+        if path == "/api/v1/checkin/lookups/countries":
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if path == "/api/v1/checkin/lookups/documents":
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if path == "/api/v1/checkin/sessions":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "items": [
+                        {
+                            "id": "sess-lease-1",
+                            "room_number": "204",
+                            "room_type_label": "Suite",
+                            "main_guest_name": "ROSSI MARIO",
+                            "pms_reservation_code": "PR-204",
+                            "arrival_date": "2026-12-06",
+                            "departure_date": "2026-12-08",
+                            "status": "DRAFT",
+                            "guests": [],
+                            "media": [],
+                            "guarantee_meta": {},
+                            "active_lease": {
+                                "device_id": "dev_111",
+                                "device_label": "iPad Bancone 1",
+                                "mode": "GUEST_SIGNING",
+                            },
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+
+    pair_dlg = SmartphonePairingDialog(client=reg.checkin)
+    try:
+        assert pair_dlg.devices_table.rowCount() == 2
+        assert "Cam. 204 (In firma)" in pair_dlg.devices_table.item(0, 2).text()
+        assert pair_payloads[-1].get("device_label")
+
+        pair_dlg.devices_table.selectRow(1)
+        monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: ("iPad Hall", True))
+        pair_dlg._on_rename_device()
+        assert pair_dlg.devices_table.item(1, 0).text() == "iPad Hall"
+
+        pair_dlg.devices_table.selectRow(1)
+        monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.Yes)
+        pair_dlg._on_revoke_device()
+        assert pair_dlg.devices_table.rowCount() == 1
+    finally:
+        pair_dlg.close()
+
+    desk_dlg = CheckinDesktopDialog(client=reg.checkin, autoload=True)
+    try:
+        assert "In firma: iPad Bancone 1" in desk_dlg.queue_table.item(0, 1).text()
+        assert "In firma su iPad Bancone 1" in desk_dlg.session_header_lbl.text()
+    finally:
+        desk_dlg.close()
+
+
+

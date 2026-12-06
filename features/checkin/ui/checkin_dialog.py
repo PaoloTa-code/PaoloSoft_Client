@@ -1092,7 +1092,7 @@ class CheckinDesktopDialog(QDialog):
         self.allow_mobile_pms_cb.toggled.connect(self._on_allow_mobile_pms_toggled)
         top.addWidget(self.allow_mobile_pms_cb)
 
-        btn_pair = QPushButton("Associa Smartphone (QR)")
+        btn_pair = QPushButton("Dispositivi & Pairing QR")
         btn_pair.setStyleSheet("background: #0F2942; color: #FFFFFF; font-weight: 700; padding: 5px 10px;")
         btn_pair.clicked.connect(self.open_pairing_dialog)
         top.addWidget(btn_pair)
@@ -1747,6 +1747,14 @@ class CheckinDesktopDialog(QDialog):
         if sess.get("has_auth_form_signed"):
             text = f"{text} · Modulo ✓"
 
+        lease = sess.get("active_lease")
+        if isinstance(lease, dict):
+            dev_lbl = str(lease.get("device_label") or "iPad")
+            if lease.get("mode") == "GUEST_SIGNING":
+                text = f"{text} | ✍️ In firma: {dev_lbl}"
+            else:
+                text = f"{text} | 📱 {dev_lbl}"
+
         item = QTableWidgetItem(text)
         item.setForeground(QBrush(QColor(fg)))
         item.setBackground(QBrush(QColor(bg)))
@@ -1866,10 +1874,18 @@ class CheckinDesktopDialog(QDialog):
         else:
             g_lbl = "Carta/Foto"
         car_lbl = f" | Auto: {g_meta['car_option']}" if g_meta.get("car_option") else ""
+        lease = sess.get("active_lease")
+        lease_lbl = ""
+        if isinstance(lease, dict):
+            dev_lbl = str(lease.get("device_label") or "iPad")
+            if lease.get("mode") == "GUEST_SIGNING":
+                lease_lbl = f" | ✍️ In firma su {dev_lbl}"
+            else:
+                lease_lbl = f" | 📱 In uso su {dev_lbl}"
         self.session_header_lbl.setText(
             f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
             f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
-            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}\n"
+            f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{lease_lbl}\n"
             f"Modulo: {af_lbl} | Garanzia: {g_lbl}{car_lbl}{stay_part}{err_part}"
         )
 
@@ -2323,12 +2339,17 @@ class CheckinDesktopDialog(QDialog):
         guest_lbl = str(self._current_session.get("main_guest_name") or "").strip()
         media_cnt = int(self._current_session.get("active_media_count") or 0)
         desc = f"Camera {room_lbl}" + (f" ({guest_lbl})" if guest_lbl else "")
+        lease = self._current_session.get("active_lease")
+        signing_warn = ""
+        if isinstance(lease, dict) and lease.get("mode") == "GUEST_SIGNING":
+            dev_lbl = str(lease.get("device_label") or "un iPad")
+            signing_warn = f"\n\n⚠ ATTENZIONE: l'ospite sta attualmente firmando il Modulo su {dev_lbl}!"
         ans = QMessageBox.question(
             self,
             "Elimina sessione check-in",
             f"Vuoi eliminare definitivamente la sessione di {desc} "
             f"(incluse {media_cnt} foto salvate sul Server) per ricominciare daccapo?\n\n"
-            "Eventuali dati già inviati a TeamSystem non verranno modificati.",
+            f"Eventuali dati già inviati a TeamSystem non verranno modificati.{signing_warn}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

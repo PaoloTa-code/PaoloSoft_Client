@@ -57,20 +57,64 @@ class CheckinServiceClient(BaseServiceClient):
         *,
         server_url: Optional[str] = None,
         ttl_seconds: int = 300,
+        device_label: Optional[str] = None,
     ) -> dict[str, Any]:
         """Genera sul Server un codice OTP monouso e l'URL completo da codificare nel QR Code (`create_pairing_code`).
 
         Args:
             server_url (Optional[str]): URL base server esplicito opzionale (se omesso rilevato sulla VLAN dal Server).
             ttl_seconds (int): Validità del codice in secondi (default `300`).
+            device_label (Optional[str]): Nome suggerito opzionale per il dispositivo da associare.
 
         Returns:
-            dict[str, Any]: Dizionario con `code`, `pairing_url`, `checkin_url`, `ttl_seconds`.
+            dict[str, Any]: Dizionario con `code`, `pairing_url`, `checkin_url`, `ttl_seconds`, `device_label`.
         """
         payload: dict[str, Any] = {"ttl_seconds": int(ttl_seconds)}
         if server_url and server_url.strip():
             payload["server_url"] = server_url.strip()
+        if device_label and device_label.strip():
+            payload["device_label"] = device_label.strip()
         return self._http().post("/api/v1/checkin/pair/code", json=payload, timeout=15.0)
+
+    def list_devices(self, *, include_revoked: bool = False) -> list[dict[str, Any]]:
+        """Elenca i dispositivi iPad/smartphone associati sul Server con eventuale camera attiva (`list_devices`).
+
+        Args:
+            include_revoked (bool): Se `True`, include anche i dispositivi revocati.
+
+        Returns:
+            list[dict[str, Any]]: Lista dizionari dei dispositivi associati.
+        """
+        params = {"include_revoked": "true"} if include_revoked else None
+        res = self._http().get("/api/v1/checkin/devices", params=params, timeout=15.0)
+        return list(res.get("items") or [])
+
+    def rename_device(self, device_id: str, label: str) -> dict[str, Any]:
+        """Rinomina un iPad o smartphone associato (`rename_device`).
+
+        Args:
+            device_id (str): Identificativo `dev_...` del dispositivo.
+            label (str): Nuova etichetta leggibile.
+
+        Returns:
+            dict[str, Any]: Risposta JSON con il dispositivo aggiornato.
+        """
+        return self._http().patch(
+            f"/api/v1/checkin/devices/{device_id}",
+            json={"label": str(label or "").strip()},
+            timeout=15.0,
+        )
+
+    def revoke_device(self, device_id: str) -> dict[str, Any]:
+        """Revoca l'accesso di un singolo iPad o smartphone (`revoke_device`).
+
+        Args:
+            device_id (str): Identificativo `dev_...` del dispositivo da disconnettere.
+
+        Returns:
+            dict[str, Any]: Risposta JSON con conferma revoca e lease rilasciati.
+        """
+        return self._http().delete(f"/api/v1/checkin/devices/{device_id}", timeout=15.0)
 
     def list_arrivals(
         self,

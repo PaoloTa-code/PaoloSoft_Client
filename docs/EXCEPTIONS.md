@@ -200,6 +200,7 @@ classDiagram
 | `PS-CHK-006` | `CheckinPmsSyncError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `services/teamsystem/guests.py`, `services/teamsystem/attachments.py` | Scrittura delle anagrafiche ospiti o caricamento degli allegati garanzia verso TeamSystem Hospitality PMS non riuscito. |
 | `PS-CHK-007` | `CheckinPairingError` | `PaoloSoftPermissionError` (`PermissionError`) | `microservices/checkin_service/` | Codice di pairing QR non valido o scaduto oppure sessione di autenticazione smartphone non autorizzata sulla VLAN. |
 | `PS-CHK-008` | `CheckinAuthFormRenderError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `microservices/checkin_service/`, `services/document_rendering/` | Impossibile generare o renderizzare in immagine JPEG il Modulo Autorizzazione firmato dall'ospite (errore template HTML, decodifica tracce firma o motore Chromium/Pillow). |
+| `PS-CHK-009` | `CheckinSessionLockedError` | `PaoloSoftRuntimeError` (`RuntimeError`) | `microservices/checkin_service/` | La camera selezionata è attualmente aperta o in fase di firma ospite su un altro dispositivo associato. Attendere il rilascio oppure confermare la presa in carico. |
 
 ---
 
