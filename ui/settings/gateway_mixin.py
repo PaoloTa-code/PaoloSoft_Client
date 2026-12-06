@@ -1,6 +1,7 @@
 """Modulo `ui/settings/gateway_mixin.py` dedicato a gateway di pagamento mixin (del pannello Impostazioni dell'interfaccia PyQt6)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
@@ -19,10 +20,19 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from api_sdk.client_config import is_http_thin_client
+from api_sdk.remote_catalogs import CatalogHttpCache
 from core.config import is_local_service_url
 from core.exceptions import ConfigurationFormatError
 from core.paths import resource_path
 from microservices.clients.payments_client import PaymentsServiceClient
+from services.contracts.payments import (
+    DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE,
+    PAYMENT_DESCRIPTION_PLACEHOLDERS,
+    PAYMENT_DESCRIPTION_PRESETS,
+    TEYA_MERCHANT_REFERENCE_MAX_LEN,
+    format_payment_reference_template,
+    validate_payment_reference_for_teya,
+)
 from ui.settings.headers_editor import BrowserHeadersEditorWidget
 from ui.shell.async_runner import BackgroundTask
 
@@ -112,9 +122,83 @@ class SettingsGatewayMixin:
         self.teya_default_target_combo.addItem(self.tr("Caparra confirmatoria"), "caparra")
         def_layout.addRow(self.tr("Importo Link Predefinito:"), self.teya_default_target_combo)
 
+        self.teya_template_preset_combo = QComboBox()
+        self.teya_template_preset_combo.setStyleSheet("font-weight: normal;")
+        self.teya_template_preset_combo.addItem(self.tr("-- Scegli un formato preimpostato --"), "")
+        for preset_label, preset_tpl in PAYMENT_DESCRIPTION_PRESETS:
+            self.teya_template_preset_combo.addItem(preset_label, preset_tpl)
+        self.teya_template_preset_combo.currentIndexChanged.connect(self._on_teya_template_preset_selected)
+        def_layout.addRow(self.tr("Modelli Rapidi Causale:"), self.teya_template_preset_combo)
+
         self.teya_template_input = QLineEdit()
-        self.teya_template_input.setPlaceholderText("Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}")
+        self.teya_template_input.setStyleSheet("font-weight: normal;")
+        self.teya_template_input.setPlaceholderText(DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE)
+        self.teya_template_input.textChanged.connect(self._update_teya_template_preview)
         def_layout.addRow(self.tr("Modello Causale / Riferimento:"), self.teya_template_input)
+
+        # Pulsanti rapidi per inserire segnaposto senza caratteri speciali
+        chips_container = QWidget()
+        chips_vbox = QVBoxLayout(chips_container)
+        chips_vbox.setContentsMargins(0, 0, 0, 0)
+        chips_vbox.setSpacing(4)
+
+        quick_rows = (
+            (
+                "{room_code}",
+                "{stay_range}",
+                "{stay_range_short}",
+                "{check_in_day}",
+                "{check_out_day}",
+                "{check_out_month}",
+                "{check_out_month_short}",
+            ),
+            (
+                "{last_name}",
+                "{first_name}",
+                "{guest_name}",
+                "{room_name}",
+                "{check_in_text}",
+                "{check_out_text}",
+                "{quote_ref}",
+            ),
+        )
+        placeholder_docs = dict(PAYMENT_DESCRIPTION_PLACEHOLDERS)
+        for row_tokens in quick_rows:
+            row_h = QHBoxLayout()
+            row_h.setContentsMargins(0, 0, 0, 0)
+            row_h.setSpacing(4)
+            for tok in row_tokens:
+                btn = QPushButton(tok)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setToolTip(placeholder_docs.get(tok, tok))
+                btn.setStyleSheet(
+                    "QPushButton { background-color: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; "
+                    "border-radius: 4px; padding: 2px 6px; font-family: Consolas, monospace; font-size: 11px; "
+                    "font-weight: normal; } "
+                    "QPushButton:hover { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; }"
+                )
+                btn.clicked.connect(lambda _checked=False, t=tok: self._insert_teya_template_placeholder(t))
+                row_h.addWidget(btn)
+            row_h.addStretch(1)
+            chips_vbox.addLayout(row_h)
+
+        self.teya_template_preview_lbl = QLabel()
+        self.teya_template_preview_lbl.setWordWrap(True)
+        self.teya_template_preview_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #334155;")
+        chips_vbox.addWidget(self.teya_template_preview_lbl)
+
+        teya_hint_lbl = QLabel(
+            self.tr(
+                "Suggerimento Teya: usa segnaposto senza '/' o virgole (es. "
+                "\"{room_code} dal {check_in_day} al {check_out_day} {check_out_month} {last_name}\" -> "
+                "\"DLX dal 6 al 12 Dicembre Rossi\") e resta entro 60 caratteri."
+            )
+        )
+        teya_hint_lbl.setWordWrap(True)
+        teya_hint_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #64748b;")
+        chips_vbox.addWidget(teya_hint_lbl)
+        def_layout.addRow(self.tr("Segnaposto e Anteprima:"), chips_container)
+        self._update_teya_template_preview()
 
         self.teya_default_enabled_cb = QCheckBox(self.tr("Abilita link di pagamento di default sui nuovi preventivi"))
         def_layout.addRow("", self.teya_default_enabled_cb)
@@ -160,6 +244,84 @@ class SettingsGatewayMixin:
         scroll.setWidget(container)
         return scroll
 
+    def _on_teya_template_preset_selected(self, index: int) -> None:
+        """Applica al campo modello il formato preimpostato selezionato dalla tendina (`_on_teya_template_preset_selected`).
+
+        Args:
+            index (int): Indice selezionato in `teya_template_preset_combo`.
+        """
+        if not hasattr(self, "teya_template_preset_combo") or index <= 0:
+            return
+        preset_tpl = self.teya_template_preset_combo.itemData(index)
+        if isinstance(preset_tpl, str) and preset_tpl.strip():
+            self.teya_template_input.setText(preset_tpl)
+            self._update_teya_template_preview()
+
+    def _insert_teya_template_placeholder(self, token: str) -> None:
+        """Inserisce un segnaposto cliccato nella posizione corrente del cursore di `teya_template_input` (`_insert_teya_template_placeholder`).
+
+        Args:
+            token (str): Segnaposto da inserire (es. `'{room_code}'`).
+        """
+        if not hasattr(self, "teya_template_input"):
+            return
+        current = self.teya_template_input.text()
+        pos = self.teya_template_input.cursorPosition()
+        prefix = current[:pos]
+        suffix = current[pos:]
+        spacer_before = " " if prefix and not prefix.endswith(" ") else ""
+        spacer_after = " " if suffix and not suffix.startswith(" ") else ""
+        updated = f"{prefix}{spacer_before}{token}{spacer_after}{suffix}"
+        self.teya_template_input.setText(updated)
+        self.teya_template_input.setCursorPosition(len(prefix) + len(spacer_before) + len(token))
+        self.teya_template_input.setFocus()
+
+    def _update_teya_template_preview(self) -> None:
+        """Aggiorna l'anteprima in tempo reale della causale e la verifica di compatibilità Teya (`_update_teya_template_preview`)."""
+        if not hasattr(self, "teya_template_preview_lbl") or not hasattr(self, "teya_template_input"):
+            return
+        tpl = self.teya_template_input.text().strip() or DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE
+        sample = format_payment_reference_template(
+            tpl,
+            room_name="Deluxe",
+            pms_room_code="DLX_MAT",
+            check_in=date(2026, 12, 6),
+            check_out=date(2026, 12, 12),
+            first_name="Mario",
+            last_name="Rossi",
+            guest_name="Mario Rossi",
+            quote_ref="Q2026-0001",
+        )
+        ok, issues = validate_payment_reference_for_teya(sample)
+        char_len = len(sample)
+        if ok:
+            self.teya_template_preview_lbl.setText(
+                self.tr('Anteprima: "{preview}" ({n}/{max_len} car.) — ✅ Compatibile Teya').format(
+                    preview=sample,
+                    n=char_len,
+                    max_len=TEYA_MERCHANT_REFERENCE_MAX_LEN,
+                )
+            )
+            self.teya_template_preview_lbl.setStyleSheet(
+                "font-weight: bold; font-size: 11px; color: #15803d;"
+            )
+        else:
+            details = "; ".join(issues)
+            self.teya_template_preview_lbl.setText(
+                self.tr(
+                    'Anteprima: "{preview}" ({n}/{max_len} car.) — ⚠️ {issues} '
+                    "(verrà sanitizzata automaticamente prima dell'invio a Teya)"
+                ).format(
+                    preview=sample,
+                    n=char_len,
+                    max_len=TEYA_MERCHANT_REFERENCE_MAX_LEN,
+                    issues=details,
+                )
+            )
+            self.teya_template_preview_lbl.setStyleSheet(
+                "font-weight: bold; font-size: 11px; color: #b45309;"
+            )
+
     def load_payment_gateway_settings(self):
         """Carica e inizializza pagamento gateway di pagamento impostazioni (`load_payment_gateway_settings`) di `SettingsGatewayMixin`.
         """
@@ -180,8 +342,9 @@ class SettingsGatewayMixin:
                 )
             self.teya_template_input.setText(
                 cfg.get("teya_default_description_template")
-                or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
+                or DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE
             )
+            self._update_teya_template_preview()
             tgt = cfg.get("payment_link_default_target") or "total"
             idx = self.teya_default_target_combo.findData(tgt)
             if idx >= 0:
@@ -220,8 +383,9 @@ class SettingsGatewayMixin:
                 self.teya_password_input.setText(getattr(settings, "teya_password", "") or "")
                 self.teya_template_input.setText(
                     getattr(settings, "teya_default_description_template", "")
-                    or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
+                    or DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE
                 )
+                self._update_teya_template_preview()
                 tgt = getattr(settings, "payment_link_default_target", "total") or "total"
                 idx = self.teya_default_target_combo.findData(tgt)
                 if idx >= 0:
@@ -262,12 +426,13 @@ class SettingsGatewayMixin:
                 teya_password=self.teya_password_input.text() or None,
                 teya_default_description_template=(
                     self.teya_template_input.text().strip()
-                    or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
+                    or DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE
                 ),
                 payment_link_default_target=self.teya_default_target_combo.currentData() or "total",
                 payment_link_enabled_by_default=self.teya_default_enabled_cb.isChecked(),
                 teya_request_headers=custom_headers,
             )
+            CatalogHttpCache.invalidate()
             if self.teya_password_input.text():
                 self._has_saved_teya_password = True
             self.gw_status_lbl.setText(self.tr("✅ Impostazioni Gateway salvate con successo!"))

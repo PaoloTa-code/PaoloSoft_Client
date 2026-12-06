@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import webbrowser
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
@@ -21,6 +22,7 @@ from PyQt6.QtWidgets import (
 from api_sdk.client import PaoloSoftApiClient
 from core.browser_headers import normalize_and_validate_headers, split_playwright_headers
 from core.exceptions import PaoloSoftRuntimeError
+from core.jwt_utils import decode_jwt_exp
 from core.paths import data_path
 
 _DEFAULT_TEYA_PORTAL_URL = "https://business.teya.com"
@@ -45,8 +47,32 @@ _TOKEN_EXTRACT_JS = """
 """
 
 
+def _is_usable_access_jwt(candidate: str) -> bool:
+    """Verifica che un candidato token estratto dallo storage sia un JWT non scaduto (`_is_usable_access_jwt`).
+
+    Args:
+        candidate (str): Stringa candidata estratta da `localStorage`/`sessionStorage`.
+
+    Returns:
+        bool: `True` se la stringa ha struttura JWT e non risulta scaduta.
+    """
+    text = str(candidate or "").strip()
+    if text.startswith("Bearer "):
+        text = text[7:].strip()
+    if text.count(".") < 2:
+        return False
+    exp = decode_jwt_exp(text)
+    if exp is not None and (exp - time.time()) <= 30.0:
+        return False
+    return True
+
+
 def _extract_tokens_from_origins(origins: list[dict[str, Any]]) -> dict[str, Optional[str]]:
     """Estrae `auth_token`, `refresh_token`, `store_id` e `company_id` dai valori Web Storage catturati (`_extract_tokens_from_origins`).
+
+    Scarta esplicitamente JWT già scaduti e chiavi non access-token (`id_token`, `csrf`,
+    `sardine`, `device_token`) per evitare che `TeyaAuthDialog` invii al Server un token
+    errato o obsoleto presente nel profilo persistente.
 
     Args:
         origins (list[dict[str, Any]]): Elenco origini `localStorage`/`sessionStorage`.
@@ -74,8 +100,9 @@ def _extract_tokens_from_origins(origins: list[dict[str, Any]]) -> dict[str, Opt
             try:
                 parsed = json.loads(text)
                 if isinstance(parsed, dict):
-                    if not auth_token and isinstance(parsed.get("access_token"), str) and parsed["access_token"].count(".") >= 2:
-                        auth_token = parsed["access_token"].strip()
+                    cand_at = parsed.get("access_token")
+                    if not auth_token and isinstance(cand_at, str) and _is_usable_access_jwt(cand_at):
+                        auth_token = cand_at.strip()
                     if not refresh_token and isinstance(parsed.get("refresh_token"), str) and parsed["refresh_token"].strip():
                         refresh_token = parsed["refresh_token"].strip()
                     if not store_id and parsed.get("store_id"):
@@ -84,11 +111,19 @@ def _extract_tokens_from_origins(origins: list[dict[str, Any]]) -> dict[str, Opt
                         company_id = str(parsed["company_id"]).strip()
             except Exception:
                 pass
-        if not auth_token and ("access_token" in key_low or key_low.endswith("token")) and text.count(".") >= 2:
+        is_excluded_token_key = any(
+            bad in key_low for bad in ("id_token", "idtoken", "csrf", "sardine", "device", "refresh")
+        )
+        if (
+            not auth_token
+            and not is_excluded_token_key
+            and ("access_token" in key_low or "accesstoken" in key_low or key_low in ("token", "auth_token", "bearer_token"))
+            and _is_usable_access_jwt(text)
+        ):
             auth_token = text
         elif not refresh_token and "refresh_token" in key_low and len(text) > 10:
             refresh_token = text
-        elif not store_id and ("store_id" in key_low or key_low == "storeid") and len(text) >= 4:
+        elif not store_id and ("store_id" in key_low or key_low == "storeid" or "savedstoreid" in key_low) and len(text) >= 4:
             store_id = text
         elif not company_id and ("company_id" in key_low or key_low == "companyid") and len(text) >= 4:
             company_id = text

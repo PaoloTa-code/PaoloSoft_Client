@@ -10,9 +10,11 @@ from api_sdk.remote_catalogs import CatalogHttpCache
 from core.service_ports import get_payments_service_client
 from core.ui_ports import create_payment_link_dialog
 from services.contracts.payments import (
+    DEFAULT_LEGACY_PAYMENT_DESCRIPTION_TEMPLATE,
     PaymentLinkQuery,
     PaymentStatus,
     PaymentStatusQuery,
+    format_payment_reference_template,
 )
 
 
@@ -155,35 +157,81 @@ class GeneratorPaymentMixin:
             grand_tot = self._calculate_current_grand_total()
             self.payment_link_amount_spin.setValue(grand_tot)
 
+    def _resolve_first_room_pms_code(self, room_type_id) -> str:
+        """Recupera il codice PMS (`pms_room_code`) della tipologia camera selezionata se disponibile (`_resolve_first_room_pms_code`).
+
+        Args:
+            room_type_id: Identificativo numerico `RoomType.id` selezionato nella prima riga camera.
+
+        Returns:
+            str: Codice PMS configurato (es. `'DLX_MAT'`, `'STD_MAT'`) oppure stringa vuota.
+        """
+        if not room_type_id:
+            return ""
+        try:
+            if is_http_thin_client():
+                rt = next(
+                    (i for i in CatalogHttpCache.get_items("room_types") if i.id == room_type_id),
+                    None,
+                )
+                return str(getattr(rt, "pms_room_code", "") or "").strip() if rt else ""
+            from core.db.engine import get_session
+            from features.quotes.persistence.models import RoomType
+
+            session = get_session()
+            try:
+                rt = session.get(RoomType, room_type_id)
+                return str(getattr(rt, "pms_room_code", "") or "").strip() if rt else ""
+            finally:
+                session.close()
+        except Exception:
+            return ""
+
     def _get_default_payment_reference(self) -> str:
         """Recupera e restituisce predefinito pagamento riferimento (`_get_default_payment_reference`) di `GeneratorPaymentMixin`.
+
+        Compila il modello configurato nelle impostazioni del gateway supportando tutti i
+        segnaposto puliti senza caratteri speciali (`{room_code}`, `{stay_range}`,
+        `{check_in_day}`, `{check_out_day}`, `{check_out_month}`, `{last_name}`, ecc.)
+        oltre ai segnaposto classici per retrocompatibilità.
 
         Returns:
             str: Stringa formattata o percorso risultante dall'elaborazione.
         """
-        guest_name = f"{self.first_name.text().strip()} {self.last_name.text().strip()}".strip() or "Ospite"
-        cin = self.check_in.date().toString("dd/MM/yyyy")
-        cout = self.check_out.date().toString("dd/MM/yyyy")
-        room_name = (
-            self.room_inputs[0].room_combo.currentText()
-            if self.room_inputs and hasattr(self.room_inputs[0], "room_combo")
-            else "Camera"
-        )
+        first_name = self.first_name.text().strip()
+        last_name = self.last_name.text().strip()
+        guest_name = f"{first_name} {last_name}".strip() or "Ospite"
+        cin_date = self.check_in.date()
+        cout_date = self.check_out.date()
+        room_name = "Camera"
+        pms_room_code = ""
+        if self.room_inputs and hasattr(self.room_inputs[0], "room_combo"):
+            room_combo = self.room_inputs[0].room_combo
+            room_name = room_combo.currentText().strip() or "Camera"
+            pms_room_code = self._resolve_first_room_pms_code(room_combo.currentData())
+        quote_ref = str(getattr(self, "source_quote_hash", "") or "").strip()
         try:
             settings = self._load_system_settings_for_payments()
             template = (
                 getattr(settings, "payment_link_default_description_template", None)
                 or getattr(settings, "teya_default_description_template", None)
-                or "Soggiorno in {room_name} dal {check_in} al {check_out}, {guest_name}"
+                or DEFAULT_LEGACY_PAYMENT_DESCRIPTION_TEMPLATE
             )
-            return template.format(
+            return format_payment_reference_template(
+                template,
                 room_name=room_name,
-                check_in=cin,
-                check_out=cout,
+                pms_room_code=pms_room_code,
+                check_in=cin_date,
+                check_out=cout_date,
                 guest_name=guest_name,
+                first_name=first_name,
+                last_name=last_name,
+                quote_ref=quote_ref,
             )
         except Exception:
-            return f"Soggiorno in {room_name} dal {cin} al {cout}, {guest_name}"
+            cin_s = cin_date.toString("dd/MM/yyyy")
+            cout_s = cout_date.toString("dd/MM/yyyy")
+            return f"Soggiorno in {room_name} dal {cin_s} al {cout_s}, {guest_name}"
 
     def _on_copy_payment_link_clicked(self) -> None:
         """Gestisce l'evento o il callback relativo a copia pagamento link cliccato (`_on_copy_payment_link_clicked`) di `GeneratorPaymentMixin`.

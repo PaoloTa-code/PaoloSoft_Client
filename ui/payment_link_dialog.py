@@ -36,6 +36,9 @@ from services.contracts.payments import (
     PaymentStatus,
     PaymentStatusQuery,
     PaymentStatusResult,
+    TEYA_MERCHANT_REFERENCE_MAX_LEN,
+    sanitize_payment_reference,
+    validate_payment_reference_for_teya,
 )
 
 if TYPE_CHECKING:
@@ -210,9 +213,31 @@ class PaymentLinkDialog(QDialog):
             ref_group = QGroupBox(self.tr("Causale / Riferimento Pagamento (modificabile)"))
             ref_group.setStyleSheet("QGroupBox { font-weight: bold; }")
             ref_layout = QVBoxLayout(ref_group)
+            ref_row = QHBoxLayout()
+            ref_row.setContentsMargins(0, 0, 0, 0)
+            ref_row.setSpacing(6)
             self.ref_edit = QLineEdit(self.query.reference_text)
             self.ref_edit.setStyleSheet("font-weight: normal; font-size: 12px; padding: 4px;")
-            ref_layout.addWidget(self.ref_edit)
+            self.ref_edit.textChanged.connect(self._update_reference_validation_hint)
+            ref_row.addWidget(self.ref_edit, stretch=1)
+
+            self.sanitize_ref_btn = QPushButton(self.tr("✨ Pulisci per Teya"))
+            self.sanitize_ref_btn.setToolTip(
+                self.tr("Rimuove caratteri speciali (come / e ,) e accorcia entro 60 caratteri per Teya API")
+            )
+            self.sanitize_ref_btn.setStyleSheet(
+                "QPushButton { background-color: #fef3c7; color: #92400e; border: 1px solid #f59e0b; "
+                "border-radius: 4px; padding: 4px 10px; font-weight: bold; font-size: 11px; }"
+            )
+            self.sanitize_ref_btn.clicked.connect(self._on_sanitize_ref_clicked)
+            ref_row.addWidget(self.sanitize_ref_btn)
+            ref_layout.addLayout(ref_row)
+
+            self.ref_validation_lbl = QLabel("")
+            self.ref_validation_lbl.setWordWrap(True)
+            self.ref_validation_lbl.setStyleSheet("font-weight: normal; font-size: 11px;")
+            ref_layout.addWidget(self.ref_validation_lbl)
+            self._update_reference_validation_hint()
             root.addWidget(ref_group)
 
         # 3. Browser Visibility Toggle (Visual Debug)
@@ -1019,6 +1044,45 @@ class PaymentLinkDialog(QDialog):
         self.apply_btn.setVisible(True)
         if hasattr(self, "solve_captcha_btn"):
             self.solve_captcha_btn.setVisible(False)
+
+    def _update_reference_validation_hint(self) -> None:
+        """Aggiorna il contatore caratteri (max 60) e l'avviso caratteri speciali sulla causale (`_update_reference_validation_hint`)."""
+        if not hasattr(self, "ref_edit") or not hasattr(self, "ref_validation_lbl"):
+            return
+        text = self.ref_edit.text().strip()
+        ok, issues = validate_payment_reference_for_teya(text)
+        n = len(text)
+        if ok:
+            self.ref_validation_lbl.setText(
+                self.tr("✅ {n}/{max_len} caratteri — compatibile Teya (nessun carattere speciale)").format(
+                    n=n,
+                    max_len=TEYA_MERCHANT_REFERENCE_MAX_LEN,
+                )
+            )
+            self.ref_validation_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #15803d;")
+            if hasattr(self, "sanitize_ref_btn"):
+                self.sanitize_ref_btn.setVisible(False)
+        else:
+            self.ref_validation_lbl.setText(
+                self.tr(
+                    "⚠️ {n}/{max_len} caratteri ({issues}) — Teya API pulirà automaticamente la causale all'invio."
+                ).format(
+                    n=n,
+                    max_len=TEYA_MERCHANT_REFERENCE_MAX_LEN,
+                    issues="; ".join(issues),
+                )
+            )
+            self.ref_validation_lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #b45309;")
+            if hasattr(self, "sanitize_ref_btn"):
+                self.sanitize_ref_btn.setVisible(bool(text))
+
+    def _on_sanitize_ref_clicked(self) -> None:
+        """Applica la sanitizzazione Teya-safe alla causale corrente in `ref_edit` (`_on_sanitize_ref_clicked`)."""
+        if not hasattr(self, "ref_edit"):
+            return
+        cleaned = sanitize_payment_reference(self.ref_edit.text(), max_len=TEYA_MERCHANT_REFERENCE_MAX_LEN)
+        if cleaned:
+            self.ref_edit.setText(cleaned)
 
     def _reset_copy_button_label(self) -> None:
         """Rimuove o azzera copia pulsante etichetta (`_reset_copy_button_label`) di `PaymentLinkDialog`."""
