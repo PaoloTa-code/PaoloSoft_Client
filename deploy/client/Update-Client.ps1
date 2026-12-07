@@ -34,7 +34,7 @@ if (-not $DataDir -or -not $DataDir.Trim()) {
 }
 if (-not $Branch -or -not $Branch.Trim()) {
     try {
-        $detected = (& git -C $AppDir rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+        $detected = (& git -c safe.directory=* -C $AppDir rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
         if ($detected -and $detected -ne "HEAD" -and $detected -ne "cleaning") { $Branch = $detected } else { $Branch = "main" }
     } catch {
         $Branch = "main"
@@ -125,7 +125,8 @@ function Invoke-GitCapture {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        $out = & git @Args 2>&1
+        $gitArgs = @("-c", "safe.directory=*") + $Args
+        $out = & git @gitArgs 2>&1
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev

@@ -9,7 +9,7 @@ if exist "%ROOT%\..\..\ui\shell\bootstrap.py" (
     set "ROOT=%CD%"
     popd
 )
-cd /d "%ROOT%"
+if not "%ROOT:~0,2%"=="\\" cd /d "%ROOT%"
 
 if not exist "%ROOT%\config.json" (
     if exist "%ROOT%\config.example.json" (
@@ -68,7 +68,11 @@ if exist "%REQ_FILE%" (
 set "PAOLOSOFT_FORCE_HTTP_CLIENT=1"
 if exist "%ROOT%\config.json" set "PAOLOSOFT_CLIENT_CONFIG_PATH=%ROOT%\config.json"
 if exist "%VENV_PYW%" (
-    start "" /D "%ROOT%" "%VENV_PYW%" "%ROOT%\main.py" %*
+    if "%ROOT:~0,2%"=="\\" (
+        start "" "%VENV_PYW%" "%ROOT%\main.py" %*
+    ) else (
+        start "" /D "%ROOT%" "%VENV_PYW%" "%ROOT%\main.py" %*
+    )
     exit /b 0
 )
 

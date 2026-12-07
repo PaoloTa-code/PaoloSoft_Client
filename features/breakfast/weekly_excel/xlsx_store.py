@@ -18,6 +18,7 @@ except ImportError:
 
 from core.paths import app_dir as _default_app_dir, resource_path
 from features.breakfast.domain import BreakfastDayReport
+from features.breakfast.weekly_excel.locks import ensure_excel_parent_dir
 from features.breakfast.weekly_excel.sheet_layout import (
     BLANK_ROWS_BEFORE_TOTAL,
     CURRENCY_FORMAT,
@@ -459,9 +460,9 @@ def update_xlsx_file(
         return False, "Libreria 'openpyxl' non disponibile per la gestione dei file Excel (.xlsx)."
 
     eff_rs_price = _resolve_room_service_price(room_service_price)
-    dir_name = os.path.dirname(os.path.abspath(file_path))
-    if dir_name:
-        os.makedirs(dir_name, exist_ok=True)
+    ok_dir, dir_err = ensure_excel_parent_dir(file_path)
+    if not ok_dir:
+        return False, dir_err
 
     try:
         lock_ctx = cls._file_operation_lock(file_path, ignore_orphan_office_locks=ignore_orphan_office_locks)

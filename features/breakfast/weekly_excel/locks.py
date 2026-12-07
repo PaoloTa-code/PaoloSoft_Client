@@ -32,6 +32,50 @@ def _facade_cls():
     return None
 
 
+def ensure_excel_parent_dir(file_path: str) -> tuple[bool, str]:
+    """Verifica l'accessibilità o crea la cartella padre del file Excel gestendo in sicurezza i percorsi UNC (`ensure_excel_parent_dir`).
+
+    Evita chiamate superflue a `os.makedirs` su cartelle di rete già esistenti (prevenendo errori
+    `[WinError 5]` sulla radice `\\\\host\\share\\`) e traduce eventuali `PermissionError`/`OSError`
+    in un messaggio diagnostico chiaro per l'operatore.
+
+    Args:
+        file_path (str): Percorso locale o di rete UNC (`\\\\host\\share\\...`) del file Excel.
+
+    Returns:
+        tuple[bool, str]: `(True, "")` se la cartella è accessibile o creata, altrimenti `(False, messaggio)`.
+    """
+    clean = (file_path or "").strip()
+    if not clean:
+        return False, "Nessun percorso file Excel (.xlsx) specificato nelle impostazioni."
+    dir_name = os.path.dirname(os.path.abspath(clean))
+    if not dir_name:
+        return True, ""
+    if os.path.isdir(dir_name):
+        return True, ""
+    is_unc = clean.startswith("\\\\") or dir_name.startswith("\\\\")
+    try:
+        os.makedirs(dir_name, exist_ok=True)
+        return True, ""
+    except PermissionError as exc:
+        if is_unc:
+            return (
+                False,
+                f"Accesso negato alla cartella di rete '{dir_name}' ({exc}). "
+                "Verifica che il Server PaoloSoft giri con un utente Windows autorizzato ad accedere "
+                "alla condivisione di rete (non NT AUTHORITY\\SYSTEM) e che il PC remoto sia acceso.",
+            )
+        return False, f"Accesso negato alla cartella '{dir_name}': {exc}."
+    except OSError as exc:
+        if is_unc:
+            return (
+                False,
+                f"Cartella di rete '{dir_name}' non raggiungibile ({exc}). "
+                "Verifica che il PC remoto sia acceso e raggiungibile in rete locale.",
+            )
+        return False, f"Impossibile accedere o creare la cartella '{dir_name}': {exc}."
+
+
 def extract_office_lock_owner(lock_path: str) -> str:
     """Analizza ed estrae Microsoft Office / Excel lock di concorrenza proprietario (`extract_office_lock_owner`) (del modulo Report Colazioni).
 
@@ -474,9 +518,9 @@ def file_operation_lock(file_path: str, ignore_orphan_office_locks: bool = False
     if not ok:
         raise ExcelFileLockError(msg)
 
-    dir_name = os.path.dirname(os.path.abspath(clean_path))
-    if dir_name:
-        os.makedirs(dir_name, exist_ok=True)
+    ok_dir, dir_err = ensure_excel_parent_dir(clean_path)
+    if not ok_dir:
+        raise ExcelFileLockError(dir_err)
 
     sidecar = f"{clean_path}.lock"
     payload = {
@@ -506,6 +550,10 @@ def file_operation_lock(file_path: str, ignore_orphan_office_locks: bool = False
                 raise ExcelFileLockError(
                     f"Impossibile rimuovere il lock scaduto '{os.path.basename(sidecar)}': {rm_exc}"
                 ) from rm_exc
+        except (PermissionError, OSError) as io_exc:
+            raise ExcelFileLockError(
+                f"Accesso negato in scrittura nella cartella di '{os.path.basename(clean_path)}': {io_exc}"
+            ) from io_exc
 
     if not acquired:
         raise ExcelFileLockError(
