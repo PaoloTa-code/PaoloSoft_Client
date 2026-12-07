@@ -1286,6 +1286,16 @@ def test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit()
         assert ed.first_name_ed.property("reviewHighlight") == ""
         assert ed.first_name_ed.styleSheet() == ""
         assert ed.review_summary_frame.isHidden()
+
+        # Vincolo zero cifre su Cognome e Nome nel widget Desktop PyQt6
+        from PyQt6.QtGui import QValidator
+
+        assert ed.last_name_ed.validator() is not None
+        assert ed.first_name_ed.validator() is not None
+        assert ed.last_name_ed.validator().validate("R0SSI", 0)[0] == QValidator.State.Invalid
+        assert ed.first_name_ed.validator().validate("MARI0", 0)[0] == QValidator.State.Invalid
+        assert ed.last_name_ed.validator().validate("D'ANGELO ROSSI", 0)[0] == QValidator.State.Acceptable
+        assert ed.first_name_ed.validator().validate("MÜLLER", 0)[0] == QValidator.State.Acceptable
     finally:
         ed.close()
 

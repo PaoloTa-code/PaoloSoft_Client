@@ -4,8 +4,17 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QDate, Qt, QTimer, QUrl
-from PyQt6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtCore import QDate, QRegularExpression, Qt, QTimer, QUrl
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QKeySequence,
+    QRegularExpressionValidator,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -509,10 +518,13 @@ class GuestSlotEditorWidget(QWidget):
         self.guest_type_cb.currentIndexChanged.connect(self._refresh_conditional_state)
         form.addRow("Tipo Ospite (Alloggiati):", self.guest_type_cb)
 
+        no_digits_validator = QRegularExpressionValidator(QRegularExpression(r"^[^\d]*$"), self)
         self.last_name_ed = QLineEdit(str(self._guest_data.get("last_name") or ""))
         self.last_name_ed.setMaxLength(ALLOGGIATI_MAX_LAST_NAME_LEN)
+        self.last_name_ed.setValidator(no_digits_validator)
         self.first_name_ed = QLineEdit(str(self._guest_data.get("first_name") or ""))
         self.first_name_ed.setMaxLength(ALLOGGIATI_MAX_FIRST_NAME_LEN)
+        self.first_name_ed.setValidator(no_digits_validator)
         self.gender_cb = QComboBox()
         self.gender_cb.addItem("-- Seleziona --", "")
         self.gender_cb.addItem("Maschio (MALE)", "MALE")
