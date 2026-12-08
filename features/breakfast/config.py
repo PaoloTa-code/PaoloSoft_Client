@@ -179,6 +179,16 @@ def load_breakfast_settings() -> dict[str, Any]:
         "breakfast_child_price": _float_nonneg("breakfast_child_price", DEFAULT_BREAKFAST_CHILD_PRICE),
         "breakfast_box_price": _float_nonneg("breakfast_box_price", DEFAULT_BREAKFAST_BOX_PRICE),
         "breakfast_room_service_price": _float_nonneg("breakfast_room_service_price", DEFAULT_BREAKFAST_ROOM_SERVICE_PRICE),
+        "pms_extra_breakfast_product_id": _str("pms_extra_breakfast_product_id"),
+        "pms_extra_breakfast_category_id": _str("pms_extra_breakfast_category_id"),
+        "pms_extra_breakfast_category_name": _str("pms_extra_breakfast_category_name"),
+        "pms_extra_breakfast_vat_id": _str("pms_extra_breakfast_vat_id"),
+        "pms_extra_breakfast_description": _str("pms_extra_breakfast_description"),
+        "pms_room_service_product_id": _str("pms_room_service_product_id"),
+        "pms_room_service_category_id": _str("pms_room_service_category_id"),
+        "pms_room_service_category_name": _str("pms_room_service_category_name"),
+        "pms_room_service_vat_id": _str("pms_room_service_vat_id"),
+        "pms_room_service_description": _str("pms_room_service_description"),
     }
 
 
@@ -646,3 +656,223 @@ def set_breakfast_weekly_summary_body(body: str) -> None:
         body (str): Corpo personalizzato (vuoto per ripristinare il layout predefinito).
     """
     _set_value("breakfast_weekly_summary_body", (body or "").strip())
+
+
+BREAKFAST_POS_MAPPING_KEYS: tuple[str, ...] = (
+    "pms_extra_breakfast_product_id",
+    "pms_extra_breakfast_category_id",
+    "pms_extra_breakfast_category_name",
+    "pms_extra_breakfast_vat_id",
+    "pms_extra_breakfast_description",
+    "pms_room_service_product_id",
+    "pms_room_service_category_id",
+    "pms_room_service_category_name",
+    "pms_room_service_vat_id",
+    "pms_room_service_description",
+)
+
+
+def _get_str_value(key: str) -> str:
+    """Legge un valore testuale opzionale dal namespace `breakfast` (`_get_str_value`).
+
+    Args:
+        key (str): Chiave configurazione nel namespace `breakfast`.
+
+    Returns:
+        str: Valore stringa ripulito oppure `''`.
+    """
+    val = _get_value(key)
+    return val.strip() if isinstance(val, str) else ""
+
+
+def get_breakfast_pos_mapping() -> dict[str, str]:
+    """Restituisce tutte le chiavi di mappatura POS per Colazione Extra e Room Service (`get_breakfast_pos_mapping`).
+
+    Returns:
+        dict[str, str]: Dizionario con le 10 chiavi `pms_extra_breakfast_*` e `pms_room_service_*`.
+    """
+    ns = _read_breakfast_namespace()
+    return {
+        k: (ns.get(k).strip() if isinstance(ns.get(k), str) else "")
+        for k in BREAKFAST_POS_MAPPING_KEYS
+    }
+
+
+def get_pms_extra_breakfast_product_id() -> str:
+    """Restituisce l'ID prodotto POS collegato a Colazione Extra (`get_pms_extra_breakfast_product_id`).
+
+    Returns:
+        str: Identificativo articolo POS o stringa vuota.
+    """
+    return _get_str_value("pms_extra_breakfast_product_id")
+
+
+def set_pms_extra_breakfast_product_id(value: str) -> None:
+    """Salva l'ID prodotto POS collegato a Colazione Extra (`set_pms_extra_breakfast_product_id`).
+
+    Args:
+        value (str): Identificativo articolo POS.
+    """
+    _set_value("pms_extra_breakfast_product_id", (value or "").strip())
+
+
+def get_pms_extra_breakfast_category_id() -> str:
+    """Restituisce l'ID reparto POS collegato a Colazione Extra (`get_pms_extra_breakfast_category_id`).
+
+    Returns:
+        str: Identificativo reparto POS o stringa vuota.
+    """
+    return _get_str_value("pms_extra_breakfast_category_id")
+
+
+def set_pms_extra_breakfast_category_id(value: str) -> None:
+    """Salva l'ID reparto POS collegato a Colazione Extra (`set_pms_extra_breakfast_category_id`).
+
+    Args:
+        value (str): Identificativo reparto POS.
+    """
+    _set_value("pms_extra_breakfast_category_id", (value or "").strip())
+
+
+def get_pms_extra_breakfast_category_name() -> str:
+    """Restituisce il nome reparto POS collegato a Colazione Extra (`get_pms_extra_breakfast_category_name`).
+
+    Returns:
+        str: Nome reparto POS o stringa vuota.
+    """
+    return _get_str_value("pms_extra_breakfast_category_name")
+
+
+def set_pms_extra_breakfast_category_name(value: str) -> None:
+    """Salva il nome reparto POS collegato a Colazione Extra (`set_pms_extra_breakfast_category_name`).
+
+    Args:
+        value (str): Nome reparto POS.
+    """
+    _set_value("pms_extra_breakfast_category_name", (value or "").strip())
+
+
+def get_pms_extra_breakfast_vat_id() -> str:
+    """Restituisce l'ID aliquota IVA POS collegato a Colazione Extra (`get_pms_extra_breakfast_vat_id`).
+
+    Returns:
+        str: Identificativo IVA POS o stringa vuota.
+    """
+    return _get_str_value("pms_extra_breakfast_vat_id")
+
+
+def set_pms_extra_breakfast_vat_id(value: str) -> None:
+    """Salva l'ID aliquota IVA POS collegato a Colazione Extra (`set_pms_extra_breakfast_vat_id`).
+
+    Args:
+        value (str): Identificativo IVA POS.
+    """
+    _set_value("pms_extra_breakfast_vat_id", (value or "").strip())
+
+
+def get_pms_extra_breakfast_description() -> str:
+    """Restituisce la descrizione POS collegata a Colazione Extra (`get_pms_extra_breakfast_description`).
+
+    Returns:
+        str: Descrizione articolo POS o stringa vuota.
+    """
+    return _get_str_value("pms_extra_breakfast_description")
+
+
+def set_pms_extra_breakfast_description(value: str) -> None:
+    """Salva la descrizione POS collegata a Colazione Extra (`set_pms_extra_breakfast_description`).
+
+    Args:
+        value (str): Descrizione articolo POS.
+    """
+    _set_value("pms_extra_breakfast_description", (value or "").strip())
+
+
+def get_pms_room_service_product_id() -> str:
+    """Restituisce l'ID prodotto POS collegato a Room Service (`get_pms_room_service_product_id`).
+
+    Returns:
+        str: Identificativo articolo POS o stringa vuota.
+    """
+    return _get_str_value("pms_room_service_product_id")
+
+
+def set_pms_room_service_product_id(value: str) -> None:
+    """Salva l'ID prodotto POS collegato a Room Service (`set_pms_room_service_product_id`).
+
+    Args:
+        value (str): Identificativo articolo POS.
+    """
+    _set_value("pms_room_service_product_id", (value or "").strip())
+
+
+def get_pms_room_service_category_id() -> str:
+    """Restituisce l'ID reparto POS collegato a Room Service (`get_pms_room_service_category_id`).
+
+    Returns:
+        str: Identificativo reparto POS o stringa vuota.
+    """
+    return _get_str_value("pms_room_service_category_id")
+
+
+def set_pms_room_service_category_id(value: str) -> None:
+    """Salva l'ID reparto POS collegato a Room Service (`set_pms_room_service_category_id`).
+
+    Args:
+        value (str): Identificativo reparto POS.
+    """
+    _set_value("pms_room_service_category_id", (value or "").strip())
+
+
+def get_pms_room_service_category_name() -> str:
+    """Restituisce il nome reparto POS collegato a Room Service (`get_pms_room_service_category_name`).
+
+    Returns:
+        str: Nome reparto POS o stringa vuota.
+    """
+    return _get_str_value("pms_room_service_category_name")
+
+
+def set_pms_room_service_category_name(value: str) -> None:
+    """Salva il nome reparto POS collegato a Room Service (`set_pms_room_service_category_name`).
+
+    Args:
+        value (str): Nome reparto POS.
+    """
+    _set_value("pms_room_service_category_name", (value or "").strip())
+
+
+def get_pms_room_service_vat_id() -> str:
+    """Restituisce l'ID aliquota IVA POS collegato a Room Service (`get_pms_room_service_vat_id`).
+
+    Returns:
+        str: Identificativo IVA POS o stringa vuota.
+    """
+    return _get_str_value("pms_room_service_vat_id")
+
+
+def set_pms_room_service_vat_id(value: str) -> None:
+    """Salva l'ID aliquota IVA POS collegato a Room Service (`set_pms_room_service_vat_id`).
+
+    Args:
+        value (str): Identificativo IVA POS.
+    """
+    _set_value("pms_room_service_vat_id", (value or "").strip())
+
+
+def get_pms_room_service_description() -> str:
+    """Restituisce la descrizione POS collegata a Room Service (`get_pms_room_service_description`).
+
+    Returns:
+        str: Descrizione articolo POS o stringa vuota.
+    """
+    return _get_str_value("pms_room_service_description")
+
+
+def set_pms_room_service_description(value: str) -> None:
+    """Salva la descrizione POS collegata a Room Service (`set_pms_room_service_description`).
+
+    Args:
+        value (str): Descrizione articolo POS.
+    """
+    _set_value("pms_room_service_description", (value or "").strip())

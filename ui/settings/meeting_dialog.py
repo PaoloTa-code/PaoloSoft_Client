@@ -4,6 +4,8 @@ from core.exceptions import SettingsPortNotRegisteredError
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
     QVBoxLayout,
     QTabWidget,
@@ -111,6 +113,31 @@ class MeetingRoomDialog(QDialog):
         common_form.addRow(self.tr("Numero Ordine:"), self.order_input)
         common_form.addRow(self.tr("Tariffa Netta Predefinita (€):"), self.net_rate_input)
         common_form.addRow(self.tr("Capienza Massima Generale (Pax):"), self.max_pax_input)
+
+        self.pms_send_cb = QCheckBox(self.tr("Invia automaticamente la Sala Meeting sul conto TeamSystem PMS"))
+        self.pms_product_combo = QComboBox()
+        self.pms_product_combo.addItem(self.tr("-- Nessun articolo POS collegato --"), None)
+        try:
+            pos_cat = CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+            for prod in getattr(pos_cat, "products", ()) or ():
+                if not getattr(prod, "active", True):
+                    continue
+                self.pms_product_combo.addItem(
+                    f"{prod.description} — € {float(prod.unit_price_eur or 0.0):.2f} ({prod.charge_category_name})",
+                    prod,
+                )
+        except Exception:
+            pass
+        self.pms_desc_input = QLineEdit()
+        self.pms_desc_input.setPlaceholderText(self.tr("Descrizione addebito su conto PMS (opzionale)"))
+        self._pms_cat_id: Optional[str] = None
+        self._pms_cat_name: str = ""
+        self._pms_vat_id: Optional[str] = None
+        self.pms_product_combo.currentIndexChanged.connect(self._on_meeting_pos_product_changed)
+
+        common_form.addRow("", self.pms_send_cb)
+        common_form.addRow(self.tr("Articolo POS PMS:"), self.pms_product_combo)
+        common_form.addRow(self.tr("Descrizione PMS:"), self.pms_desc_input)
         tab_info_layout.addLayout(common_form)
 
         # Dynamic Sub-tabs for all SupportedLanguages
@@ -219,6 +246,25 @@ class MeetingRoomDialog(QDialog):
                 self.order_input.setValue(room.sort_order or 0)
                 self.net_rate_input.setValue(room.default_net_rate or 400.0)
                 self.max_pax_input.setValue(room.max_occupancy or 30)
+                self._pms_cat_id = getattr(room, "pms_charge_category_id", None)
+                self._pms_cat_name = str(getattr(room, "pms_charge_category_name", "") or "")
+                self._pms_vat_id = getattr(room, "pms_vat_id", None)
+                self.pms_desc_input.setText(str(getattr(room, "pms_description", "") or ""))
+                self.pms_send_cb.setChecked(bool(getattr(room, "send_to_pms", False)))
+                saved_pid = str(getattr(room, "pms_product_id", "") or "").strip()
+                if saved_pid:
+                    self.pms_product_combo.blockSignals(True)
+                    matched_idx = -1
+                    for idx_p in range(1, self.pms_product_combo.count()):
+                        p_obj = self.pms_product_combo.itemData(idx_p)
+                        if p_obj is not None and getattr(p_obj, "id", None) == saved_pid:
+                            matched_idx = idx_p
+                            break
+                    if matched_idx < 0:
+                        self.pms_product_combo.addItem(f"ID POS: {saved_pid}", saved_pid)
+                        matched_idx = self.pms_product_combo.count() - 1
+                    self.pms_product_combo.setCurrentIndex(matched_idx)
+                    self.pms_product_combo.blockSignals(False)
                 for code, inp in self.name_inputs.items():
                     inp.setText(room.get_raw_localized("name", code))
                 for code, inp in self.desc_inputs.items():
@@ -384,6 +430,12 @@ class MeetingRoomDialog(QDialog):
             "sort_order": self.order_input.value(),
             "default_net_rate": self.net_rate_input.value(),
             "max_occupancy": self.max_pax_input.value(),
+            "pms_product_id": self._selected_meeting_pos_product_id(),
+            "pms_charge_category_id": self._pms_cat_id,
+            "pms_charge_category_name": self._pms_cat_name,
+            "pms_vat_id": self._pms_vat_id,
+            "pms_description": self.pms_desc_input.text().strip(),
+            "send_to_pms": bool(self.pms_send_cb.isChecked()),
             "translations": translations,
             "layouts": [
                 {
@@ -409,3 +461,32 @@ class MeetingRoomDialog(QDialog):
                 self.tr("Errore"),
                 self.tr("Impossibile salvare la sala meeting: {error}").format(error=str(e)),
             )
+
+    def _on_meeting_pos_product_changed(self, _index: int) -> None:
+        """Aggiorna reparto/IVA e flag PMS quando viene scelto un articolo POS per la sala (`_on_meeting_pos_product_changed`).
+
+        Args:
+            _index (int): Indice selezionato nella combobox articoli POS.
+        """
+        data = self.pms_product_combo.currentData()
+        if data is None or isinstance(data, str):
+            return
+        self._pms_cat_id = getattr(data, "charge_category_id", None)
+        self._pms_cat_name = str(getattr(data, "charge_category_name", "") or "")
+        self._pms_vat_id = getattr(data, "vat_id", None)
+        if not self.pms_desc_input.text().strip() and getattr(data, "description", ""):
+            self.pms_desc_input.setText(str(data.description))
+        self.pms_send_cb.setChecked(True)
+
+    def _selected_meeting_pos_product_id(self) -> Optional[str]:
+        """Restituisce l'ID dell'articolo POS associato alla sala meeting (`_selected_meeting_pos_product_id`).
+
+        Returns:
+            Optional[str]: Identificativo TeamSystem del prodotto POS oppure `None`.
+        """
+        data = self.pms_product_combo.currentData()
+        if isinstance(data, str):
+            return data.strip() or None
+        if data is not None:
+            return str(getattr(data, "id", "") or "").strip() or None
+        return None

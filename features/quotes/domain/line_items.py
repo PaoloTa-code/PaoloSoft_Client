@@ -148,6 +148,15 @@ class AbstractSupplement(BillableLineItem, ABC):
         pricing_logic: PricingLogic,
         snapshot_supplement_name: str,
         snapshot_supplement_description: str = "",
+        *,
+        pms_product_id: Optional[str] = None,
+        pms_charge_category_id: Optional[str] = None,
+        pms_charge_category_name: str = "",
+        pms_vat_id: Optional[str] = None,
+        pms_vat_rate: Optional[float] = None,
+        pms_description: str = "",
+        send_to_pms: bool = False,
+        target_room_index: Optional[int] = None,
     ) -> "SupplementLineItem":
         """Esegue l'operazione di creazione (`create`) di `AbstractSupplement`.
 
@@ -158,6 +167,14 @@ class AbstractSupplement(BillableLineItem, ABC):
             pricing_logic (PricingLogic): Parametro relativo a tariffazione logica di calcolo (`pricing_logic`).
             snapshot_supplement_name (str): Stringa o testo per snapshot supplemento nome (`snapshot_supplement_name`).
             snapshot_supplement_description (str): Parametro relativo a snapshot supplemento descrizione (`snapshot_supplement_description`).
+            pms_product_id (Optional[str]): Identificativo eventuale dell'articolo POS su TeamSystem.
+            pms_charge_category_id (Optional[str]): Identificativo reparto/categoria addebito su TeamSystem.
+            pms_charge_category_name (str): Nome reparto PMS.
+            pms_vat_id (Optional[str]): Identificativo aliquota IVA TeamSystem.
+            pms_vat_rate (Optional[float]): Aliquota percentuale IVA associata.
+            pms_description (str): Descrizione specifica da inviare sul conto PMS.
+            send_to_pms (bool): Se `True`, l'addebito viene inserito automaticamente sul conto PMS.
+            target_room_index (Optional[int]): Indice 0-based camera target o `None` per conto `MAIN`.
 
         Returns:
             'SupplementLineItem': Istanza di `'SupplementLineItem'` risultante dall'esecuzione.
@@ -170,6 +187,8 @@ class AbstractSupplement(BillableLineItem, ABC):
             PricingLogic.PER_NIGHT: PerNightSupplementLineItem,
             PricingLogic.PER_DAY: PerDaySupplementLineItem,
             PricingLogic.PER_PERSON: PerPersonSupplementLineItem,
+            PricingLogic.PER_PERSON_PER_NIGHT: PerPersonPerNightSupplementLineItem,
+            PricingLogic.PER_PERSON_PER_DAY: PerPersonPerDaySupplementLineItem,
             PricingLogic.PER_UNIT: PerUnitSupplementLineItem,
         }
         if pricing_logic not in subclass_map:
@@ -182,6 +201,14 @@ class AbstractSupplement(BillableLineItem, ABC):
             pricing_logic=pricing_logic,
             snapshot_supplement_name=snapshot_supplement_name,
             snapshot_supplement_description=snapshot_supplement_description,
+            pms_product_id=pms_product_id,
+            pms_charge_category_id=pms_charge_category_id,
+            pms_charge_category_name=pms_charge_category_name,
+            pms_vat_id=pms_vat_id,
+            pms_vat_rate=pms_vat_rate,
+            pms_description=pms_description,
+            send_to_pms=bool(send_to_pms),
+            target_room_index=target_room_index,
         )
 
 
@@ -367,6 +394,41 @@ class SupplementLineItem(AbstractSupplement, ABC):
     pricing_logic: PricingLogic
     snapshot_supplement_name: str
     snapshot_supplement_description: str = ""
+    pms_product_id: Optional[str] = None
+    pms_charge_category_id: Optional[str] = None
+    pms_charge_category_name: str = ""
+    pms_vat_id: Optional[str] = None
+    pms_vat_rate: Optional[float] = None
+    pms_description: str = ""
+    send_to_pms: bool = False
+    target_room_index: Optional[int] = None
+
+    def calculate_effective_pms_quantity(self, stay: StayPeriod, party: PartyComposition) -> int:
+        """Restituisce la quantità intera aggregata equivalente per il conto PMS (`calculate_effective_pms_quantity`).
+
+        Garantisce che `round_currency(unit_price * effective_qty) == calculate_total(stay, party)`.
+
+        Args:
+            stay (StayPeriod): Periodo del soggiorno.
+            party (PartyComposition): Composizione ospiti.
+
+        Returns:
+            int: Quantità moltiplicata per notti/giorni/ospiti in base a `pricing_logic`.
+        """
+        q = max(1, int(self.quantity or 1))
+        nights = max(1, int(stay.nights or 1))
+        guests = max(1, int(party.total_guests or 1))
+        if self.pricing_logic == PricingLogic.PER_NIGHT:
+            return q * nights
+        if self.pricing_logic == PricingLogic.PER_DAY:
+            return q * (nights + 1)
+        if self.pricing_logic == PricingLogic.PER_PERSON:
+            return q * guests
+        if self.pricing_logic == PricingLogic.PER_PERSON_PER_NIGHT:
+            return q * guests * nights
+        if self.pricing_logic == PricingLogic.PER_PERSON_PER_DAY:
+            return q * guests * (nights + 1)
+        return q
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `SupplementLineItem`.
@@ -480,6 +542,44 @@ class PerPersonSupplementLineItem(SupplementLineItem):
             float: Valore numerico o monetario calcolato.
         """
         return round_currency(to_decimal(self.default_price) * self.quantity * party.total_guests)
+
+
+@dataclass(frozen=True, slots=True)
+class PerPersonPerNightSupplementLineItem(SupplementLineItem):
+    """Classe `PerPersonPerNightSupplementLineItem` per supplementi calcolati a persona, a notte."""
+
+    def calculate_total(self, stay: StayPeriod, party: PartyComposition) -> float:
+        """Calcola totale moltiplicando prezzo, quantità, ospiti e notti (`calculate_total`).
+
+        Args:
+            stay (StayPeriod): Oggetto `StayPeriod` del soggiorno.
+            party (PartyComposition): Composizione ospiti.
+
+        Returns:
+            float: Importo totale calcolato.
+        """
+        return round_currency(
+            to_decimal(self.default_price) * self.quantity * max(1, party.total_guests) * stay.nights
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PerPersonPerDaySupplementLineItem(SupplementLineItem):
+    """Classe `PerPersonPerDaySupplementLineItem` per supplementi calcolati a persona, al giorno."""
+
+    def calculate_total(self, stay: StayPeriod, party: PartyComposition) -> float:
+        """Calcola totale moltiplicando prezzo, quantità, ospiti e giorni (`calculate_total`).
+
+        Args:
+            stay (StayPeriod): Oggetto `StayPeriod` del soggiorno.
+            party (PartyComposition): Composizione ospiti.
+
+        Returns:
+            float: Importo totale calcolato.
+        """
+        return round_currency(
+            to_decimal(self.default_price) * self.quantity * max(1, party.total_guests) * (stay.nights + 1)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -610,6 +710,12 @@ class MeetingRoomLineItem(BillableLineItem):
     meeting_date: Optional[date] = None
     snapshot_meeting_room_description: str = ""
     max_occupancy: int = 0
+    pms_product_id: Optional[str] = None
+    pms_charge_category_id: Optional[str] = None
+    pms_charge_category_name: str = ""
+    pms_vat_id: Optional[str] = None
+    pms_description: str = ""
+    send_to_pms: bool = False
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `MeetingRoomLineItem`.

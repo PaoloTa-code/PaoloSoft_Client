@@ -148,7 +148,7 @@
           "System"
         ],
         "summary": "Restore System Backup",
-        "description": "Endpoint HTTP `POST /api/v1/system/backups/restore` per ripristinare un backup certificato sul Server.\n\nArgs:\n    req (SystemBackupRestoreSchema): Nome file del backup e flag esplicito di conferma ripristino.\n\nReturns:\n    dict[str, Any]: Esito del ripristino completato sul Server.\n\nRaises:\n    HTTPException: Con 422 se manca `confirm_restore`, 404 se file inesistente, 400/500 se ripristino non riuscito.",
+        "description": "Endpoint HTTP `POST /api/v1/system/backups/restore` per ripristinare un backup certificato sul Server.\n\nArgs:\n    req (SystemBackupRestoreSchema): Nome file del backup e flag esplicito di conferma ripristino.\n    request (Request): Richiesta HTTP FastAPI corrente per coordinare lo scheduler durante il ripristino.\n\nReturns:\n    dict[str, Any]: Esito del ripristino completato sul Server.\n\nRaises:\n    HTTPException: Con 422 se manca `confirm_restore`, 404 se file inesistente, 400/500 se ripristino non riuscito.",
         "operationId": "restore_system_backup_api_v1_system_backups_restore_post",
         "requestBody": {
           "content": {
@@ -2538,7 +2538,7 @@
           "Sessions & Locks"
         ],
         "summary": "List Document Locks",
-        "description": "Endpoint HTTP `GET /api/v1/locks` per elencare tutti i lock di modifica attivi sui documenti.\n\nReturns:\n    dict[str, Any]: Elenco dei lock correnti nel database Server (al netto dei lock scaduti).",
+        "description": "Endpoint HTTP `GET /api/v1/locks` in sola lettura per elencare i lock attivi sui documenti.\n\nReturns:\n    dict[str, Any]: Elenco dei lock correnti associati a sessioni con heartbeat valido.",
         "operationId": "list_document_locks_api_v1_locks_get",
         "responses": {
           "200": {
@@ -4574,6 +4574,130 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PmsPaymentMethodsResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/pos-catalog": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Get Pos Catalog",
+        "description": "Restituisce il catalogo reparti e articoli POS PMS dalla cache Firebird (`get_pos_catalog`).\n\nArgs:\n    auto_sync_if_empty (bool): Se `True` e la cache locale è vuota, tenta una sincronizzazione Layer 1 fail-open.\n    layer1_only (bool): Se `True`, evita l'avvio di Chromium durante l'auto-sync iniziale.\n\nReturns:\n    PmsPosCatalogResponseSchema: Elenco di reparti/IVA e articoli POS disponibili.",
+        "operationId": "get_pos_catalog_api_v1_pms_pos_catalog_get",
+        "parameters": [
+          {
+            "name": "auto_sync_if_empty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Auto Sync If Empty"
+            }
+          },
+          {
+            "name": "layer1_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Layer1 Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsPosCatalogResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/pos-catalog/sync": {
+      "post": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Sync Pos Catalog",
+        "description": "Sincronizza live dal PMS TeamSystem reparti (`ChargeCategories`) e articoli POS (`Products`) (`sync_pos_catalog`).\n\nArgs:\n    unattended (bool): Se `True`, opera senza aprire browser interattivo su sfida 2FA/CAPTCHA.\n    headless (Optional[bool]): Sovrascrittura opzionale modalità headless Playwright.\n    allow_browser_refresh (bool): Se `False`, tenta esclusivamente Layer 1 HTTP diretto.\n\nReturns:\n    PmsPosCatalogSyncResponseSchema: Catalogo POS aggiornato e salvato su Firebird con i conteggi.\n\nRaises:\n    HTTPException: Con codice `409` se TeamSystem richiede verifica sicurezza interattiva.",
+        "operationId": "sync_pos_catalog_api_v1_pms_pos_catalog_sync_post",
+        "parameters": [
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "allow_browser_refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Allow Browser Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsPosCatalogSyncResponseSchema"
                 }
               }
             }
@@ -7785,6 +7909,179 @@
         }
       }
     },
+    "/api/v1/checkin/sessions/{session_id}/queue-pc": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Queue Session For Pc",
+        "description": "Inoltra la sessione check-in alla Coda Revisione di `PaoloSoft_Client` Desktop (`queue_session_for_pc`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Sessione con stato `QUEUED_FOR_PC`.",
+        "operationId": "queue_session_for_pc_api_v1_checkin_sessions__session_id__queue_pc_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Queue Session For Pc Api V1 Checkin Sessions  Session Id  Queue Pc Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/parking-mapping": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Checkin Parking Mapping",
+        "description": "Restituisce la mappatura corrente dei veicoli check-in verso gli articoli POS TeamSystem (`get_checkin_parking_mapping`).\n\nReturns:\n    dict[str, Any]: Dizionario con `ok` e la mappa `mapping` (`auto`, `van`, `bus`, `moto`).",
+        "operationId": "get_checkin_parking_mapping_api_v1_checkin_parking_mapping_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Checkin Parking Mapping Api V1 Checkin Parking Mapping Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Put Checkin Parking Mapping",
+        "description": "Salva la mappatura dei veicoli check-in verso gli articoli POS TeamSystem (`put_checkin_parking_mapping`).\n\nArgs:\n    body (CheckinParkingMappingSchema): ID articoli POS associati a `auto`, `van`, `bus` e `moto`.\n    _admin (None): Dipendenza di controllo privilegi desktop.\n\nReturns:\n    dict[str, Any]: Dizionario con `ok` e la mappa `mapping` normalizzata salvata.",
+        "operationId": "put_checkin_parking_mapping_api_v1_checkin_parking_mapping_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinParkingMappingSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Put Checkin Parking Mapping Api V1 Checkin Parking Mapping Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/submit-pms": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Submit Session To Pms",
+        "description": "Scrive/sovrascrive gli ospiti `Ospite 1..N` nel tab `Alloggi` di TeamSystem e carica le foto garanzia nel tab `Allegati` (`submit_session_to_pms`).\n\n**Guardrail inderogabile**: non esegue mai check-in finale (`ReservedResourcesCheckIn`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (Optional[SubmitPmsRequestSchema]): Opzioni `operation_id` e `upload_guarantee`.\n\nReturns:\n    dict[str, Any]: Esito sincronizzazione ospiti, esito allegati garanzia e sessione aggiornata.",
+        "operationId": "submit_session_to_pms_api_v1_checkin_sessions__session_id__submit_pms_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SubmitPmsRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Submit Session To Pms Api V1 Checkin Sessions  Session Id  Submit Pms Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/checkin/sessions/{session_id}/guarantee": {
       "post": {
         "tags": [
@@ -8081,113 +8378,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/checkin/sessions/{session_id}/queue-pc": {
-      "post": {
-        "tags": [
-          "Check-in Smartphone"
-        ],
-        "summary": "Queue Session For Pc",
-        "description": "Inoltra la sessione check-in alla Coda Revisione di `PaoloSoft_Client` Desktop (`queue_session_for_pc`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Sessione con stato `QUEUED_FOR_PC`.",
-        "operationId": "queue_session_for_pc_api_v1_checkin_sessions__session_id__queue_pc_post",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Queue Session For Pc Api V1 Checkin Sessions  Session Id  Queue Pc Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/checkin/sessions/{session_id}/submit-pms": {
-      "post": {
-        "tags": [
-          "Check-in Smartphone"
-        ],
-        "summary": "Submit Session To Pms",
-        "description": "Scrive/sovrascrive gli ospiti `Ospite 1..N` nel tab `Alloggi` di TeamSystem e carica le foto garanzia nel tab `Allegati` (`submit_session_to_pms`).\n\n**Guardrail inderogabile**: non esegue mai check-in finale (`ReservedResourcesCheckIn`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (Optional[SubmitPmsRequestSchema]): Opzioni `operation_id` e `upload_guarantee`.\n\nReturns:\n    dict[str, Any]: Esito sincronizzazione ospiti, esito allegati garanzia e sessione aggiornata.",
-        "operationId": "submit_session_to_pms_api_v1_checkin_sessions__session_id__submit_pms_post",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/SubmitPmsRequestSchema"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Submit Session To Pms Api V1 Checkin Sessions  Session Id  Submit Pms Post"
-                }
               }
             }
           },
@@ -8615,6 +8805,56 @@
             "type": "number",
             "title": "Breakfast Room Service Price",
             "default": 20.0
+          },
+          "pms_extra_breakfast_product_id": {
+            "type": "string",
+            "title": "Pms Extra Breakfast Product Id",
+            "default": ""
+          },
+          "pms_extra_breakfast_category_id": {
+            "type": "string",
+            "title": "Pms Extra Breakfast Category Id",
+            "default": ""
+          },
+          "pms_extra_breakfast_category_name": {
+            "type": "string",
+            "title": "Pms Extra Breakfast Category Name",
+            "default": ""
+          },
+          "pms_extra_breakfast_vat_id": {
+            "type": "string",
+            "title": "Pms Extra Breakfast Vat Id",
+            "default": ""
+          },
+          "pms_extra_breakfast_description": {
+            "type": "string",
+            "title": "Pms Extra Breakfast Description",
+            "default": ""
+          },
+          "pms_room_service_product_id": {
+            "type": "string",
+            "title": "Pms Room Service Product Id",
+            "default": ""
+          },
+          "pms_room_service_category_id": {
+            "type": "string",
+            "title": "Pms Room Service Category Id",
+            "default": ""
+          },
+          "pms_room_service_category_name": {
+            "type": "string",
+            "title": "Pms Room Service Category Name",
+            "default": ""
+          },
+          "pms_room_service_vat_id": {
+            "type": "string",
+            "title": "Pms Room Service Vat Id",
+            "default": ""
+          },
+          "pms_room_service_description": {
+            "type": "string",
+            "title": "Pms Room Service Description",
+            "default": ""
           }
         },
         "type": "object",
@@ -10052,6 +10292,33 @@
         "type": "object",
         "title": "CheckinModelWarmupRequestSchema",
         "description": "Richiesta di pre-caricamento immediato del modello VLM in VRAM e/o riavvio runtime Ollama locale (`CheckinModelWarmupRequestSchema`).\n\nAttributes:\n    model (Optional[str]): Tag modello Ollama opzionale (default: modello attivo in configurazione).\n    num_ctx (Optional[int]): Context window opzionale da allocare (`1024..65536`).\n    keep_alive (Optional[Union[int, str]]): Parametro `keep_alive` opzionale (default: valore configurato, es. `-1`).\n    restart_ollama (bool): Se `True` (e Ollama è locale), riavvia `ollama serve` con `OLLAMA_FLASH_ATTENTION`/`OLLAMA_KV_CACHE_TYPE` aggiornati prima del warmup.\n    apply_runtime_env (bool): Se `True`, persiste le variabili `OLLAMA_*` nel profilo utente Windows."
+      },
+      "CheckinParkingMappingSchema": {
+        "properties": {
+          "auto": {
+            "type": "string",
+            "title": "Auto",
+            "default": ""
+          },
+          "van": {
+            "type": "string",
+            "title": "Van",
+            "default": ""
+          },
+          "bus": {
+            "type": "string",
+            "title": "Bus",
+            "default": ""
+          },
+          "moto": {
+            "type": "string",
+            "title": "Moto",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CheckinParkingMappingSchema",
+        "description": "Mappatura delle tipologie veicolo del Check-in verso gli articoli POS TeamSystem (`CheckinParkingMappingSchema`).\n\nAttributes:\n    auto (str): ID prodotto POS TeamSystem associato a `Auto`.\n    van (str): ID prodotto POS TeamSystem associato a `Van`.\n    bus (str): ID prodotto POS TeamSystem associato a `Bus`.\n    moto (str): ID prodotto POS TeamSystem associato a `Moto`."
       },
       "CheckinSessionCreateRequestSchema": {
         "properties": {
@@ -13426,7 +13693,8 @@
         "properties": {
           "charge_category_name": {
             "type": "string",
-            "title": "Charge Category Name"
+            "title": "Charge Category Name",
+            "default": ""
           },
           "description": {
             "type": "string",
@@ -13482,11 +13750,41 @@
             "type": "string",
             "title": "Booker Name",
             "default": ""
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "vat_id": {
+            "type": "string",
+            "title": "Vat Id",
+            "default": ""
+          },
+          "pms_product_id": {
+            "type": "string",
+            "title": "Pms Product Id",
+            "default": ""
+          },
+          "target_room_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Room Index"
+          },
+          "dedupe_scope": {
+            "type": "string",
+            "title": "Dedupe Scope",
+            "default": "exact"
           }
         },
         "type": "object",
         "required": [
-          "charge_category_name",
           "description",
           "unit_price_eur"
         ],
@@ -13768,6 +14066,21 @@
             "type": "number",
             "title": "Execution Time Sec",
             "default": 0.0
+          },
+          "charges_inserted_count": {
+            "type": "integer",
+            "title": "Charges Inserted Count",
+            "default": 0
+          },
+          "charges_skipped_count": {
+            "type": "integer",
+            "title": "Charges Skipped Count",
+            "default": 0
+          },
+          "charges_error_count": {
+            "type": "integer",
+            "title": "Charges Error Count",
+            "default": 0
           }
         },
         "type": "object",
@@ -14057,6 +14370,235 @@
         "type": "object",
         "title": "PmsPaymentMethodsResponseSchema",
         "description": "Schema Pydantic `PmsPaymentMethodsResponseSchema` per la risposta dell'endpoint `GET /api/v1/pms/payment-methods` (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    ok (bool): Indica se l'interrogazione è stata completata senza errori bloccanti.\n    provider (str): Identificativo del provider PMS attivo.\n    source (str): Provenienza dei dati (`'layer1'`, `'cache'`, `'fallback'`).\n    payment_methods (list[PmsPaymentMethodSchema]): Elenco delle modalità di pagamento PMS disponibili.\n    message (str): Eventuale nota diagnostica (es. sessione Layer 1 non attiva)."
+      },
+      "PmsPosCatalogResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/PmsPosDepartmentSchema"
+            },
+            "type": "array",
+            "title": "Departments"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/PmsPosProductSchema"
+            },
+            "type": "array",
+            "title": "Products"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "cache"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PmsPosCatalogResponseSchema",
+        "description": "Schema Pydantic per la risposta `GET /api/v1/pms/pos-catalog` (`PmsPosCatalogResponseSchema`).\n\nAttributes:\n    ok (bool): Esito della lettura catalogo POS.\n    departments (list[PmsPosDepartmentSchema]): Elenco reparti/categorie POS attive.\n    products (list[PmsPosProductSchema]): Elenco articoli POS attivi.\n    synced_at (Optional[str]): Timestamp ISO-8601 UTC dell'ultima sincronizzazione.\n    source (str): Provenienza dati (`'cache'`, `'graphql_direct'`, `'playwright_graphql'`).\n    message (str): Eventuale nota diagnostica."
+      },
+      "PmsPosCatalogSyncResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/PmsPosDepartmentSchema"
+            },
+            "type": "array",
+            "title": "Departments"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/PmsPosProductSchema"
+            },
+            "type": "array",
+            "title": "Products"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "cache"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          },
+          "departments_count": {
+            "type": "integer",
+            "title": "Departments Count",
+            "default": 0
+          },
+          "products_count": {
+            "type": "integer",
+            "title": "Products Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "PmsPosCatalogSyncResponseSchema",
+        "description": "Schema Pydantic per la risposta `POST /api/v1/pms/pos-catalog/sync` (`PmsPosCatalogSyncResponseSchema`).\n\nAttributes:\n    departments_count (int): Totale reparti salvati in cache.\n    products_count (int): Totale articoli salvati in cache."
+      },
+      "PmsPosDepartmentSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          },
+          "default_vat_id": {
+            "type": "string",
+            "title": "Default Vat Id",
+            "default": ""
+          },
+          "default_vat_code": {
+            "type": "string",
+            "title": "Default Vat Code",
+            "default": ""
+          },
+          "default_vat_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Vat Rate"
+          },
+          "stay_included": {
+            "type": "boolean",
+            "title": "Stay Included",
+            "default": false
+          },
+          "city_tax": {
+            "type": "boolean",
+            "title": "City Tax",
+            "default": false
+          },
+          "display_label": {
+            "type": "string",
+            "title": "Display Label",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PmsPosDepartmentSchema",
+        "description": "Schema Pydantic per un reparto/categoria addebiti POS su TeamSystem PMS (`PmsPosDepartmentSchema`).\n\nAttributes:\n    id (str): Identificativo univoco della categoria di addebito (`chargeCategoryId`).\n    name (str): Denominazione del reparto (es. `'CAMERA'`, `'MINIBAR'`, `'PARKING'`).\n    code (str): Codice breve opzionale del reparto.\n    default_vat_id (str): Identificativo IVA predefinita (`vatId`).\n    default_vat_code (str): Etichetta/codice breve IVA.\n    default_vat_rate (Optional[float]): Percentuale IVA numerica (es. `10.0`).\n    stay_included (bool): Indica se la categoria appartiene al soggiorno camera.\n    city_tax (bool): Indica se la categoria rappresenta la tassa di soggiorno.\n    display_label (str): Etichetta formattata `<REPARTO> (IVA: <aliquota>%)`."
+      },
+      "PmsPosProductSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "unit_price_eur": {
+            "type": "number",
+            "title": "Unit Price Eur",
+            "default": 0.0
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "title": "Unit Price Cents",
+            "default": 0
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "charge_category_name": {
+            "type": "string",
+            "title": "Charge Category Name",
+            "default": ""
+          },
+          "vat_id": {
+            "type": "string",
+            "title": "Vat Id",
+            "default": ""
+          },
+          "vat_code": {
+            "type": "string",
+            "title": "Vat Code",
+            "default": ""
+          },
+          "vat_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vat Rate"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "description"
+        ],
+        "title": "PmsPosProductSchema",
+        "description": "Schema Pydantic per un articolo POS predefinito sincronizzato da TeamSystem PMS (`PmsPosProductSchema`).\n\nAttributes:\n    id (str): Identificativo univoco dell'articolo su TeamSystem (`productId`).\n    description (str): Descrizione dell'articolo POS.\n    unit_price_eur (float): Tariffa unitaria predefinita in Euro (lordo IVA).\n    unit_price_cents (int): Tariffa unitaria predefinita in centesimi interi.\n    charge_category_id (str): ID del reparto (`ChargeCategory`) associato.\n    charge_category_name (str): Nome leggibile del reparto associato.\n    vat_id (str): ID IVA associata.\n    vat_code (str): Codice/etichetta IVA associata.\n    vat_rate (Optional[float]): Aliquota percentuale IVA.\n    active (bool): Stato attivo su TeamSystem (`auditable.state == 'ACTIVE'`)."
       },
       "PmsProviderSummarySchema": {
         "properties": {
@@ -14371,6 +14913,13 @@
               }
             ],
             "title": "Deposit Payment Method Id"
+          },
+          "bill_charges": {
+            "items": {
+              "$ref": "#/components/schemas/PmsBillChargeItemSchema"
+            },
+            "type": "array",
+            "title": "Bill Charges"
           },
           "headless": {
             "anyOf": [
@@ -16325,11 +16874,27 @@
             "type": "boolean",
             "title": "Upload Auth Form",
             "default": true
+          },
+          "car_option_override": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Car Option Override"
+          },
+          "skip_parking_charge": {
+            "type": "boolean",
+            "title": "Skip Parking Charge",
+            "default": false
           }
         },
         "type": "object",
         "title": "SubmitPmsRequestSchema",
-        "description": "Parametri opzionali per l'invio di una sessione check-in a TeamSystem (`SubmitPmsRequestSchema`).\n\nAttributes:\n    operation_id (Optional[str]): Identificativo opzionale per polling progress bar live (`/api/v1/pms/operations/{id}/progress`).\n    upload_guarantee (bool): Se `True` (default), carica le foto garanzia nel tab `Allegati`.\n    upload_documents (bool): Se `True` (default), carica anche le foto fronte/retro dei documenti ospiti nel tab `Allegati`.\n    upload_auth_form (bool): Se `True` (default), carica anche il Modulo Autorizzazione firmato nel tab `Allegati`."
+        "description": "Parametri opzionali per l'invio di una sessione check-in a TeamSystem (`SubmitPmsRequestSchema`).\n\nAttributes:\n    operation_id (Optional[str]): Identificativo opzionale per polling progress bar live (`/api/v1/pms/operations/{id}/progress`).\n    upload_guarantee (bool): Se `True` (default), carica le foto garanzia nel tab `Allegati`.\n    upload_documents (bool): Se `True` (default), carica anche le foto fronte/retro dei documenti ospiti nel tab `Allegati`.\n    upload_auth_form (bool): Se `True` (default), carica anche il Modulo Autorizzazione firmato nel tab `Allegati`.\n    car_option_override (Optional[str]): Eventuale opzione veicolo selezionata dall'operatore in risposta al prompt (`PS-CHK-011`).\n    skip_parking_charge (bool): Se `True`, prosegue senza inserire alcun addebito parcheggio anche su `PS-CHK-011`."
       },
       "SystemAdminUpdateSchema": {
         "properties": {

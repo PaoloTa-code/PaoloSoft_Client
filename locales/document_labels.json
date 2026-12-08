@@ -99,7 +99,15 @@
     "room_notes_title": "Note:",
     "stay_note_label": "Soggiorno",
     "cleaning_note_label": "Pulizia",
-    "meal_note_label": "Pasti"
+    "meal_note_label": "Pasti",
+    "included_label": "Incluso",
+    "unit_night_sg": "notte",
+    "unit_night_pl": "notti",
+    "unit_day_sg": "giorno",
+    "unit_day_pl": "giorni",
+    "unit_person_sg": "persona",
+    "unit_person_pl": "ospiti",
+    "unit_guest_sg": "ospite"
   },
   "EN": {
     "quote": "Quote for your Stay",
@@ -201,7 +209,15 @@
     "room_notes_title": "Notes:",
     "stay_note_label": "Stay",
     "cleaning_note_label": "Housekeeping",
-    "meal_note_label": "Meals"
+    "meal_note_label": "Meals",
+    "included_label": "Included",
+    "unit_night_sg": "night",
+    "unit_night_pl": "nights",
+    "unit_day_sg": "day",
+    "unit_day_pl": "days",
+    "unit_person_sg": "person",
+    "unit_person_pl": "guests",
+    "unit_guest_sg": "guest"
   },
   "DE": {
     "quote": "Aufenthaltsangebot",
@@ -303,7 +319,15 @@
     "room_notes_title": "Notizen:",
     "stay_note_label": "Aufenthalt",
     "cleaning_note_label": "Reinigung",
-    "meal_note_label": "Mahlzeiten"
+    "meal_note_label": "Mahlzeiten",
+    "included_label": "Inklusive",
+    "unit_night_sg": "Nacht",
+    "unit_night_pl": "Nächte",
+    "unit_day_sg": "Tag",
+    "unit_day_pl": "Tage",
+    "unit_person_sg": "Person",
+    "unit_person_pl": "Gäste",
+    "unit_guest_sg": "Gast"
   },
   "FR": {
     "quote": "Devis de Séjour",
@@ -405,7 +429,15 @@
     "room_notes_title": "Remarques:",
     "stay_note_label": "Séjour",
     "cleaning_note_label": "Ménage",
-    "meal_note_label": "Repas"
+    "meal_note_label": "Repas",
+    "included_label": "Inclus",
+    "unit_night_sg": "nuit",
+    "unit_night_pl": "nuits",
+    "unit_day_sg": "jour",
+    "unit_day_pl": "jours",
+    "unit_person_sg": "personne",
+    "unit_person_pl": "personnes",
+    "unit_guest_sg": "personne"
   },
   "ES": {
     "quote": "Presupuesto de Estancia",
@@ -507,6 +539,14 @@
     "room_notes_title": "Notas:",
     "stay_note_label": "Estancia",
     "cleaning_note_label": "Limpieza",
-    "meal_note_label": "Comidas"
+    "meal_note_label": "Comidas",
+    "included_label": "Incluido",
+    "unit_night_sg": "noche",
+    "unit_night_pl": "noches",
+    "unit_day_sg": "día",
+    "unit_day_pl": "días",
+    "unit_person_sg": "persona",
+    "unit_person_pl": "huéspedes",
+    "unit_guest_sg": "huésped"
   }
 }

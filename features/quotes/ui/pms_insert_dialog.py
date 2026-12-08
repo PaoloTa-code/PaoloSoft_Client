@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -26,6 +27,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -38,9 +41,11 @@ from core.ui_ports import create_background_task, stop_background_task
 from features.quotes.domain.pms import (
     DEFAULT_PMS_PAYMENT_METHODS,
     PMS_RESERVATION_STATUSES,
+    PmsBillChargeItem,
     PmsInsertionResult,
     PmsReservationRequest,
     apply_option_release_statement_to_note,
+    compute_net_room_prices,
     map_circuit_to_teamsystem,
 )
 from core.service_ports import get_pms_service_client
@@ -74,6 +79,8 @@ class PmsInsertDialog(QDialog):
         initial_headless: bool = True,
         already_inserted_at: Optional[datetime] = None,
         already_inserted_notes: Optional[str] = None,
+        source_doc: Optional[Any] = None,
+        doc_grand_total: Optional[float] = None,
         parent=None,
     ) -> None:
         """Inizializza una nuova istanza di `PmsInsertDialog` configurando lo stato interno e le dipendenze.
@@ -84,6 +91,8 @@ class PmsInsertDialog(QDialog):
             initial_headless (bool): Parametro relativo a iniziale headless (`initial_headless`).
             already_inserted_at (Optional[datetime]): Data o timestamp di riferimento per already inserito at (`already_inserted_at`).
             already_inserted_notes (Optional[str]): Parametro relativo a already inserito note (`already_inserted_notes`).
+            source_doc (Optional[Any]): Entità di dominio `Document` sorgente opzionale per ricalcolo quadratura e omaggi.
+            doc_grand_total (Optional[float]): Totale complessivo del documento da confrontare nel banner di quadratura.
             parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
         """
         super().__init__(parent)
@@ -92,6 +101,12 @@ class PmsInsertDialog(QDialog):
         self.initial_headless = initial_headless
         self.already_inserted_at = already_inserted_at
         self.already_inserted_notes = already_inserted_notes
+        self.source_doc = source_doc
+        self.doc_grand_total = (
+            float(doc_grand_total)
+            if doc_grand_total is not None
+            else (float(getattr(source_doc, "grand_total", 0.0)) if source_doc is not None else None)
+        )
         self.last_result: Optional[PmsInsertionResult] = None
         self._worker: Optional[Any] = None
         self._payment_methods_worker: Optional[Any] = None
@@ -100,6 +115,7 @@ class PmsInsertDialog(QDialog):
         self._elapsed_seconds: int = 0
         self._room_note_edits: list[dict[str, QLineEdit]] = []
         self._room_pms_code_combos: list[QComboBox] = []
+        self._pos_charge_rows: list[dict[str, Any]] = []
         self._option_release_note_template: str = self._load_option_release_note_template()
 
         doc_type_label = (
@@ -158,6 +174,7 @@ class PmsInsertDialog(QDialog):
         self._build_header_row(root)
         self._build_status_banners(root)
         self._build_summary_group(root)
+        self._build_pos_charges_group(root)
         self._build_notes_group(root)
         self._build_options_group(root)
         self._build_progress_and_actions(root)
@@ -367,6 +384,245 @@ class PmsInsertDialog(QDialog):
         self.summary_scroll.setMinimumHeight(min(summary_max_h, 76))
         sum_layout.addWidget(self.summary_scroll)
         root.addWidget(summary_group)
+
+    def _collect_complimentary_pos_items(self) -> list[dict[str, Any]]:
+        """Individua eventuali addebiti POS a importo nullo (`0,00 €`) sul documento sorgente (`_collect_complimentary_pos_items`).
+
+        Returns:
+            list[dict[str, Any]]: Elenco righe omaggio escluse dal PMS ma visibili in anteprima.
+        """
+        out: list[dict[str, Any]] = []
+        if self.source_doc is None:
+            return out
+        eff_stay = getattr(self.source_doc, "effective_supplement_stay", None) or self.source_doc.stay_period
+        eff_party = getattr(self.source_doc, "effective_party_composition", None) or self.source_doc.party_composition
+        for supp in getattr(self.source_doc, "supplements", ()) or ():
+            if bool(getattr(supp, "send_to_pms", False)) and float(getattr(supp, "default_price", 0.0) or 0.0) <= 0.0:
+                qty = (
+                    supp.calculate_effective_pms_quantity(eff_stay, eff_party)
+                    if hasattr(supp, "calculate_effective_pms_quantity")
+                    else int(getattr(supp, "quantity", 1) or 1)
+                )
+                out.append(
+                    {
+                        "description": str(getattr(supp, "pms_description", "") or supp.snapshot_supplement_name or ""),
+                        "category": str(getattr(supp, "pms_charge_category_name", "") or "Omaggio"),
+                        "quantity": qty,
+                    }
+                )
+        for m in getattr(self.source_doc, "meetings", ()) or ():
+            if bool(getattr(m, "send_to_pms", False)) and float(getattr(m, "unit_gross_rate", 0.0) or 0.0) <= 0.0:
+                out.append(
+                    {
+                        "description": str(getattr(m, "pms_description", "") or m.snapshot_meeting_room_name or ""),
+                        "category": str(getattr(m, "pms_charge_category_name", "") or "Omaggio"),
+                        "quantity": int(getattr(m, "quantity", 1) or 1),
+                    }
+                )
+        return out
+
+    def _build_pos_charges_group(self, root: QVBoxLayout) -> None:
+        """Costruisce il riquadro riepilogativo degli addebiti POS e della quadratura contabile (`_build_pos_charges_group`).
+
+        Args:
+            root (QVBoxLayout): Layout principale del dialogo.
+        """
+        self._pos_charge_rows = []
+        raw_charges = list(getattr(self.request, "bill_charges", ()) or ())
+        complimentary_items = self._collect_complimentary_pos_items()
+        if not raw_charges and not complimentary_items:
+            return
+
+        self.pos_charges_group = QGroupBox(
+            self.tr("Addebiti POS sul Conto TeamSystem (Opzioni, Conferme & Conversioni)")
+        )
+        self.pos_charges_group.setStyleSheet("QGroupBox { font-weight: bold; }")
+        vbox = QVBoxLayout(self.pos_charges_group)
+        vbox.setContentsMargins(10, 6, 10, 8)
+        vbox.setSpacing(6)
+
+        total_rows = len(raw_charges) + len(complimentary_items)
+        self.pos_charges_table = QTableWidget(total_rows, 6)
+        self.pos_charges_table.setHorizontalHeaderLabels(
+            [
+                self.tr("Invia"),
+                self.tr("Descrizione"),
+                self.tr("Reparto (IVA)"),
+                self.tr("Qtà × Prezzo"),
+                self.tr("Totale"),
+                self.tr("Destinazione Conto"),
+            ]
+        )
+        self.pos_charges_table.verticalHeader().setVisible(False)
+        hdr = self.pos_charges_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.pos_charges_table.setMaximumHeight(min(170, max(78, 34 + total_rows * 30)))
+
+        room_targets: list[tuple[Optional[int], str]] = [
+            (None, self.tr("Conto Principale (MAIN)"))
+        ]
+        lodging_idx = 0
+        for r in self.request.rooms:
+            for u in range(max(1, r.quantity)):
+                unit_lbl = f" #{u + 1}" if r.quantity > 1 else ""
+                room_targets.append((lodging_idx, f"Camera {lodging_idx + 1} — {r.room_name}{unit_lbl}"))
+                lodging_idx += 1
+
+        row_idx = 0
+        for chg in raw_charges:
+            cb = QCheckBox()
+            cb.setChecked(True)
+            cb.toggled.connect(self._on_pos_charge_selection_changed)
+            cb_holder = QWidget()
+            cb_lay = QHBoxLayout(cb_holder)
+            cb_lay.setContentsMargins(6, 0, 6, 0)
+            cb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cb_lay.addWidget(cb)
+            self.pos_charges_table.setCellWidget(row_idx, 0, cb_holder)
+
+            desc_item = QTableWidgetItem(str(chg.description or ""))
+            desc_item.setFlags(desc_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.pos_charges_table.setItem(row_idx, 1, desc_item)
+
+            cat_item = QTableWidgetItem(str(chg.charge_category_name or "-"))
+            cat_item.setFlags(cat_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.pos_charges_table.setItem(row_idx, 2, cat_item)
+
+            qty_price_item = QTableWidgetItem(f"{chg.quantity} × € {chg.unit_price_eur:.2f}")
+            qty_price_item.setFlags(qty_price_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.pos_charges_table.setItem(row_idx, 3, qty_price_item)
+
+            tot_item = QTableWidgetItem(f"€ {chg.total_eur:.2f}")
+            tot_item.setFlags(tot_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            tot_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.pos_charges_table.setItem(row_idx, 4, tot_item)
+
+            target_combo = QComboBox()
+            for r_val, r_lbl in room_targets:
+                target_combo.addItem(r_lbl, r_val)
+            init_ridx = getattr(chg, "target_room_index", None)
+            if init_ridx is not None:
+                found_idx = target_combo.findData(int(init_ridx))
+                if found_idx >= 0:
+                    target_combo.setCurrentIndex(found_idx)
+            target_combo.setEnabled(len(room_targets) > 2)
+            self.pos_charges_table.setCellWidget(row_idx, 5, target_combo)
+
+            self._pos_charge_rows.append(
+                {
+                    "is_complimentary": False,
+                    "charge": chg,
+                    "checkbox": cb,
+                    "target_combo": target_combo,
+                }
+            )
+            row_idx += 1
+
+        for comp_it in complimentary_items:
+            cb_comp = QCheckBox()
+            cb_comp.setChecked(False)
+            cb_comp.setEnabled(False)
+            cb_holder = QWidget()
+            cb_lay = QHBoxLayout(cb_holder)
+            cb_lay.setContentsMargins(6, 0, 6, 0)
+            cb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cb_lay.addWidget(cb_comp)
+            self.pos_charges_table.setCellWidget(row_idx, 0, cb_holder)
+
+            for col_i, txt in (
+                (1, comp_it["description"]),
+                (2, comp_it["category"]),
+                (3, f"{comp_it['quantity']} × € 0.00"),
+                (4, self.tr("Incluso (0,00 €)")),
+                (5, self.tr("Omaggio — solo documento")),
+            ):
+                it = QTableWidgetItem(txt)
+                it.setFlags(Qt.ItemFlag.NoItemFlags)
+                self.pos_charges_table.setItem(row_idx, col_i, it)
+            self._pos_charge_rows.append({"is_complimentary": True})
+            row_idx += 1
+
+        vbox.addWidget(self.pos_charges_table)
+
+        self.pos_reconcile_lbl = QLabel()
+        self.pos_reconcile_lbl.setWordWrap(True)
+        self.pos_reconcile_lbl.setStyleSheet(
+            "background-color: #EEF2FF; border: 1px solid #C7D2FE; color: #312E81; "
+            "border-radius: 5px; padding: 5px 8px; font-size: 11px; font-weight: bold;"
+        )
+        vbox.addWidget(self.pos_reconcile_lbl)
+        self._update_pos_reconciliation_banner()
+
+        root.addWidget(self.pos_charges_group)
+
+    def get_selected_bill_charges(self) -> tuple[PmsBillChargeItem, ...]:
+        """Restituisce gli addebiti POS selezionati dall'operatore completi di conto destinazione (`get_selected_bill_charges`).
+
+        Returns:
+            tuple[PmsBillChargeItem, ...]: Tupla ordinata degli addebiti da inviare a TeamSystem.
+        """
+        if not getattr(self, "_pos_charge_rows", None):
+            return tuple(getattr(self.request, "bill_charges", ()) or ())
+        out: list[PmsBillChargeItem] = []
+        for entry in self._pos_charge_rows:
+            if entry.get("is_complimentary"):
+                continue
+            cb: QCheckBox = entry["checkbox"]
+            if not cb.isChecked():
+                continue
+            chg: PmsBillChargeItem = entry["charge"]
+            target_combo: QComboBox = entry["target_combo"]
+            chosen_idx = target_combo.currentData()
+            out.append(replace(chg, target_room_index=chosen_idx))
+        return tuple(out)
+
+    def _compute_effective_room_totals(self, has_pos_charges: bool) -> list[float]:
+        """Calcola i totali netti camere coerenti con la presenza di addebiti POS (`_compute_effective_room_totals`).
+
+        Args:
+            has_pos_charges (bool): `True` se almeno un addebito POS è selezionato per l'invio.
+
+        Returns:
+            list[float]: Elenco dei totali camere allineati all'eventuale sconto globale.
+        """
+        if self.source_doc is not None:
+            return compute_net_room_prices(self.source_doc, has_pms_bill_charges=has_pos_charges)
+        return [float(r.agreed_total_price or 0.0) for r in self.request.rooms]
+
+    def _update_pos_reconciliation_banner(self) -> None:
+        """Aggiorna il banner contabile `Camere PMS + Addebiti POS = Totale PMS` (`_update_pos_reconciliation_banner`)."""
+        if not hasattr(self, "pos_reconcile_lbl"):
+            return
+        selected = self.get_selected_bill_charges()
+        room_totals = self._compute_effective_room_totals(bool(selected))
+        rooms_sum = sum(room_totals)
+        pos_sum = sum(c.total_eur for c in selected)
+        pms_total = rooms_sum + pos_sum
+        doc_part = (
+            f" &nbsp;|&nbsp; {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
+            if self.doc_grand_total is not None
+            else ""
+        )
+        self.pos_reconcile_lbl.setText(
+            f"🧮 {self.tr('Quadratura PMS')}: "
+            f"{self.tr('Camere')} € {rooms_sum:.2f} + "
+            f"{self.tr('Addebiti POS')} € {pos_sum:.2f} = "
+            f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
+        )
+
+    def _on_pos_charge_selection_changed(self, *_args: Any) -> None:
+        """Aggiorna banner di quadratura e stima step al cambio spunta addebiti (`_on_pos_charge_selection_changed`).
+
+        Args:
+            *_args (Any): Argomenti del segnale Qt.
+        """
+        self._update_pos_reconciliation_banner()
+        self._update_estimated_steps()
 
     @staticmethod
     def _build_pms_code_combo(initial_code: str = "") -> QComboBox:
@@ -987,7 +1243,8 @@ class PmsInsertDialog(QDialog):
         else:
             dep_amount = float(getattr(self.request, "effective_deposit_amount", 0.0) or 0.0)
         has_dep = bool(not is_opt and reg_dep and dep_amount > 0)
-        return TOTAL_PMS_STEPS + (1 if has_rn else 0) + (1 if has_dep else 0)
+        has_charges = bool(self.get_selected_bill_charges())
+        return TOTAL_PMS_STEPS + (1 if has_rn else 0) + (1 if has_dep else 0) + (1 if has_charges else 0)
 
     def _update_estimated_steps(self) -> None:
         """Aggiorna e sincronizza estimated passi (`_update_estimated_steps`) di `PmsInsertDialog`."""
@@ -1540,6 +1797,8 @@ class PmsInsertDialog(QDialog):
                 template=self._option_release_note_template,
             )
 
+        selected_bill_charges = self.get_selected_bill_charges()
+        effective_room_totals = self._compute_effective_room_totals(bool(selected_bill_charges))
         updated_rooms = []
         combos = getattr(self, "_room_pms_code_combos", [])
         for idx, (r, edits) in enumerate(zip(self.request.rooms, self._room_note_edits)):
@@ -1548,9 +1807,15 @@ class PmsInsertDialog(QDialog):
                 if idx < len(combos)
                 else str(getattr(r, "pms_room_code", "") or "").strip().upper()
             )
+            eff_agreed = (
+                effective_room_totals[idx]
+                if idx < len(effective_room_totals)
+                else r.agreed_total_price
+            )
             updated_rooms.append(
                 replace(
                     r,
+                    agreed_total_price=eff_agreed,
                     stay_note=edits["stay"].text().strip(),
                     cleaning_note=edits["cleaning"].text().strip(),
                     meal_note=edits["meal"].text().strip(),
@@ -1585,6 +1850,7 @@ class PmsInsertDialog(QDialog):
             convert_existing_option=conv_opt,
             is_group=is_grp,
             group_name=grp_name,
+            bill_charges=selected_bill_charges,
         )
         self._active_request = active_request
         headless_mode = not self.show_browser_cb.isChecked()
@@ -1633,7 +1899,13 @@ class PmsInsertDialog(QDialog):
             and not active_request.is_optioned
             and active_request.effective_deposit_amount > 0
         )
-        total_steps = TOTAL_PMS_STEPS + (1 if has_room_notes else 0) + (1 if has_deposit else 0)
+        has_bill_charges = bool(getattr(active_request, "bill_charges", ()) or ())
+        total_steps = (
+            TOTAL_PMS_STEPS
+            + (1 if has_room_notes else 0)
+            + (1 if has_deposit else 0)
+            + (1 if has_bill_charges else 0)
+        )
         self.step_log.clear()
         self.progress_bar.setRange(0, total_steps)
         self.progress_bar.setValue(0)
@@ -1781,6 +2053,13 @@ class PmsInsertDialog(QDialog):
             )
             self.current_step_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 12px;")
             self._append_log(f"✅ COMPLETATO ({result.execution_time_sec:.1f}s): {result.message}")
+            c_ins = int(getattr(result, "charges_inserted_count", 0) or 0)
+            c_skip = int(getattr(result, "charges_skipped_count", 0) or 0)
+            c_err = int(getattr(result, "charges_error_count", 0) or 0)
+            if c_ins or c_skip or c_err:
+                self._append_log(
+                    f"🧾 Addebiti POS PMS: {c_ins} inseriti, {c_skip} già presenti/saltati, {c_err} errori."
+                )
             for w in result.warnings:
                 self._append_log(f"⚠️ Avviso: {w}")
 

@@ -285,12 +285,19 @@ class GeneratorPmsMixin:
             return
 
         raw_hl = getattr(settings, "pms_headless", None)
+        source_doc_obj = None
+        try:
+            source_doc_obj = api_payload_to_document(doc_dict)
+        except Exception:
+            source_doc_obj = None
         dlg = PmsInsertDialog(
             request=request,
             pms_service=get_pms_service_client(),
             initial_headless=True if raw_hl is None else bool(raw_hl),
             already_inserted_at=_parse_optional_iso_dt(doc_dict.get("pms_inserted_at")),
             already_inserted_notes=doc_dict.get("pms_insertion_notes"),
+            source_doc=source_doc_obj,
+            doc_grand_total=doc_dict.get("grand_total"),
             parent=self,
         )
         if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:

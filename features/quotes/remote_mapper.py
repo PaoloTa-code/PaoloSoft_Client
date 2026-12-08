@@ -227,6 +227,12 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
                 "meeting_date": m.meeting_date.isoformat() if m.meeting_date else None,
                 "snapshot_meeting_room_description": m.snapshot_meeting_room_description,
                 "max_occupancy": int(m.max_occupancy or 0),
+                "pms_product_id": m.pms_product_id,
+                "pms_charge_category_id": m.pms_charge_category_id,
+                "pms_charge_category_name": m.pms_charge_category_name,
+                "pms_vat_id": m.pms_vat_id,
+                "pms_description": m.pms_description,
+                "send_to_pms": bool(m.send_to_pms),
             }
             for m in doc.meetings
         ],
@@ -238,6 +244,14 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
                 "pricing_logic": s.pricing_logic.value,
                 "snapshot_supplement_name": s.snapshot_supplement_name,
                 "snapshot_supplement_description": s.snapshot_supplement_description,
+                "pms_product_id": s.pms_product_id,
+                "pms_charge_category_id": s.pms_charge_category_id,
+                "pms_charge_category_name": s.pms_charge_category_name,
+                "pms_vat_id": s.pms_vat_id,
+                "pms_vat_rate": s.pms_vat_rate,
+                "pms_description": s.pms_description,
+                "send_to_pms": bool(s.send_to_pms),
+                "target_room_index": s.target_room_index,
             }
             for s in doc.supplements
         ],
@@ -333,6 +347,14 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             meeting_date=_parse_iso_date(mr.get("meeting_date")),
             snapshot_meeting_room_description=str(mr.get("snapshot_meeting_room_description") or ""),
             max_occupancy=max(0, int(mr.get("max_occupancy") or 0)),
+            pms_product_id=(str(mr["pms_product_id"]).strip() if mr.get("pms_product_id") else None),
+            pms_charge_category_id=(
+                str(mr["pms_charge_category_id"]).strip() if mr.get("pms_charge_category_id") else None
+            ),
+            pms_charge_category_name=str(mr.get("pms_charge_category_name") or "").strip(),
+            pms_vat_id=(str(mr["pms_vat_id"]).strip() if mr.get("pms_vat_id") else None),
+            pms_description=str(mr.get("pms_description") or "").strip(),
+            send_to_pms=bool(mr.get("send_to_pms", False)),
         )
         for mr in payload.get("meetings") or []
     ]
@@ -345,6 +367,20 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             pricing_logic=PricingLogic(str(sr.get("pricing_logic") or "PER_STAY")),
             snapshot_supplement_name=str(sr.get("snapshot_supplement_name") or ""),
             snapshot_supplement_description=str(sr.get("snapshot_supplement_description") or ""),
+            pms_product_id=(str(sr["pms_product_id"]).strip() if sr.get("pms_product_id") else None),
+            pms_charge_category_id=(
+                str(sr["pms_charge_category_id"]).strip() if sr.get("pms_charge_category_id") else None
+            ),
+            pms_charge_category_name=str(sr.get("pms_charge_category_name") or "").strip(),
+            pms_vat_id=(str(sr["pms_vat_id"]).strip() if sr.get("pms_vat_id") else None),
+            pms_vat_rate=(float(sr["pms_vat_rate"]) if sr.get("pms_vat_rate") is not None else None),
+            pms_description=str(sr.get("pms_description") or "").strip(),
+            send_to_pms=bool(sr.get("send_to_pms", False)),
+            target_room_index=(
+                int(sr["target_room_index"])
+                if sr.get("target_room_index") is not None
+                else None
+            ),
         )
         for sr in payload.get("supplements") or []
     ]

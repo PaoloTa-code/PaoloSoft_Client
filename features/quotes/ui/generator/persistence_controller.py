@@ -808,7 +808,7 @@ class GeneratorPersistenceMixin:
         supp_map = {s.id: s for s in CatalogHttpCache.get_items("supplements")}
         ui_lang = get_ui_lang_code()
         for supp_comp in self.supp_inputs:
-            if not supp_comp.checkbox.isChecked():
+            if not getattr(supp_comp, "is_custom_row", False) and not supp_comp.checkbox.isChecked():
                 supp = supp_map.get(supp_comp.supplement_id)
                 if supp:
                     s_name = supp.get_localized("name", ui_lang)
@@ -829,7 +829,10 @@ class GeneratorPersistenceMixin:
         supp_id = self.supp_selector_combo.currentData()
         if not supp_id:
             return
-        target = next((c for c in self.supp_inputs if c.supplement_id == supp_id), None)
+        target = next(
+            (c for c in self.supp_inputs if not getattr(c, "is_custom_row", False) and c.supplement_id == supp_id),
+            None,
+        )
         if target:
             target.checkbox.setChecked(True)
             target.widget.show()
@@ -837,14 +840,69 @@ class GeneratorPersistenceMixin:
             self.mark_dirty()
             self.update_preview()
 
+    def open_pos_picker_dialog(self, *, start_generic: bool = False) -> None:
+        """Apre il selettore addebiti POS / Generico e aggiunge la riga scelta al documento (`open_pos_picker_dialog`).
+
+        Args:
+            start_generic (bool): Se `True`, apre direttamente il tab `Addebito Generico`.
+        """
+        from features.quotes.ui.pos_picker_dialog import PmsPosPickerDialog
+
+        dlg = PmsPosPickerDialog(start_generic=start_generic, parent=self)
+        if dlg.exec() == PmsPosPickerDialog.DialogCode.Accepted:
+            spec = dlg.get_selected_charge_spec()
+            if spec:
+                self.add_custom_supplement_row(spec, update_ui=True)
+
+    def add_custom_supplement_row(
+        self,
+        spec: dict[str, Any],
+        *,
+        update_ui: bool = True,
+    ) -> SupplementRowComponent:
+        """Aggiunge dinamicamente una riga addebito POS o generica on-the-spot (`add_custom_supplement_row`).
+
+        Args:
+            spec (dict[str, Any]): Specifica campi (`name`, `unit_price`, `pricing_logic`, `quantity`, `pms_*`).
+            update_ui (bool): Se `True`, segna modificato e aggiorna l'anteprima live.
+
+        Returns:
+            SupplementRowComponent: Componente riga creato e inserito nel pannello supplementi.
+        """
+        settings = CatalogHttpCache.get_system_settings()
+        max_supp_qty = getattr(settings, "max_supplement_quantity", None) or 20
+        change_cb = getattr(self, "on_user_field_changed", None)
+        comp = SupplementRowComponent(
+            spec,
+            on_change=change_cb if update_ui else None,
+            max_quantity=max_supp_qty,
+            on_remove=self.remove_supplement_component,
+            is_custom_row=True,
+        )
+        comp.checkbox.setChecked(True)
+        comp.widget.show()
+        self.supp_layout.addWidget(comp.widget)
+        self.supp_inputs.append(comp)
+        self.update_supp_selector_combo()
+        if update_ui:
+            self.mark_dirty()
+            self.update_preview()
+        return comp
+
     def remove_supplement_component(self, comp: SupplementRowComponent) -> None:
         """Rimuove o azzera supplemento componente (`remove_supplement_component`) di `GeneratorPersistenceMixin`.
 
         Args:
             comp (SupplementRowComponent): Parametro relativo a comp (`comp`).
         """
-        comp.checkbox.setChecked(False)
-        comp.widget.hide()
+        if getattr(comp, "is_custom_row", False):
+            self.supp_layout.removeWidget(comp.widget)
+            comp.widget.deleteLater()
+            if comp in self.supp_inputs:
+                self.supp_inputs.remove(comp)
+        else:
+            comp.checkbox.setChecked(False)
+            comp.widget.hide()
         self.update_supp_selector_combo()
         self.mark_dirty()
         self.update_preview()
@@ -985,9 +1043,26 @@ class GeneratorPersistenceMixin:
                 supp_comp.checkbox.isChecked(),
                 supp_comp.qty_combo.currentText(),
                 supp_comp.price_spin.value(),
+                supp_comp.pricing_logic,
+                supp_comp.get_pos_metadata(),
             )
             for supp_comp in self.supp_inputs
+            if not getattr(supp_comp, "is_custom_row", False) and supp_comp.supplement_id is not None
         }
+        custom_specs = []
+        for supp_comp in self.supp_inputs:
+            if getattr(supp_comp, "is_custom_row", False) and supp_comp.checkbox.isChecked():
+                meta = supp_comp.get_pos_metadata()
+                meta["supplement_id"] = supp_comp.supplement_id
+                meta["name"] = supp_comp.name_edit.text().strip() if supp_comp.name_edit is not None else ""
+                meta["description"] = getattr(supp_comp, "_custom_description", "")
+                meta["unit_price"] = float(supp_comp.price_spin.value())
+                meta["pricing_logic"] = supp_comp.pricing_logic.value
+                try:
+                    meta["quantity"] = max(1, int(supp_comp.qty_combo.currentText().strip()))
+                except (ValueError, TypeError):
+                    meta["quantity"] = 1
+                custom_specs.append(meta)
         while self.supp_layout.count():
             child = self.supp_layout.takeAt(0)
             if child.widget():
@@ -1005,15 +1080,19 @@ class GeneratorPersistenceMixin:
                 on_remove=self.remove_supplement_component,
             )
             if s.id in checked_supps:
-                was_checked, prev_qty, prev_price = checked_supps[s.id]
+                was_checked, prev_qty, prev_price, prev_logic, prev_meta = checked_supps[s.id]
                 supp_comp.checkbox.setChecked(was_checked)
                 supp_comp.qty_combo.setCurrentText(prev_qty)
                 supp_comp.price_spin.setValue(prev_price)
+                supp_comp.pricing_logic = prev_logic
+                supp_comp.apply_pos_metadata(prev_meta)
                 supp_comp.widget.setVisible(bool(was_checked))
             else:
                 supp_comp.reset_to_default()
             self.supp_layout.addWidget(supp_comp.widget)
             self.supp_inputs.append(supp_comp)
+        for spec in custom_specs:
+            self.add_custom_supplement_row(spec, update_ui=False)
         self.update_supp_selector_combo()
 
     def _reload_template_sections_list(self, session, mode) -> None:
@@ -1251,6 +1330,12 @@ class GeneratorPersistenceMixin:
         snapshots = extract_loaded_document_snapshots(session, raw_doc_dict if raw_doc_dict is not None else doc)
         self.loaded_supp_snapshots = snapshots.supp_snapshots
         doc_supp_data = snapshots.doc_supp_data
+
+        for custom_comp in [c for c in self.supp_inputs if getattr(c, "is_custom_row", False)]:
+            self.supp_layout.removeWidget(custom_comp.widget)
+            custom_comp.widget.deleteLater()
+            self.supp_inputs.remove(custom_comp)
+
         for supp_comp in self.supp_inputs:
             sid = supp_comp.supplement_id
             if sid in doc_supp_data:
@@ -1260,9 +1345,15 @@ class GeneratorPersistenceMixin:
                 supp_comp.price_spin.setValue(
                     float(saved_unit_price) if saved_unit_price is not None else float(supp_comp.default_price)
                 )
+                snap = snapshots.supp_snapshots.get(sid) or {}
+                supp_comp.apply_pos_metadata(snap)
                 supp_comp.widget.show()
             else:
                 supp_comp.reset_to_default()
+
+        for spec in getattr(snapshots, "custom_supplements", None) or []:
+            self.add_custom_supplement_row(spec, update_ui=False)
+
         self.update_supp_selector_combo()
 
         self.loaded_sec_snapshots = snapshots.sec_snapshots
@@ -1565,6 +1656,10 @@ class GeneratorPersistenceMixin:
             self._clear_dynamic_rows(self.rooms_container_layout, self.room_inputs)
             self.add_room_row()
             self._clear_dynamic_rows(self.meetings_container_layout, self.meeting_inputs)
+            for custom_comp in [c for c in self.supp_inputs if getattr(c, "is_custom_row", False)]:
+                self.supp_layout.removeWidget(custom_comp.widget)
+                custom_comp.widget.deleteLater()
+                self.supp_inputs.remove(custom_comp)
             for supp_comp in self.supp_inputs:
                 supp_comp.reset_to_default()
             self.update_supp_selector_combo()

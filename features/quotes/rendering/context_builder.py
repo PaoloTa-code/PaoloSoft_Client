@@ -7,7 +7,7 @@ from typing import Any, Optional
 from core.paths import resource_path
 from core.property_profile import DEFAULT_PROPERTY_PROFILE, get_property_profile
 from features.quotes.domain.document import Document
-from features.quotes.domain.enums import DocumentKind, DiscountType
+from features.quotes.domain.enums import DocumentKind, DiscountType, PricingLogic
 from features.quotes.domain.value_objects import Language, round_currency
 from features.quotes.domain.interfaces import ConfigurationRepository
 from features.quotes.domain.line_items import RoomLineItem
@@ -308,17 +308,35 @@ class DocumentContextBuilder:
         eff_party = document.effective_party_composition
         eff_supp_stay = document.effective_supplement_stay
 
-        supplements_ctx = [
-            {
-                "snapshot_supplement_name": supp.snapshot_supplement_name,
-                "snapshot_supplement_description": supp.snapshot_supplement_description,
-                "quantity": supp.quantity,
-                "calculated_price": supp.calculate_total(
-                    eff_supp_stay, eff_party
-                ),
-            }
-            for supp in document.supplements
-        ]
+        supplements_ctx = []
+        included_label = str(labels.get("included_label") or ("Incluso" if is_it else "Included"))
+        for supp in document.supplements:
+            calc_price = round_currency(supp.calculate_total(eff_supp_stay, eff_party))
+            is_complimentary = bool(calc_price <= 0.0)
+            detail_str = _format_supplement_pricing_detail(
+                supp=supp,
+                stay=eff_supp_stay,
+                party=eff_party,
+                labels=labels,
+                is_it=is_it,
+                is_complimentary=is_complimentary,
+            )
+            eff_qty = supp.calculate_effective_pms_quantity(eff_supp_stay, eff_party)
+            supplements_ctx.append(
+                {
+                    "snapshot_supplement_name": supp.snapshot_supplement_name,
+                    "snapshot_supplement_description": supp.snapshot_supplement_description,
+                    "quantity": supp.quantity,
+                    "unit_price": round_currency(supp.default_price),
+                    "pricing_logic": supp.pricing_logic.value,
+                    "effective_quantity": eff_qty,
+                    "calculated_price": calc_price,
+                    "is_complimentary": is_complimentary,
+                    "pricing_detail_str": detail_str,
+                    "detail_suffix": f" ({detail_str})" if detail_str else "",
+                    "price_display_str": included_label if is_complimentary else f"{calc_price:.2f} euro",
+                }
+            )
 
         exp_date = document.validity.expiration_date if document.validity else None
         exp_time = document.validity.expiration_time if document.validity else None
@@ -592,6 +610,66 @@ class DocumentContextBuilder:
                 return str(localized_val)
 
         return default_tpl.format(hotel_name=hotel_name)
+
+
+def _format_supplement_pricing_detail(
+    *,
+    supp: Any,
+    stay: Any,
+    party: Any,
+    labels: dict[str, Any],
+    is_it: bool,
+    is_complimentary: bool,
+) -> str:
+    """Formatta la stringa localizzata con tariffa e cadenza di un supplemento (`_format_supplement_pricing_detail`).
+
+    Args:
+        supp (Any): Riga supplemento del documento.
+        stay (Any): Periodo di soggiorno effettivo.
+        party (Any): Composizione ospiti effettiva.
+        labels (dict[str, Any]): Dizionario etichette tradotte.
+        is_it (bool): Indica se la lingua corrente è italiano.
+        is_complimentary (bool): Indica se il supplemento ha totale nullo (omaggio).
+
+    Returns:
+        str: Stringa esplicativa (es. `'15.00 euro/notte × 3 notti'`) oppure stringa vuota.
+    """
+    if is_complimentary:
+        return ""
+
+    logic = getattr(supp, "pricing_logic", PricingLogic.PER_STAY)
+    unit_price = round_currency(float(getattr(supp, "default_price", 0.0) or 0.0))
+    qty = max(1, int(getattr(supp, "quantity", 1) or 1))
+    nights = max(1, int(getattr(stay, "nights", 1) or 1))
+    days = nights + 1
+    guests = max(1, int(getattr(party, "total_guests", 1) or 1))
+
+    night_sg = str(labels.get("unit_night_sg") or ("notte" if is_it else "night"))
+    night_pl = str(labels.get("unit_night_pl") or ("notti" if is_it else "nights"))
+    day_sg = str(labels.get("unit_day_sg") or ("giorno" if is_it else "day"))
+    day_pl = str(labels.get("unit_day_pl") or ("giorni" if is_it else "days"))
+    person_sg = str(labels.get("unit_person_sg") or ("persona" if is_it else "person"))
+    guest_sg = str(labels.get("unit_guest_sg") or ("ospite" if is_it else "guest"))
+    guest_pl = str(labels.get("unit_person_pl") or ("ospiti" if is_it else "guests"))
+
+    night_word = night_sg if nights == 1 else night_pl
+    day_word = day_sg if days == 1 else day_pl
+    guest_word = guest_sg if guests == 1 else guest_pl
+    qty_part = f" × {qty}" if qty > 1 else ""
+
+    if logic in (PricingLogic.PER_STAY, PricingLogic.PER_UNIT):
+        return f"{unit_price:.2f} euro × {qty}" if qty > 1 else ""
+    if logic == PricingLogic.PER_NIGHT:
+        return f"{unit_price:.2f} euro/{night_sg}{qty_part} × {nights} {night_word}"
+    if logic == PricingLogic.PER_DAY:
+        return f"{unit_price:.2f} euro/{day_sg}{qty_part} × {days} {day_word}"
+    if logic == PricingLogic.PER_PERSON:
+        return f"{unit_price:.2f} euro/{person_sg}{qty_part} × {guests} {guest_word}"
+    if logic == PricingLogic.PER_PERSON_PER_NIGHT:
+        return f"{unit_price:.2f} euro/{person_sg}/{night_sg}{qty_part} × {guests} {guest_word} × {nights} {night_word}"
+    if logic == PricingLogic.PER_PERSON_PER_DAY:
+        return f"{unit_price:.2f} euro/{person_sg}/{day_sg}{qty_part} × {guests} {guest_word} × {days} {day_word}"
+    return f"{unit_price:.2f} euro × {qty}" if qty > 1 else ""
 
 
 @lru_cache(maxsize=8)

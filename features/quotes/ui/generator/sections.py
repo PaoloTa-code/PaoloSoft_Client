@@ -431,7 +431,7 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
     Returns:
         tuple[QGroupBox, QGroupBox, QGroupBox]: Collezione degli elementi estratti o elaborati.
     """
-    tab.supp_group = QGroupBox(tab.tr("Supplements"))
+    tab.supp_group = QGroupBox(tab.tr("Supplementi & Addebiti POS"))
     supp_main_layout = QVBoxLayout(tab.supp_group)
     supp_main_layout.setContentsMargins(8, 8, 8, 8)
     supp_main_layout.setSpacing(6)
@@ -449,8 +449,27 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
         "QPushButton:hover { background-color: #E2E8F0; border-color: #94A3B8; }"
     )
     tab.add_supp_btn.clicked.connect(tab.add_selected_supplement)
+
+    tab.add_pos_btn = QPushButton(tab.tr("🏪 Da POS PMS"))
+    tab.add_pos_btn.setToolTip(tab.tr("Scegli un articolo dal catalogo POS TeamSystem (diviso per reparti/IVA)"))
+    tab.add_pos_btn.setStyleSheet(
+        "QPushButton { background-color: #EDE9FE; color: #5B21B6; font-weight: bold; border: 1px solid #C4B5FD; border-radius: 4px; padding: 4px 10px; font-size: 11px; }"
+        "QPushButton:hover { background-color: #DDD6FE; border-color: #A78BFA; }"
+    )
+    tab.add_pos_btn.clicked.connect(lambda: tab.open_pos_picker_dialog(start_generic=False))
+
+    tab.add_generic_pos_btn = QPushButton(tab.tr("✏️ Generico"))
+    tab.add_generic_pos_btn.setToolTip(tab.tr("Inserisci un addebito personalizzato 'on-the-spot' con reparto e cadenza a scelta"))
+    tab.add_generic_pos_btn.setStyleSheet(
+        "QPushButton { background-color: #E0F2FE; color: #0369A1; font-weight: bold; border: 1px solid #BAE6FD; border-radius: 4px; padding: 4px 10px; font-size: 11px; }"
+        "QPushButton:hover { background-color: #BAE6FD; border-color: #7DD3FC; }"
+    )
+    tab.add_generic_pos_btn.clicked.connect(lambda: tab.open_pos_picker_dialog(start_generic=True))
+
     tab.supp_bar.addWidget(tab.supp_selector_combo, 1)
     tab.supp_bar.addWidget(tab.add_supp_btn)
+    tab.supp_bar.addWidget(tab.add_pos_btn)
+    tab.supp_bar.addWidget(tab.add_generic_pos_btn)
     supp_main_layout.addLayout(tab.supp_bar)
 
     tab.supp_empty_lbl = QLabel(tab.tr("Nessun supplemento selezionato."))

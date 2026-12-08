@@ -27,6 +27,7 @@ class LoadedDocumentSnapshots:
 
     supp_snapshots: dict[int, dict[str, Any]] = field(default_factory=dict)
     doc_supp_data: dict[int, tuple[int, Optional[float]]] = field(default_factory=dict)
+    custom_supplements: list[dict[str, Any]] = field(default_factory=list)
     sec_snapshots: dict[int, dict[str, Any]] = field(default_factory=dict)
     custom_sections: list[dict[str, Any]] = field(default_factory=list)
     sec_order_map: dict[int, int] = field(default_factory=dict)
@@ -71,23 +72,52 @@ def extract_loaded_document_snapshots(
         doc_lang = str(doc.get("language") or "IT").strip().upper()
         supp_snapshots: dict[int, dict[str, Any]] = {}
         doc_supp_data: dict[int, tuple[int, Optional[float]]] = {}
+        custom_supplements: list[dict[str, Any]] = []
+        catalog_supp_ids = {s.id for s in CatalogHttpCache.get_items("supplements") if s.id is not None}
         for ds in doc.get("supplements") or []:
             sid = ds.get("supplement_id")
-            if sid is not None:
-                raw_logic = ds.get("pricing_logic")
-                try:
-                    snap_logic = PricingLogic(raw_logic) if raw_logic is not None else None
-                except ValueError:
-                    snap_logic = None
+            raw_logic = ds.get("pricing_logic")
+            try:
+                snap_logic = PricingLogic(raw_logic) if raw_logic is not None else None
+            except ValueError:
+                snap_logic = None
+            if sid is not None and int(sid) in catalog_supp_ids and int(sid) not in doc_supp_data:
                 supp_snapshots[int(sid)] = {
                     "lang": doc_lang,
                     "pricing_logic": snap_logic,
                     "name": ds.get("snapshot_supplement_name") or "",
                     "description": ds.get("snapshot_supplement_description") or "",
+                    "pms_product_id": ds.get("pms_product_id"),
+                    "pms_charge_category_id": ds.get("pms_charge_category_id"),
+                    "pms_charge_category_name": ds.get("pms_charge_category_name") or "",
+                    "pms_vat_id": ds.get("pms_vat_id"),
+                    "pms_vat_rate": ds.get("pms_vat_rate"),
+                    "pms_description": ds.get("pms_description") or "",
+                    "send_to_pms": bool(ds.get("send_to_pms", False)),
+                    "target_room_index": ds.get("target_room_index"),
                 }
                 doc_supp_data[int(sid)] = (
                     int(ds.get("quantity") or 1),
                     ds.get("default_price"),
+                )
+            else:
+                custom_supplements.append(
+                    {
+                        "supplement_id": int(sid) if sid is not None else None,
+                        "name": ds.get("snapshot_supplement_name") or "",
+                        "description": ds.get("snapshot_supplement_description") or "",
+                        "quantity": int(ds.get("quantity") or 1),
+                        "unit_price": float(ds.get("default_price") if ds.get("default_price") is not None else 0.0),
+                        "pricing_logic": snap_logic.value if snap_logic else PricingLogic.PER_STAY.value,
+                        "pms_product_id": ds.get("pms_product_id"),
+                        "pms_charge_category_id": ds.get("pms_charge_category_id"),
+                        "pms_charge_category_name": ds.get("pms_charge_category_name") or "",
+                        "pms_vat_id": ds.get("pms_vat_id"),
+                        "pms_vat_rate": ds.get("pms_vat_rate"),
+                        "pms_description": ds.get("pms_description") or "",
+                        "send_to_pms": bool(ds.get("send_to_pms", False)),
+                        "target_room_index": ds.get("target_room_index"),
+                    }
                 )
 
         sections_raw = list(doc.get("sections") or [])
@@ -136,6 +166,7 @@ def extract_loaded_document_snapshots(
         return LoadedDocumentSnapshots(
             supp_snapshots=supp_snapshots,
             doc_supp_data=doc_supp_data,
+            custom_supplements=custom_supplements,
             sec_snapshots=sec_snapshots,
             custom_sections=custom_sections,
             sec_order_map=sec_order_map,
@@ -145,9 +176,9 @@ def extract_loaded_document_snapshots(
         )
 
     supp_snapshots = {}
+    doc_supp_data = {}
+    custom_supplements = []
     for ds in doc.supplements:
-        if ds.supplement_id is None:
-            continue
         raw_logic = getattr(ds, "pricing_logic", None)
         snap_logic = None
         if raw_logic is not None:
@@ -159,17 +190,41 @@ def extract_loaded_document_snapshots(
                 )
             except ValueError:
                 snap_logic = None
-        supp_snapshots[ds.supplement_id] = {
-            "lang": doc.language,
-            "pricing_logic": snap_logic,
-            "name": ds.snapshot_supplement_name,
-            "description": ds.snapshot_supplement_description,
-        }
-
-    doc_supp_data = {
-        ds.supplement_id: (ds.quantity, ds.unit_price)
-        for ds in doc.supplements
-    }
+        if ds.supplement_id is not None and ds.supplement_id not in doc_supp_data:
+            supp_snapshots[ds.supplement_id] = {
+                "lang": doc.language,
+                "pricing_logic": snap_logic,
+                "name": ds.snapshot_supplement_name,
+                "description": ds.snapshot_supplement_description,
+                "pms_product_id": getattr(ds, "pms_product_id", None),
+                "pms_charge_category_id": getattr(ds, "pms_charge_category_id", None),
+                "pms_charge_category_name": getattr(ds, "pms_charge_category_name", "") or "",
+                "pms_vat_id": getattr(ds, "pms_vat_id", None),
+                "pms_vat_rate": getattr(ds, "pms_vat_rate", None),
+                "pms_description": getattr(ds, "pms_description", "") or "",
+                "send_to_pms": bool(getattr(ds, "send_to_pms", False)),
+                "target_room_index": getattr(ds, "target_room_index", None),
+            }
+            doc_supp_data[ds.supplement_id] = (ds.quantity, ds.unit_price)
+        else:
+            custom_supplements.append(
+                {
+                    "supplement_id": ds.supplement_id,
+                    "name": ds.snapshot_supplement_name or "",
+                    "description": ds.snapshot_supplement_description or "",
+                    "quantity": int(ds.quantity or 1),
+                    "unit_price": float(ds.unit_price if ds.unit_price is not None else 0.0),
+                    "pricing_logic": snap_logic.value if snap_logic else PricingLogic.PER_STAY.value,
+                    "pms_product_id": getattr(ds, "pms_product_id", None),
+                    "pms_charge_category_id": getattr(ds, "pms_charge_category_id", None),
+                    "pms_charge_category_name": getattr(ds, "pms_charge_category_name", "") or "",
+                    "pms_vat_id": getattr(ds, "pms_vat_id", None),
+                    "pms_vat_rate": getattr(ds, "pms_vat_rate", None),
+                    "pms_description": getattr(ds, "pms_description", "") or "",
+                    "send_to_pms": bool(getattr(ds, "send_to_pms", False)),
+                    "target_room_index": getattr(ds, "target_room_index", None),
+                }
+            )
 
     sec_snapshots = {
         ds.section_id: {
@@ -214,6 +269,7 @@ def extract_loaded_document_snapshots(
     return LoadedDocumentSnapshots(
         supp_snapshots=supp_snapshots,
         doc_supp_data=doc_supp_data,
+        custom_supplements=custom_supplements,
         sec_snapshots=sec_snapshots,
         custom_sections=custom_sections,
         sec_order_map=sec_order_map,

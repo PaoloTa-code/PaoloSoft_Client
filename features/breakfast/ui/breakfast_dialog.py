@@ -50,7 +50,10 @@ from features.breakfast import (
     get_breakfast_weekly_summary_recipients,
     set_breakfast_excel_path,
 )
-from features.breakfast.config import get_breakfast_whatsapp_recipients
+from features.breakfast.config import (
+    get_breakfast_whatsapp_recipients,
+    load_breakfast_settings,
+)
 from features.breakfast.report_runner import BreakfastReportRunner
 from features.breakfast.ui.breakfast_history_widget import BreakfastHistoryWidget
 from features.breakfast.ui.breakfast_table_presenter import (
@@ -1918,12 +1921,18 @@ class BreakfastReportDialog(QDialog):
             )
             return
 
+        try:
+            pos_mapping = load_breakfast_settings()
+        except Exception:
+            pos_mapping = {}
+
         charges, unlinked_rooms = build_breakfast_pms_charges(
             rep,
             adult_price=self.adult_price,
             child_price=self.child_price,
             box_price=self.box_price,
             room_service_price=self.room_service_price,
+            pos_mapping=pos_mapping,
         )
         if not charges:
             extra_note = ""

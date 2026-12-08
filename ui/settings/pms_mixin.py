@@ -32,6 +32,7 @@ from .pms_subpages import (
     build_pms_expiration_page,
     build_pms_notes_page,
     build_pms_notifications_page,
+    build_pms_pos_page,
     build_pms_rooms_page,
     create_pms_footer_bar,
 )
@@ -118,6 +119,7 @@ class SettingsPmsMixin:
         self.pms_conn_tab = self._setup_pms_connection_page()
         self.pms_notes_tab = self._setup_pms_notes_page()
         self.pms_rooms_tab = self._setup_pms_rooms_page()
+        self.pms_pos_tab = self._setup_pms_pos_page()
         self.pms_expiration_tab = self._setup_pms_expiration_page()
         self.pms_notify_tab = self._setup_pms_notifications_page()
         self.pms_tab = self.pms_conn_tab
@@ -176,6 +178,14 @@ class SettingsPmsMixin:
             QScrollArea: Istanza di `QScrollArea` risultante dall'esecuzione.
         """
         return build_pms_rooms_page(self)
+
+    def _setup_pms_pos_page(self) -> QScrollArea:
+        """Costruisce la sottopagina `Catalogo POS & Mappature` delle impostazioni PMS (`_setup_pms_pos_page`).
+
+        Returns:
+            QScrollArea: Pannello scrollabile configurato.
+        """
+        return build_pms_pos_page(self)
 
     def _setup_pms_expiration_page(self) -> QScrollArea:
         """Esegue l'operazione di configurazione PMS TeamSystem scadenza pagina (`_setup_pms_expiration_page`) di `SettingsPmsMixin`.
@@ -384,6 +394,7 @@ class SettingsPmsMixin:
 
         self._refresh_option_expirations_status_label()
         self._load_pms_room_mappings()
+        self._load_pms_pos_catalog_and_mappings()
 
     def _refresh_option_expirations_status_label(self) -> None:
         """Aggiorna l'etichetta stato del monitoraggio opzioni scadute lato Server (`_refresh_option_expirations_status_label`)."""
@@ -558,6 +569,7 @@ class SettingsPmsMixin:
 
             get_shared_api_client().core.update_system_settings(payload)
             self._save_pms_room_mappings()
+            self._save_checkin_parking_mapping(silent=True)
             CatalogHttpCache.invalidate()
 
             if hasattr(self, "run_save_hooks"):
@@ -952,3 +964,214 @@ class SettingsPmsMixin:
         worker.finished.connect(worker.deleteLater)
         self._pms_rt_worker = worker
         worker.start()
+
+    def _populate_pms_pos_catalog_widgets(self, catalog: Any) -> None:
+        """Popola i tab reparti, gli articoli POS e le combobox veicoli check-in (`_populate_pms_pos_catalog_widgets`).
+
+        Args:
+            catalog (Any): Oggetto `PmsPosCatalog` letto dal Server.
+        """
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QListWidget, QListWidgetItem
+
+        self._cached_pos_catalog = catalog
+        tabs = getattr(self, "pms_pos_dept_tabs", None)
+        status_lbl = getattr(self, "pms_pos_sync_status_lbl", None)
+        if tabs is None:
+            return
+
+        while tabs.count():
+            w = tabs.widget(0)
+            tabs.removeTab(0)
+            if w is not None:
+                w.deleteLater()
+        self.pms_pos_dept_lists = []
+
+        prods = list(getattr(catalog, "products", ()) or ())
+        depts = list(getattr(catalog, "departments", ()) or ())
+        by_dept: dict[str, list[Any]] = {}
+        for p in prods:
+            by_dept.setdefault(getattr(p, "charge_category_id", "") or "", []).append(p)
+
+        for dept in depts:
+            lst = QListWidget()
+            for p in by_dept.get(dept.id, []):
+                it = QListWidgetItem(f"{p.description} — € {float(p.unit_price_eur or 0.0):.2f}")
+                it.setData(Qt.ItemDataRole.UserRole, p)
+                lst.addItem(it)
+            tabs.addTab(lst, getattr(dept, "display_label", None) or dept.name)
+            self.pms_pos_dept_lists.append(lst)
+
+        if status_lbl is not None:
+            synced_at = getattr(catalog, "synced_at", None)
+            if depts or prods:
+                ts_part = f" · Sync: {str(synced_at).replace('T', ' ')[:19]}" if synced_at else ""
+                status_lbl.setText(
+                    self.tr("✅ {d} reparti e {p} articoli POS caricati{ts}.").format(
+                        d=len(depts), p=len(prods), ts=ts_part
+                    )
+                )
+            else:
+                status_lbl.setText(
+                    self.tr("Nessun articolo POS in cache: premi '↻ Sincronizza da TeamSystem'.")
+                )
+
+        combos = getattr(self, "pms_checkin_vehicle_combos", {}) or {}
+        cur_mapping = getattr(self, "_cached_checkin_parking_mapping", None) or {}
+        for v_key, combo in combos.items():
+            prev_val = str(combo.currentData() or cur_mapping.get(v_key) or "").strip()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem(self.tr("-- Nessun articolo POS collegato --"), "")
+            for p in prods:
+                if not getattr(p, "active", True):
+                    continue
+                dept_tag = getattr(p, "charge_category_name", "") or "POS"
+                combo.addItem(f"{p.description} — € {p.unit_price_eur:.2f} ({dept_tag})", p.id)
+            if prev_val:
+                idx = combo.findData(prev_val)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
+
+    def _load_pms_pos_catalog_and_mappings(self) -> None:
+        """Carica in modo fail-open catalogo POS e mappatura veicoli check-in dal Server (`_load_pms_pos_catalog_and_mappings`)."""
+        if not hasattr(self, "pms_pos_dept_tabs"):
+            return
+        try:
+            catalog = CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+        except Exception:
+            catalog = None
+        try:
+            from microservices.clients.checkin_client import CheckinServiceClient
+
+            self._cached_checkin_parking_mapping = CheckinServiceClient().get_parking_mapping()
+        except Exception:
+            self._cached_checkin_parking_mapping = {}
+        if catalog is not None:
+            self._populate_pms_pos_catalog_widgets(catalog)
+
+    def _sync_pms_pos_catalog(self) -> None:
+        """Avvia la sincronizzazione live del catalogo POS da TeamSystem (`_sync_pms_pos_catalog`)."""
+        btn = getattr(self, "pms_pos_sync_btn", None)
+        lbl = getattr(self, "pms_pos_sync_status_lbl", None)
+        if btn is not None:
+            btn.setEnabled(False)
+        if lbl is not None:
+            lbl.setText(self.tr("⏳ Sincronizzazione catalogo POS da TeamSystem in corso..."))
+
+        def _run_sync() -> Any:
+            """Richiede al Server il refresh live del catalogo POS (`_run_sync`).
+
+            Returns:
+                Any: Oggetto `PmsPosCatalog` aggiornato.
+            """
+            return CatalogHttpCache.sync_pos_catalog(allow_browser_refresh=True)
+
+        def _on_done(res: Any) -> None:
+            """Aggiorna UI al termine del sync POS (`_on_done`).
+
+            Args:
+                res (Any): Catalogo POS restituito dal worker.
+            """
+            self._pms_pos_sync_worker = None
+            if btn is not None:
+                btn.setEnabled(True)
+            self._populate_pms_pos_catalog_widgets(res)
+
+        if not getattr(self, "_run_pms_verify_async", True):
+            _on_done(_run_sync())
+            return
+
+        worker = BackgroundTask(
+            _run_sync,
+            error_fallback=lambda _exc: None,
+            parent=self,
+        )
+        worker.result_ready.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        self._pms_pos_sync_worker = worker
+        worker.start()
+
+    def _save_checkin_parking_mapping(self, *, silent: bool = False) -> None:
+        """Salva sul Server la mappatura veicoli Auto/Van/Bus/Moto -> Articolo POS (`_save_checkin_parking_mapping`).
+
+        Args:
+            silent (bool): Se `True`, evita il popup di conferma dopo il salvataggio.
+        """
+        combos = getattr(self, "pms_checkin_vehicle_combos", None)
+        if not combos:
+            return
+        mapping = {
+            v_key: str(combo.currentData() or "").strip()
+            for v_key, combo in combos.items()
+        }
+        try:
+            from microservices.clients.checkin_client import CheckinServiceClient
+
+            self._cached_checkin_parking_mapping = CheckinServiceClient().save_parking_mapping(mapping)
+            if not silent:
+                QMessageBox.information(
+                    self,
+                    self.tr("Mappatura Veicoli Salvata"),
+                    self.tr("La mappatura veicoli per Check-in Mobile/Desktop è stata salvata con successo."),
+                )
+        except Exception as exc:
+            if not silent:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Errore Salvataggio Mappatura"),
+                    str(exc),
+                )
+
+    def _create_supplement_from_selected_pos_product(self) -> None:
+        """Crea rapidamente un Supplemento nel catalogo a partire dall'articolo POS selezionato (`_create_supplement_from_selected_pos_product`)."""
+        tabs = getattr(self, "pms_pos_dept_tabs", None)
+        if tabs is None or tabs.currentIndex() < 0:
+            return
+        lst = tabs.currentWidget()
+        cur_item = lst.currentItem() if hasattr(lst, "currentItem") else None
+        from PyQt6.QtCore import Qt
+
+        prod = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
+        if prod is None:
+            QMessageBox.information(
+                self,
+                self.tr("Seleziona un Articolo"),
+                self.tr("Seleziona prima un articolo POS nella scheda del reparto desiderato."),
+            )
+            return
+
+        langs = CatalogHttpCache.get_languages()
+        lang_codes = [str(l.code).upper() for l in langs if getattr(l, "code", None)] or ["IT", "EN"]
+        payload = {
+            "default_price": float(getattr(prod, "unit_price_eur", 0.0) or 0.0),
+            "pricing_logic": "PER_STAY",
+            "pms_product_id": prod.id,
+            "pms_charge_category_id": prod.charge_category_id,
+            "pms_charge_category_name": prod.charge_category_name,
+            "pms_vat_id": prod.vat_id,
+            "pms_vat_rate": prod.vat_rate,
+            "pms_description": prod.description,
+            "send_to_pms": True,
+            "translations": {
+                "name": {lc: prod.description for lc in lang_codes},
+                "description": {lc: "" for lc in lang_codes},
+            },
+        }
+        try:
+            get_shared_api_client().core.create_catalog_item("supplements", payload)
+            CatalogHttpCache.invalidate()
+            QMessageBox.information(
+                self,
+                self.tr("Supplemento Creato"),
+                self.tr("Supplemento '{name}' creato nel catalogo e collegato all'articolo POS PMS.").format(
+                    name=prod.description
+                ),
+            )
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                self.tr("Errore Creazione Supplemento"),
+                str(exc),
+            )

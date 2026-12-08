@@ -1225,6 +1225,21 @@ class CheckinSessionLockedError(PaoloSoftRuntimeError):
     )
 
 
+class CheckinParkingConfirmationRequiredError(PaoloSoftRuntimeError):
+    """L'invio check-in richiede conferma o completamento dell'opzione veicolo prima dell'addebito su TeamSystem (Codice errore: `PS-CHK-011`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`'PS-CHK-011'`).
+        description (str): Descrizione diagnostica in italiano.
+    """
+
+    code: str = "PS-CHK-011"
+    description: str = (
+        "L'opzione veicolo/parcheggio della sessione check-in è vuota o non associata a un articolo POS attivo: "
+        "è richiesta una conferma dell'operatore prima di procedere."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1298,6 +1313,7 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     CheckinPairingError,
     CheckinAuthFormRenderError,
     CheckinSessionLockedError,
+    CheckinParkingConfirmationRequiredError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

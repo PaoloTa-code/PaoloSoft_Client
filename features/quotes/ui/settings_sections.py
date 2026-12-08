@@ -112,9 +112,18 @@ def register_quote_settings_tabs(
             tr("Supplements"),
             Supplement,
             dict(
-                headers=["Name (IT)", "Name (EN)", "Price (€)", "Logic"],
-                columns=["name:IT", "name:EN", "default_price", "pricing_logic"],
-                editable_columns=["name", "description", "default_price", "pricing_logic"],
+                headers=["Name (IT)", "Name (EN)", "Price (€)", "Logic", "PMS"],
+                columns=["name:IT", "name:EN", "default_price", "pricing_logic", "send_to_pms"],
+                editable_columns=[
+                    "name",
+                    "description",
+                    "default_price",
+                    "pricing_logic",
+                    "send_to_pms",
+                    "pms_product_id",
+                    "pms_charge_category_name",
+                    "pms_description",
+                ],
             ),
         ),
         (

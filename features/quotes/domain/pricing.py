@@ -216,6 +216,46 @@ class PerDaySupplementPricingStrategy(SupplementPricingStrategy):
         return round_currency(to_decimal(price) * quantity * (stay.nights + 1))
 
 
+class PerPersonPerNightSupplementPricingStrategy(SupplementPricingStrategy):
+    """Strategia di tariffazione `PerPersonPerNightSupplementPricingStrategy` per calcoli a persona a notte."""
+
+    def calculate_total(
+        self, price: float, quantity: int, stay: StayPeriodLike, party: PartyCompositionLike
+    ) -> float:
+        """Calcola il totale moltiplicando prezzo, quantità, ospiti e notti (`calculate_total`).
+
+        Args:
+            price (float): Prezzo unitario.
+            quantity (int): Quantità selezionata.
+            stay (StayPeriodLike): Intervallo di soggiorno (`nights`).
+            party (PartyCompositionLike): Composizione ospiti (`total_guests`).
+
+        Returns:
+            float: Totale arrotondato a 2 decimali.
+        """
+        return round_currency(to_decimal(price) * quantity * max(1, party.total_guests) * stay.nights)
+
+
+class PerPersonPerDaySupplementPricingStrategy(SupplementPricingStrategy):
+    """Strategia di tariffazione `PerPersonPerDaySupplementPricingStrategy` per calcoli a persona al giorno."""
+
+    def calculate_total(
+        self, price: float, quantity: int, stay: StayPeriodLike, party: PartyCompositionLike
+    ) -> float:
+        """Calcola il totale moltiplicando prezzo, quantità, ospiti e giorni (`calculate_total`).
+
+        Args:
+            price (float): Prezzo unitario.
+            quantity (int): Quantità selezionata.
+            stay (StayPeriodLike): Intervallo di soggiorno (`nights + 1` giorni).
+            party (PartyCompositionLike): Composizione ospiti (`total_guests`).
+
+        Returns:
+            float: Totale arrotondato a 2 decimali.
+        """
+        return round_currency(to_decimal(price) * quantity * max(1, party.total_guests) * (stay.nights + 1))
+
+
 class SupplementPricingStrategyFactory:
     """Factory `SupplementPricingStrategyFactory` per l'istanziazione e risoluzione di supplemento tariffazione strategia factory (del modulo Preventivi e Conferme).
     """
@@ -243,6 +283,10 @@ class SupplementPricingStrategyFactory:
             return PerPersonSupplementPricingStrategy()
         elif val == PricingLogic.PER_DAY.value:
             return PerDaySupplementPricingStrategy()
+        elif val == PricingLogic.PER_PERSON_PER_NIGHT.value:
+            return PerPersonPerNightSupplementPricingStrategy()
+        elif val == PricingLogic.PER_PERSON_PER_DAY.value:
+            return PerPersonPerDaySupplementPricingStrategy()
         raise UnsupportedPricingStrategyError(f"Supplement pricing logic '{pricing_logic}' not supported.")
 
 

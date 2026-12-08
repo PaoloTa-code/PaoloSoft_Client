@@ -63,6 +63,10 @@ class CrudDialog(QDialog):
         "default_net_rate": "Tariffa Netta Predefinita (€):",
         "max_occupancy": "Occupazione Massima (pax):",
         "pricing_logic": "Logica Prezzo:",
+        "send_to_pms": "Invia automaticamente al PMS:",
+        "pms_product_id": "Articolo POS PMS:",
+        "pms_charge_category_name": "Reparto POS PMS:",
+        "pms_description": "Descrizione su Conto PMS:",
         "name": "Nome / Name:",
         "title": "Titolo Sezione / Section Title:",
         "description": "Descrizione / Features:",
@@ -104,6 +108,11 @@ class CrudDialog(QDialog):
         self.layout.setContentsMargins(16, 16, 16, 16)
         self.inputs: dict[str, QWidget] = {}
         self.translation_inputs: dict[tuple[str, str], QWidget] = {}
+        self._pos_extra_fields: dict[str, Any] = {
+            "pms_charge_category_id": getattr(item, "pms_charge_category_id", None) if item else None,
+            "pms_vat_id": getattr(item, "pms_vat_id", None) if item else None,
+            "pms_vat_rate": getattr(item, "pms_vat_rate", None) if item else None,
+        }
 
         is_translatable = is_translatable_model(model_class)
         translatable_set = (
@@ -143,10 +152,71 @@ class CrudDialog(QDialog):
                 "is_default_on",
                 "is_default_group",
                 "is_default_group_confirmation",
+                "send_to_pms",
             ):
                 inp = QCheckBox()
                 if item:
                     inp.setChecked(bool(getattr(item, col, False)))
+            elif col == "pms_product_id":
+                inp = QComboBox()
+                inp.addItem(self.tr("-- Nessun articolo POS PMS collegato --"), "")
+                cur_pid = str(getattr(item, col, "") or "").strip() if item else ""
+                try:
+                    pos_cat = CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+                    for prod in getattr(pos_cat, "products", ()) or ():
+                        if not getattr(prod, "active", True):
+                            continue
+                        lbl_p = f"{prod.description} — € {float(prod.unit_price_eur or 0.0):.2f} ({prod.charge_category_name})"
+                        inp.addItem(lbl_p, {
+                            "id": prod.id,
+                            "description": prod.description,
+                            "category_id": prod.charge_category_id,
+                            "category_name": prod.charge_category_name,
+                            "vat_id": prod.vat_id,
+                            "vat_rate": prod.vat_rate,
+                            "price": float(prod.unit_price_eur or 0.0),
+                        })
+                except Exception:
+                    pass
+                if cur_pid:
+                    matched_idx = -1
+                    for idx_i in range(1, inp.count()):
+                        d_i = inp.itemData(idx_i)
+                        if isinstance(d_i, dict) and d_i.get("id") == cur_pid:
+                            matched_idx = idx_i
+                            break
+                    if matched_idx < 0:
+                        inp.addItem(f"ID POS: {cur_pid}", {"id": cur_pid})
+                        matched_idx = inp.count() - 1
+                    inp.setCurrentIndex(matched_idx)
+
+                def _on_pos_product_picked(_idx: int, combo_ref: QComboBox = inp) -> None:
+                    """Aggiorna i campi POS collegati al cambio articolo selezionato (`_on_pos_product_picked`).
+
+                    Args:
+                        _idx (int): Indice elemento selezionato nella combobox.
+                        combo_ref (QComboBox): Riferimento alla combobox articolo POS.
+                    """
+                    pdata = combo_ref.currentData()
+                    if not isinstance(pdata, dict):
+                        self._pos_extra_fields["pms_charge_category_id"] = None
+                        self._pos_extra_fields["pms_vat_id"] = None
+                        self._pos_extra_fields["pms_vat_rate"] = None
+                        return
+                    self._pos_extra_fields["pms_charge_category_id"] = pdata.get("category_id")
+                    self._pos_extra_fields["pms_vat_id"] = pdata.get("vat_id")
+                    self._pos_extra_fields["pms_vat_rate"] = pdata.get("vat_rate")
+                    cat_inp = self.inputs.get("pms_charge_category_name")
+                    if isinstance(cat_inp, QLineEdit) and pdata.get("category_name"):
+                        cat_inp.setText(str(pdata["category_name"]))
+                    desc_inp = self.inputs.get("pms_description")
+                    if isinstance(desc_inp, QLineEdit) and not desc_inp.text().strip() and pdata.get("description"):
+                        desc_inp.setText(str(pdata["description"]))
+                    send_inp = self.inputs.get("send_to_pms")
+                    if isinstance(send_inp, QCheckBox):
+                        send_inp.setChecked(True)
+
+                inp.currentIndexChanged.connect(_on_pos_product_picked)
             elif col == "pms_room_code":
                 from core.property_profile import get_property_profile
 
@@ -191,7 +261,17 @@ class CrudDialog(QDialog):
             elif "logic" in col or "type" in col:
                 inp = QComboBox()
                 if "logic" in col:
-                    inp.addItems(["PER_DAY", "PER_NIGHT", "PER_STAY", "PER_PERSON", "PER_UNIT"])
+                    inp.addItems(
+                        [
+                            "PER_DAY",
+                            "PER_NIGHT",
+                            "PER_STAY",
+                            "PER_PERSON",
+                            "PER_PERSON_PER_NIGHT",
+                            "PER_PERSON_PER_DAY",
+                            "PER_UNIT",
+                        ]
+                    )
                 if item:
                     val = getattr(item, col, None)
                     if val is not None:
@@ -433,6 +513,9 @@ class CrudDialog(QDialog):
                     data[col] = raw_code
                 elif col == "document_type":
                     data[col] = inp.currentData() or inp.currentText()
+                elif col == "pms_product_id":
+                    pdata = inp.currentData()
+                    data[col] = str(pdata["id"]).strip() if isinstance(pdata, dict) and pdata.get("id") else None
                 else:
                     data[col] = inp.currentData() or inp.currentText()
             elif isinstance(inp, QTextEdit):
@@ -473,5 +556,9 @@ class CrudDialog(QDialog):
                 bucket[lang_code] = txt_val
                 translations[field_name] = bucket
             data["translations"] = translations
+
+        for extra_k, extra_v in getattr(self, "_pos_extra_fields", {}).items():
+            if extra_k not in data:
+                data[extra_k] = extra_v
 
         return data

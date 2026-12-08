@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+import re
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QDate, QRegularExpression, Qt, QTimer, QUrl
@@ -44,6 +45,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.exceptions import CheckinParkingConfirmationRequiredError
 from core.service_ports import CheckinServicePort, get_checkin_service_client
 from core.ui_ports import create_task_manager
 from features.checkin.ui.pairing_dialog import SmartphonePairingDialog
@@ -1350,6 +1352,7 @@ class CheckinDesktopDialog(QDialog):
         self._ai_model_ready: bool = False
         self._pulling_model: bool = False
         self._checkin_base_url: str = ""
+        self._parking_mapping: Optional[dict[str, str]] = None
         try:
             self._tasks = create_task_manager(self)
         except Exception:
@@ -2171,23 +2174,41 @@ class CheckinDesktopDialog(QDialog):
             replace_existing=False,
         )
 
-    def _apply_lookups_payload(self, docs: Any, countries: Any) -> None:
-        """Aggiorna le cache locali di tipi documento e paesi TeamSystem (`_apply_lookups_payload`).
+    def _apply_lookups_payload(
+        self,
+        docs: Any,
+        countries: Any,
+        parking_map: Optional[dict[str, str]] = None,
+    ) -> None:
+        """Aggiorna le cache locali di tipi documento, paesi TeamSystem e mappatura veicoli (`_apply_lookups_payload`).
 
         Args:
             docs (Any): Elenco tipi documento o `None`.
             countries (Any): Elenco stati o `None`.
+            parking_map (Optional[dict[str, str]]): Mappatura veicoli -> articoli POS letta dal Server.
         """
         if docs:
             self._doc_types = list(docs)
         if countries:
             self._countries = list(countries)
+        if parking_map is not None:
+            self._parking_mapping = dict(parking_map)
+            if self._current_session is not None and hasattr(self, "session_header_lbl"):
+                cur_text = self.session_header_lbl.text()
+                if " | Auto:" not in cur_text:
+                    self._load_session_into_editor(self._current_session)
 
     def _load_lookups(self) -> None:
-        """Carica in background i cataloghi Paesi e Tipi Documento TeamSystem dal Server (`_load_lookups`)."""
-        def _fetch() -> tuple[Any, Any]:
+        """Carica in background i cataloghi Paesi, Tipi Documento e mappatura veicoli dal Server (`_load_lookups`)."""
+        def _fetch() -> tuple[Any, Any, Optional[dict[str, str]]]:
+            """Scarica cataloghi anagrafici e mappatura veicoli in background (`_fetch`).
+
+            Returns:
+                tuple[Any, Any, Optional[dict[str, str]]]: Tupla `(docs, countries, parking_map)`.
+            """
             docs = None
             countries = None
+            parking_map: Optional[dict[str, str]] = None
             try:
                 docs = self._client.lookup_documents()
             except Exception:
@@ -2196,12 +2217,24 @@ class CheckinDesktopDialog(QDialog):
                 countries = self._client.lookup_countries(limit=300)
             except Exception:
                 pass
-            return docs, countries
+            try:
+                getter = getattr(self._client, "get_parking_mapping", None)
+                if callable(getter):
+                    parking_map = dict(getter() or {})
+            except Exception:
+                pass
+            try:
+                from api_sdk.remote_catalogs import CatalogHttpCache
+
+                CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+            except Exception:
+                pass
+            return docs, countries, parking_map
 
         self._run_bg(
             "lookups",
             _fetch,
-            lambda pair: self._apply_lookups_payload(pair[0], pair[1]),
+            lambda triple: self._apply_lookups_payload(triple[0], triple[1], triple[2]),
             skip_if_running=True,
             replace_existing=False,
         )
@@ -2400,7 +2433,7 @@ class CheckinDesktopDialog(QDialog):
             g_lbl = "Solo Privacy"
         else:
             g_lbl = "Carta/Foto"
-        car_lbl = f" | Auto: {g_meta['car_option']}" if g_meta.get("car_option") else ""
+        car_lbl = self._format_car_option_preview(sess)
         lease = sess.get("active_lease")
         lease_lbl = ""
         if isinstance(lease, dict):
@@ -2753,46 +2786,256 @@ class CheckinDesktopDialog(QDialog):
             on_err=lambda exc: QMessageBox.warning(self, "Errore rimozione ospite", str(exc)),
         )
 
+    def _ensure_parking_mapping_loaded_async(self) -> None:
+        """Scarica in background la mappatura veicoli -> articoli POS senza bloccare il thread Qt (`_ensure_parking_mapping_loaded_async`)."""
+        def _fetch() -> dict[str, str]:
+            """Esegue la chiamata HTTP `/api/v1/checkin/parking-mapping` (`_fetch`).
+
+            Returns:
+                dict[str, str]: Mappatura veicoli restituita dal Server.
+            """
+            getter = getattr(self._client, "get_parking_mapping", None)
+            return dict(getter() or {}) if callable(getter) else {}
+
+        self._run_bg(
+            "parking_mapping",
+            _fetch,
+            lambda mapping: setattr(self, "_parking_mapping", dict(mapping or {})),
+            skip_if_running=True,
+            replace_existing=False,
+        )
+
+    def _get_parking_mapping_safe(self) -> dict[str, str]:
+        """Recupera in modo fail-open e memorizza in cache la mappatura veicoli -> articoli POS (`_get_parking_mapping_safe`).
+
+        Returns:
+            dict[str, str]: Mappa `{vehicle_type: pms_product_id}` oppure dizionario vuoto.
+        """
+        if self._parking_mapping is None:
+            if not self._run_async:
+                try:
+                    getter = getattr(self._client, "get_parking_mapping", None)
+                    self._parking_mapping = dict(getter() or {}) if callable(getter) else {}
+                except Exception:
+                    self._parking_mapping = {}
+            else:
+                self._ensure_parking_mapping_loaded_async()
+                return {}
+        return self._parking_mapping
+
+    def _get_pos_catalog_safe(self) -> Any:
+        """Legge in modo fail-open la cache del catalogo POS TeamSystem senza eseguire HTTP sul thread Qt (`_get_pos_catalog_safe`).
+
+        Returns:
+            Any: Oggetto `PmsPosCatalog` oppure `None` se non ancora in cache.
+        """
+        try:
+            from api_sdk.remote_catalogs import CatalogHttpCache
+
+            if not self._run_async:
+                return CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+            return getattr(CatalogHttpCache, "_pos_catalog", None)
+        except Exception:
+            return None
+
+    def _format_car_option_preview(self, sess: dict[str, Any]) -> str:
+        """Costruisce l'etichetta sintetica di riepilogo dell'eventuale addebito veicolo nel header sessione (`_format_car_option_preview`).
+
+        Args:
+            sess (dict[str, Any]): Dizionario completo della sessione check-in aperta.
+
+        Returns:
+            str: Stringa formattata pronta per l'header oppure `''`.
+        """
+        g_meta = sess.get("guarantee_meta") if isinstance(sess.get("guarantee_meta"), dict) else {}
+        raw_car = str(g_meta.get("car_option") or "").strip()
+        mapping = self._get_parking_mapping_safe()
+        has_any_mapping = any(bool(str(v or "").strip()) for v in mapping.values())
+
+        if not raw_car:
+            return " | Auto: Non specificata ⚠️" if has_any_mapping else ""
+
+        lowered = re.sub(r"\s+", " ", raw_car.lower())
+        if lowered in ("no auto", "no", "nessuna", "nessuna auto", "0", "0 auto"):
+            return " | Auto: No Auto"
+
+        match = re.match(r"^\s*(?:(\d+)\s*)?(auto|van|bus|moto)\b", raw_car, re.IGNORECASE)
+        if not match:
+            return f" | Auto: {raw_car}"
+
+        cnt = int(match.group(1)) if match.group(1) else 1
+        if cnt <= 0:
+            return " | Auto: No Auto"
+        v_type = match.group(2).lower()
+        prod_id = str(mapping.get(v_type) or "").strip()
+        catalog = self._get_pos_catalog_safe()
+        prod = None
+        if prod_id and catalog is not None:
+            for cand in getattr(catalog, "products", ()) or ():
+                if (
+                    str(getattr(cand, "id", "") or "").strip() == prod_id
+                    and bool(getattr(cand, "active", True))
+                    and float(getattr(cand, "unit_price_eur", 0.0) or 0.0) > 0.0
+                ):
+                    prod = cand
+                    break
+        if prod is None:
+            return f" | Auto: {raw_car} (non mappato ⚠️)" if has_any_mapping else f" | Auto: {raw_car}"
+
+        nights = 1
+        try:
+            arr_d = date.fromisoformat(str(sess.get("arrival_date") or "").strip()[:10])
+            dep_d = date.fromisoformat(str(sess.get("departure_date") or "").strip()[:10])
+            nights = max(1, (dep_d - arr_d).days)
+        except Exception:
+            nights = 1
+        unit_p = float(getattr(prod, "unit_price_eur", 0.0) or 0.0)
+        qty = cnt * nights
+        tot_p = round(qty * unit_p, 2)
+        nights_lbl = "notte" if nights == 1 else "notti"
+        unit_str = f"{unit_p:.2f}".replace(".", ",")
+        tot_str = f"{tot_p:.2f}".replace(".", ",")
+        if cnt == 1:
+            return f" | Auto: {raw_car} ({nights} {nights_lbl} × € {unit_str} = € {tot_str})"
+        return f" | Auto: {raw_car} ({qty} unità × € {unit_str} = € {tot_str})"
+
+    def _prompt_parking_confirmation(
+        self,
+        exc: CheckinParkingConfirmationRequiredError,
+    ) -> Optional[tuple[Optional[str], bool]]:
+        """Mostra un prompt rapido all'operatore per confermare veicolo o saltare l'addebito parcheggio (`_prompt_parking_confirmation`).
+
+        Args:
+            exc (CheckinParkingConfirmationRequiredError): Eccezione `PS-CHK-011` restituita dal Server.
+
+        Returns:
+            Optional[tuple[Optional[str], bool]]: `(car_option_override, skip_parking_charge)` oppure `None` se annullato.
+        """
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Conferma Veicolo & Parcheggio")
+        dlg.setMinimumWidth(440)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(10)
+
+        msg_lbl = QLabel(str(exc.message or exc))
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setStyleSheet("font-size: 12px; color: #0F172A;")
+        lay.addWidget(msg_lbl)
+
+        details = dict(getattr(exc, "details", None) or {})
+        reason = str(details.get("reason") or "")
+        nights = int(details.get("nights") or 1)
+        nights_lbl = "notte" if nights == 1 else "notti"
+        info_lbl = QLabel(
+            f"Soggiorno: <b>{nights} {nights_lbl}</b> · "
+            "Scegli l'opzione veicolo corretta oppure prosegui senza addebito parcheggio sul conto PMS."
+        )
+        info_lbl.setWordWrap(True)
+        info_lbl.setStyleSheet("font-size: 11px; color: #475569;")
+        lay.addWidget(info_lbl)
+
+        combo = QComboBox()
+        for choice in ("No Auto", "1 Auto", "2 Auto", "3 Auto", "1 Van", "1 Bus", "1 Moto"):
+            combo.addItem(choice, choice)
+        cur_raw = str(details.get("car_option") or "").strip()
+        if cur_raw:
+            idx = combo.findData(cur_raw)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        elif reason == "CAR_OPTION_EMPTY":
+            idx_one = combo.findData("1 Auto")
+            if idx_one >= 0:
+                combo.setCurrentIndex(idx_one)
+
+        form = QFormLayout()
+        form.addRow("Veicolo ospite:", combo)
+        lay.addLayout(form)
+
+        outcome: dict[str, Any] = {"result": None}
+        btns = QHBoxLayout()
+        btn_cancel = QPushButton("Annulla")
+        btn_skip = QPushButton("Invia senza addebito parcheggio")
+        btn_confirm = QPushButton("Conferma e Invia")
+        btn_confirm.setStyleSheet("background: #15803D; color: #FFFFFF; font-weight: 700; padding: 6px 12px;")
+
+        def _accept_choice() -> None:
+            """Conferma la scelta del veicolo e chiude il dialogo (`_accept_choice`)."""
+            outcome["result"] = (str(combo.currentData() or combo.currentText()).strip(), False)
+            dlg.accept()
+
+        def _accept_skip() -> None:
+            """Conferma l'invio saltando l'addebito parcheggio (`_accept_skip`)."""
+            outcome["result"] = (None, True)
+            dlg.accept()
+
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_skip.clicked.connect(_accept_skip)
+        btn_confirm.clicked.connect(_accept_choice)
+        btns.addWidget(btn_cancel)
+        btns.addStretch()
+        btns.addWidget(btn_skip)
+        btns.addWidget(btn_confirm)
+        lay.addLayout(btns)
+
+        if dlg.exec() == int(QDialog.DialogCode.Accepted):
+            return outcome["result"]
+        return None
+
     def _submit_current_session_to_pms(self) -> None:
-        """Salva tutti gli slot pronti e invia ospiti + foto (documenti e garanzia) a TeamSystem in background senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        """Avvia il flusso di invio della sessione check-in a TeamSystem (`_submit_current_session_to_pms`)."""
+        self._submit_session_to_pms()
+
+    def _submit_session_to_pms(
+        self,
+        *,
+        car_option_override: Optional[str] = None,
+        skip_parking_charge: bool = False,
+    ) -> None:
+        """Salva tutti gli slot pronti e invia ospiti, foto e eventuale addebito parcheggio a TeamSystem (`_submit_session_to_pms`).
+
+        Args:
+            car_option_override (Optional[str]): Eventuale opzione veicolo scelta dal prompt (`PS-CHK-011`).
+            skip_parking_charge (bool): Se `True`, prosegue senza addebito parcheggio.
+        """
         if not self._current_session:
             return
-        processing_slots = [idx for idx, ed in sorted(self._guest_editors.items()) if ed.is_processing()]
-        if processing_slots:
-            lbls = ", ".join(f"Ospite {i}" for i in processing_slots)
-            ans_proc = QMessageBox.question(
-                self,
-                "OCR ancora in corso",
-                f"Estrazione OCR ancora in esecuzione sul Server per: {lbls}.\n\n"
-                "Vuoi inviare subito a TeamSystem gli ospiti già pronti (e le foto acquisite)?\n"
-                "L'OCR continuerà in background e potrai reinviare la camera al termine.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if ans_proc != QMessageBox.StandardButton.Yes:
-                return
+        if car_option_override is None and not skip_parking_charge:
+            processing_slots = [idx for idx, ed in sorted(self._guest_editors.items()) if ed.is_processing()]
+            if processing_slots:
+                lbls = ", ".join(f"Ospite {i}" for i in processing_slots)
+                ans_proc = QMessageBox.question(
+                    self,
+                    "OCR ancora in corso",
+                    f"Estrazione OCR ancora in esecuzione sul Server per: {lbls}.\n\n"
+                    "Vuoi inviare subito a TeamSystem gli ospiti già pronti (e le foto acquisite)?\n"
+                    "L'OCR continuerà in background e potrai reinviare la camera al termine.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if ans_proc != QMessageBox.StandardButton.Yes:
+                    return
 
-        total_slots = len(self._guest_editors)
-        compiled_slots = sum(
-            1
-            for ed in self._guest_editors.values()
-            if ed.last_name_ed.text().strip()
-            or ed.first_name_ed.text().strip()
-            or ed.doc_number_ed.text().strip()
-            or ed.minor_cb.isChecked()
-        )
-        if 0 < compiled_slots < total_slots:
-            ans = QMessageBox.question(
-                self,
-                "Invio parziale ospiti",
-                f"Hai compilato {compiled_slots} ospite/i su {total_slots} previsti per questa camera.\n\n"
-                "Vuoi inviare comunque gli ospiti già compilati a TeamSystem? "
-                "Potrai tornare in seguito in questa camera per aggiungere gli altri.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
+            total_slots = len(self._guest_editors)
+            compiled_slots = sum(
+                1
+                for ed in self._guest_editors.values()
+                if ed.last_name_ed.text().strip()
+                or ed.first_name_ed.text().strip()
+                or ed.doc_number_ed.text().strip()
+                or ed.minor_cb.isChecked()
             )
-            if ans != QMessageBox.StandardButton.Yes:
-                return
+            if 0 < compiled_slots < total_slots:
+                ans = QMessageBox.question(
+                    self,
+                    "Invio parziale ospiti",
+                    f"Hai compilato {compiled_slots} ospite/i su {total_slots} previsti per questa camera.\n\n"
+                    "Vuoi inviare comunque gli ospiti già compilati a TeamSystem? "
+                    "Potrai tornare in seguito in questa camera per aggiungere gli altri.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
 
         sid = self._current_session["id"]
         slot_snapshots: list[tuple[int, str, dict[str, Any]]] = []
@@ -2808,24 +3051,38 @@ class CheckinDesktopDialog(QDialog):
         upload_photos = self.upload_guarantee_cb.isChecked()
 
         def _do_save_and_submit() -> dict[str, Any]:
+            """Salva le modifiche anagrafiche e invia la sessione al PMS (`_do_save_and_submit`).
+
+            Returns:
+                dict[str, Any]: Dizionario con esito stage (`'save'`, `'ok'`, `'submit'`).
+            """
             for slot_idx, gt, data in slot_snapshots:
                 try:
                     self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
                 except Exception as exc:
                     return {"stage": "save", "slot_idx": slot_idx, "error": exc}
             try:
-                res = self._client.submit_to_pms(
-                    sid,
-                    upload_guarantee=upload_photos,
-                    upload_documents=upload_photos,
-                    upload_auth_form=upload_photos,
-                )
+                kwargs: dict[str, Any] = {
+                    "upload_guarantee": upload_photos,
+                    "upload_documents": upload_photos,
+                    "upload_auth_form": upload_photos,
+                }
+                if car_option_override is not None:
+                    kwargs["car_option_override"] = car_option_override
+                if skip_parking_charge:
+                    kwargs["skip_parking_charge"] = True
+                res = self._client.submit_to_pms(sid, **kwargs)
                 updated = res.get("session") or self._client.get_session(sid)
                 return {"stage": "ok", "res": res, "updated": updated}
             except Exception as exc:
                 return {"stage": "submit", "error": exc}
 
         def _on_submit_done(outcome: dict[str, Any]) -> None:
+            """Gestisce il risultato dell'invio PMS includendo eventuale prompt `PS-CHK-011` (`_on_submit_done`).
+
+            Args:
+                outcome (dict[str, Any]): Risultato restituito dal worker asincrono.
+            """
             self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
             stage = outcome.get("stage")
             if stage == "save":
@@ -2843,17 +3100,46 @@ class CheckinDesktopDialog(QDialog):
                     self._load_session_into_editor(updated)
                 self.refresh_sessions()
                 att = res.get("attachments") or {}
+                pk_info = res.get("parking_charge")
+                pk_line = ""
+                if isinstance(pk_info, dict):
+                    pk_st = str(pk_info.get("status") or "")
+                    if pk_st == "INSERTED":
+                        pk_line = (
+                            f"\nParcheggio PMS: Inserito — {pk_info.get('description')} "
+                            f"({pk_info.get('quantity')}× € {float(pk_info.get('unit_price_eur') or 0.0):.2f} "
+                            f"= € {float(pk_info.get('total_eur') or 0.0):.2f})."
+                        )
+                    elif pk_st == "SKIPPED_DUPLICATE":
+                        pk_line = (
+                            f"\nParcheggio PMS: Già presente sul conto PMS "
+                            f"({pk_info.get('description') or 'Parcheggio'})."
+                        )
+                    elif pk_st == "ERROR":
+                        pk_line = f"\nParcheggio PMS: Errore — {pk_info.get('message')}"
                 QMessageBox.information(
                     self,
                     "Inviato a TeamSystem",
                     f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
-                    f"Allegati caricati (Documenti + Carta + Modulo): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
+                    f"Allegati caricati (Documenti + Carta + Modulo): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)})."
+                    f"{pk_line}\n\n"
                     "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
                 )
                 self._update_action_buttons_for_ocr_state()
                 return
 
             exc = outcome.get("error")
+            if isinstance(exc, CheckinParkingConfirmationRequiredError):
+                self._update_action_buttons_for_ocr_state()
+                prompt_res = self._prompt_parking_confirmation(exc)
+                if prompt_res is not None:
+                    chosen_car, do_skip = prompt_res
+                    self._submit_session_to_pms(
+                        car_option_override=chosen_car,
+                        skip_parking_charge=do_skip,
+                    )
+                return
+
             err_text = str(exc)
             exc_details = getattr(exc, "details", None)
             extra_errors = exc_details.get("errors") if isinstance(exc_details, dict) else None

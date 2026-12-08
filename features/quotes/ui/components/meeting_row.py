@@ -377,6 +377,12 @@ class MeetingRowComponent(GeneratorRowComponent):
             "lang": doc_lang,
             "name": dm.snapshot_meeting_room_name,
             "description": dm.snapshot_meeting_room_description,
+            "pms_product_id": getattr(dm, "pms_product_id", None),
+            "pms_charge_category_id": getattr(dm, "pms_charge_category_id", None),
+            "pms_charge_category_name": getattr(dm, "pms_charge_category_name", ""),
+            "pms_vat_id": getattr(dm, "pms_vat_id", None),
+            "pms_description": getattr(dm, "pms_description", ""),
+            "send_to_pms": bool(getattr(dm, "send_to_pms", False)),
         }
 
     def to_domain(
@@ -404,14 +410,40 @@ class MeetingRowComponent(GeneratorRowComponent):
         ):
             mr_name = meeting_snap["name"]
             mr_desc = meeting_snap.get("description") or ""
-        elif mr_id:
+        pms_product_id: Optional[str] = None
+        pms_charge_category_id: Optional[str] = None
+        pms_charge_category_name = ""
+        pms_vat_id: Optional[str] = None
+        pms_description = ""
+        send_to_pms = False
+        if mr_id:
             mr_obj = next(
                 (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
                 None,
             )
             if mr_obj:
-                mr_name = mr_obj.get_localized("name", lang) or mr_name
-                mr_desc = mr_obj.get_localized("description", lang)
+                if not (
+                    meeting_snap
+                    and meeting_snap.get("meeting_room_id") == mr_id
+                    and meeting_snap.get("lang") == lang.code
+                    and meeting_snap.get("name")
+                ):
+                    mr_name = mr_obj.get_localized("name", lang) or mr_name
+                    mr_desc = mr_obj.get_localized("description", lang)
+                pms_product_id = getattr(mr_obj, "pms_product_id", None)
+                pms_charge_category_id = getattr(mr_obj, "pms_charge_category_id", None)
+                pms_charge_category_name = str(getattr(mr_obj, "pms_charge_category_name", "") or "")
+                pms_vat_id = getattr(mr_obj, "pms_vat_id", None)
+                pms_description = str(getattr(mr_obj, "pms_description", "") or "")
+                send_to_pms = bool(getattr(mr_obj, "send_to_pms", False))
+        if meeting_snap and meeting_snap.get("meeting_room_id") == mr_id:
+            if meeting_snap.get("pms_charge_category_id") or meeting_snap.get("pms_product_id") or meeting_snap.get("send_to_pms"):
+                pms_product_id = meeting_snap.get("pms_product_id")
+                pms_charge_category_id = meeting_snap.get("pms_charge_category_id")
+                pms_charge_category_name = str(meeting_snap.get("pms_charge_category_name") or "")
+                pms_vat_id = meeting_snap.get("pms_vat_id")
+                pms_description = str(meeting_snap.get("pms_description") or "")
+                send_to_pms = bool(meeting_snap.get("send_to_pms", False))
 
         try:
             m_qty = int(self.qty_combo.currentText().strip())
@@ -455,4 +487,10 @@ class MeetingRowComponent(GeneratorRowComponent):
             meeting_date=self.date_edit.date().toPyDate(),
             snapshot_meeting_room_description=mr_desc,
             max_occupancy=pax_val,
+            pms_product_id=pms_product_id,
+            pms_charge_category_id=pms_charge_category_id,
+            pms_charge_category_name=pms_charge_category_name,
+            pms_vat_id=pms_vat_id,
+            pms_description=pms_description or mr_name,
+            send_to_pms=send_to_pms,
         )

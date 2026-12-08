@@ -200,6 +200,40 @@ class SettingsBreakfastMixin:
 
         layout.addWidget(rules_group)
 
+        # TeamSystem POS Mapping Group
+        pos_group = QGroupBox(self.tr("Collegamento Articoli POS TeamSystem"))
+        pos_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
+        pos_layout = QFormLayout(pos_group)
+        pos_layout.setSpacing(10)
+
+        extra_row = QHBoxLayout()
+        self.pms_extra_breakfast_pos_combo = QComboBox()
+        extra_apply_btn = QPushButton(self.tr("Applica tariffa"))
+        extra_apply_btn.clicked.connect(self._apply_extra_breakfast_pos_price)
+        extra_row.addWidget(self.pms_extra_breakfast_pos_combo, 1)
+        extra_row.addWidget(extra_apply_btn)
+        pos_layout.addRow(self.tr("Articolo POS Colazione Extra:"), extra_row)
+
+        rs_row = QHBoxLayout()
+        self.pms_room_service_pos_combo = QComboBox()
+        rs_apply_btn = QPushButton(self.tr("Applica tariffa"))
+        rs_apply_btn.clicked.connect(self._apply_room_service_pos_price)
+        rs_row.addWidget(self.pms_room_service_pos_combo, 1)
+        rs_row.addWidget(rs_apply_btn)
+        pos_layout.addRow(self.tr("Articolo POS Room Service:"), rs_row)
+
+        note_pos = QLabel(
+            self.tr(
+                "<i>Se non collegato, PaoloSoft usa il fallback automatico per reparto "
+                "('Colazione Extra' / 'Servizi'). La tariffa effettiva resta sempre modificabile nella tabella colazioni.</i>"
+            )
+        )
+        note_pos.setWordWrap(True)
+        note_pos.setStyleSheet("color: #64748b; font-size: 10px;")
+        pos_layout.addRow("", note_pos)
+
+        layout.addWidget(pos_group)
+
         # Email Template Group
         template_group = QGroupBox(self.tr("Modello Testo Email Colazioni & Segnaposto"))
         template_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
@@ -401,6 +435,94 @@ class SettingsBreakfastMixin:
             self.pms_breakfast_update_email_template_edit.setPlainText(
                 cfg["breakfast_update_email_template"]
             )
+        self._populate_breakfast_pos_combos(cfg)
+
+    def _populate_breakfast_pos_combos(self, cfg: dict) -> None:
+        """Popola le combobox degli articoli POS per Colazione Extra e Room Service (`_populate_breakfast_pos_combos`).
+
+        Args:
+            cfg (dict): Configurazione colazioni letta dal Server.
+        """
+        products = []
+        try:
+            from api_sdk.remote_catalogs import CatalogHttpCache
+
+            cat = CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
+            products = [p for p in (getattr(cat, "products", ()) or ()) if bool(getattr(p, "active", True))]
+        except Exception:
+            products = []
+
+        specs = (
+            ("pms_extra_breakfast_pos_combo", "pms_extra_breakfast", "Colazione Extra"),
+            ("pms_room_service_pos_combo", "pms_room_service", "Room Service"),
+        )
+        for attr_name, prefix, fallback_lbl in specs:
+            combo = getattr(self, attr_name, None)
+            if combo is None:
+                continue
+            saved_pid = str(cfg.get(f"{prefix}_product_id") or "").strip()
+            saved_cid = str(cfg.get(f"{prefix}_category_id") or "").strip()
+            saved_cname = str(cfg.get(f"{prefix}_category_name") or "").strip()
+            saved_vid = str(cfg.get(f"{prefix}_vat_id") or "").strip()
+            saved_desc = str(cfg.get(f"{prefix}_description") or "").strip()
+
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem(self.tr("-- Nessuno (usa fallback automatico) --"), None)
+            found_idx = -1
+            for p in products:
+                meta = {
+                    "product_id": str(getattr(p, "id", "") or "").strip(),
+                    "category_id": str(getattr(p, "charge_category_id", "") or "").strip(),
+                    "category_name": str(getattr(p, "charge_category_name", "") or "").strip(),
+                    "vat_id": str(getattr(p, "vat_id", "") or "").strip(),
+                    "description": str(getattr(p, "description", "") or "").strip(),
+                    "unit_price_eur": float(getattr(p, "unit_price_eur", 0.0) or 0.0),
+                }
+                dept_tag = meta["category_name"] or "POS"
+                combo.addItem(
+                    f"{meta['description']} — € {meta['unit_price_eur']:.2f} ({dept_tag})",
+                    meta,
+                )
+                if saved_pid and meta["product_id"] == saved_pid:
+                    found_idx = combo.count() - 1
+            if saved_pid and found_idx < 0:
+                synthetic_meta = {
+                    "product_id": saved_pid,
+                    "category_id": saved_cid,
+                    "category_name": saved_cname,
+                    "vat_id": saved_vid,
+                    "description": saved_desc or fallback_lbl,
+                    "unit_price_eur": 0.0,
+                }
+                dept_tag = saved_cname or "POS"
+                combo.addItem(
+                    f"{synthetic_meta['description']} ({dept_tag} · salvato)",
+                    synthetic_meta,
+                )
+                found_idx = combo.count() - 1
+            combo.setCurrentIndex(max(0, found_idx))
+            combo.blockSignals(False)
+
+    def _apply_extra_breakfast_pos_price(self) -> None:
+        """Applica la tariffa dell'articolo POS selezionato allo spinbox Quota Adulto (`_apply_extra_breakfast_pos_price`)."""
+        combo = getattr(self, "pms_extra_breakfast_pos_combo", None)
+        spin = getattr(self, "pms_breakfast_adult_price_spin", None)
+        if combo is None or spin is None:
+            return
+        meta = combo.currentData()
+        if isinstance(meta, dict) and float(meta.get("unit_price_eur") or 0.0) > 0.0:
+            spin.setValue(float(meta["unit_price_eur"]))
+
+    def _apply_room_service_pos_price(self) -> None:
+        """Applica la tariffa dell'articolo POS selezionato allo spinbox Quota Room Service (`_apply_room_service_pos_price`)."""
+        combo = getattr(self, "pms_room_service_pos_combo", None)
+        spin = getattr(self, "pms_breakfast_room_service_price_spin", None)
+        if combo is None or spin is None:
+            return
+        meta = combo.currentData()
+        if isinstance(meta, dict) and float(meta.get("unit_price_eur") or 0.0) > 0.0:
+            spin.setValue(float(meta["unit_price_eur"]))
 
     def save_breakfast_settings(self, silent: bool = False) -> None:
         """Salva in modo persistente colazioni impostazioni (`save_breakfast_settings`) di `SettingsBreakfastMixin`.
@@ -441,6 +563,26 @@ class SettingsBreakfastMixin:
             payload["breakfast_email_template"] = self.pms_breakfast_email_template_edit.toPlainText().strip()
         if hasattr(self, "pms_breakfast_update_email_template_edit"):
             payload["breakfast_update_email_template"] = self.pms_breakfast_update_email_template_edit.toPlainText().strip()
+        for attr_name, prefix in (
+            ("pms_extra_breakfast_pos_combo", "pms_extra_breakfast"),
+            ("pms_room_service_pos_combo", "pms_room_service"),
+        ):
+            combo = getattr(self, attr_name, None)
+            if combo is None:
+                continue
+            meta = combo.currentData()
+            if isinstance(meta, dict) and str(meta.get("product_id") or "").strip():
+                payload[f"{prefix}_product_id"] = str(meta.get("product_id") or "").strip()
+                payload[f"{prefix}_category_id"] = str(meta.get("category_id") or "").strip()
+                payload[f"{prefix}_category_name"] = str(meta.get("category_name") or "").strip()
+                payload[f"{prefix}_vat_id"] = str(meta.get("vat_id") or "").strip()
+                payload[f"{prefix}_description"] = str(meta.get("description") or "").strip()
+            else:
+                payload[f"{prefix}_product_id"] = ""
+                payload[f"{prefix}_category_id"] = ""
+                payload[f"{prefix}_category_name"] = ""
+                payload[f"{prefix}_vat_id"] = ""
+                payload[f"{prefix}_description"] = ""
 
         if payload:
             save_breakfast_settings_batch(payload)

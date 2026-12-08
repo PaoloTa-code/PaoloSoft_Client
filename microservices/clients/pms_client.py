@@ -15,6 +15,9 @@ from services.contracts.pms import (
     PmsInsertionResult,
     PmsOptionExpirationBatchResult,
     PmsOptionExpirationItemResult,
+    PmsPosCatalog,
+    PmsPosDepartment,
+    PmsPosProduct,
     PmsProgressCallback,
     PmsReservationRequest,
     RawBookingSearchQuery,
@@ -244,6 +247,32 @@ class HttpPmsClientAdapter(BasePmsClient):
         return self._client.get_payment_methods(
             force_refresh=force_refresh,
             unattended=True if unattended is None else bool(unattended),
+            layer1_only=not bool(allow_browser_refresh),
+        )
+
+    def fetch_pos_catalog(
+        self,
+        force_refresh: bool = False,
+        unattended: Optional[bool] = None,
+        allow_browser_refresh: bool = True,
+    ) -> PmsPosCatalog:
+        """Recupera o sincronizza dal Server HTTP il catalogo POS PMS (`fetch_pos_catalog`) di `HttpPmsClientAdapter`.
+
+        Args:
+            force_refresh (bool): Se `True`, richiede al Server la sincronizzazione live da TeamSystem.
+            unattended (Optional[bool]): Se `True`, opera senza aprire browser interattivo.
+            allow_browser_refresh (bool): Se `False`, limita l'eventuale sync al solo Layer 1 diretto.
+
+        Returns:
+            PmsPosCatalog: Catalogo reparti e articoli POS.
+        """
+        if force_refresh:
+            return self._client.sync_pos_catalog(
+                unattended=True if unattended is None else bool(unattended),
+                allow_browser_refresh=bool(allow_browser_refresh),
+            )
+        return self._client.get_pos_catalog(
+            auto_sync_if_empty=True,
             layer1_only=not bool(allow_browser_refresh),
         )
 
@@ -488,6 +517,27 @@ class PmsServiceClient(BaseServiceClient):
                     "group_name": getattr(request, "group_name", None),
                     "deposit_payment_method": getattr(request, "deposit_payment_method", None),
                     "deposit_payment_method_id": getattr(request, "deposit_payment_method_id", None),
+                    "bill_charges": [
+                        {
+                            "charge_category_name": c.charge_category_name,
+                            "description": c.description,
+                            "unit_price_eur": round(float(c.unit_price_eur), 2),
+                            "quantity": max(1, int(c.quantity or 1)),
+                            "competence_date": c.competence_date.isoformat() if c.competence_date else None,
+                            "currency": c.currency or "EUR",
+                            "room_number": c.room_number or "",
+                            "reservation_id": c.reservation_id or "",
+                            "reserved_resource_id": c.reserved_resource_id or "",
+                            "reservation_code": c.reservation_code or "",
+                            "booker_name": c.booker_name or "",
+                            "charge_category_id": getattr(c, "charge_category_id", "") or "",
+                            "vat_id": getattr(c, "vat_id", "") or "",
+                            "pms_product_id": getattr(c, "pms_product_id", "") or "",
+                            "target_room_index": getattr(c, "target_room_index", None),
+                            "dedupe_scope": getattr(c, "dedupe_scope", "exact") or "exact",
+                        }
+                        for c in (getattr(request, "bill_charges", ()) or ())
+                    ],
                     "headless": headless,
                 },
                 progress_cb=progress_cb,
@@ -505,6 +555,9 @@ class PmsServiceClient(BaseServiceClient):
             warnings=tuple(res.get("warnings") or ()),
             steps_completed=tuple(res.get("steps_completed") or ()),
             execution_time_sec=float(res.get("execution_time_sec") or 0.0),
+            charges_inserted_count=int(res.get("charges_inserted_count") or 0),
+            charges_skipped_count=int(res.get("charges_skipped_count") or 0),
+            charges_error_count=int(res.get("charges_error_count") or 0),
         )
 
     def cancel_expired_options(
@@ -862,6 +915,11 @@ class PmsServiceClient(BaseServiceClient):
                     "reserved_resource_id": c.reserved_resource_id or "",
                     "reservation_code": c.reservation_code or "",
                     "booker_name": c.booker_name or "",
+                    "charge_category_id": getattr(c, "charge_category_id", "") or "",
+                    "vat_id": getattr(c, "vat_id", "") or "",
+                    "pms_product_id": getattr(c, "pms_product_id", "") or "",
+                    "target_room_index": getattr(c, "target_room_index", None),
+                    "dedupe_scope": getattr(c, "dedupe_scope", "exact") or "exact",
                 }
                 for c in charges
             ],
@@ -977,3 +1035,105 @@ class PmsServiceClient(BaseServiceClient):
                 }
             )
         return out
+
+    @staticmethod
+    def _parse_pos_catalog_payload(payload: Any) -> PmsPosCatalog:
+        """Converte la risposta JSON REST del catalogo POS nel DTO `PmsPosCatalog` (`_parse_pos_catalog_payload`).
+
+        Args:
+            payload (Any): Payload JSON ricevuto da `GET /api/v1/pms/pos-catalog` o `POST /api/v1/pms/pos-catalog/sync`.
+
+        Returns:
+            PmsPosCatalog: Oggetto catalogo POS strutturato.
+        """
+        if not isinstance(payload, dict):
+            return PmsPosCatalog()
+        depts = tuple(
+            PmsPosDepartment(
+                id=str(d.get("id") or "").strip(),
+                name=str(d.get("name") or "").strip(),
+                code=str(d.get("code") or "").strip(),
+                default_vat_id=str(d.get("default_vat_id") or "").strip(),
+                default_vat_code=str(d.get("default_vat_code") or "").strip(),
+                default_vat_rate=(float(d["default_vat_rate"]) if d.get("default_vat_rate") is not None else None),
+                stay_included=bool(d.get("stay_included", False)),
+                city_tax=bool(d.get("city_tax", False)),
+            )
+            for d in (payload.get("departments") or [])
+            if isinstance(d, dict) and str(d.get("id") or "").strip()
+        )
+        prods = tuple(
+            PmsPosProduct(
+                id=str(p.get("id") or "").strip(),
+                description=str(p.get("description") or "").strip(),
+                unit_price_eur=float(p.get("unit_price_eur") or 0.0),
+                unit_price_cents=int(p.get("unit_price_cents") or 0),
+                charge_category_id=str(p.get("charge_category_id") or "").strip(),
+                charge_category_name=str(p.get("charge_category_name") or "").strip(),
+                vat_id=str(p.get("vat_id") or "").strip(),
+                vat_code=str(p.get("vat_code") or "").strip(),
+                vat_rate=(float(p["vat_rate"]) if p.get("vat_rate") is not None else None),
+                active=bool(p.get("active", True)),
+            )
+            for p in (payload.get("products") or [])
+            if isinstance(p, dict) and str(p.get("id") or "").strip()
+        )
+        return PmsPosCatalog(
+            departments=depts,
+            products=prods,
+            synced_at=str(payload["synced_at"]) if payload.get("synced_at") else None,
+            source=str(payload.get("source") or "cache"),
+        )
+
+    def get_pos_catalog(
+        self,
+        *,
+        auto_sync_if_empty: bool = True,
+        layer1_only: bool = True,
+    ) -> PmsPosCatalog:
+        """Recupera dalla cache Server il catalogo reparti e articoli POS PMS (`get_pos_catalog`).
+
+        Args:
+            auto_sync_if_empty (bool): Se `True`, tenta un auto-sync Layer 1 se la cache Firebird è vuota.
+            layer1_only (bool): Se `True`, evita l'avvio di Chromium durante l'auto-sync.
+
+        Returns:
+            PmsPosCatalog: Catalogo POS letto dal Server (vuoto su errore di rete non bloccante).
+        """
+        try:
+            res = self._http().get(
+                "/api/v1/pms/pos-catalog",
+                params={
+                    "auto_sync_if_empty": "true" if auto_sync_if_empty else "false",
+                    "layer1_only": "true" if layer1_only else "false",
+                },
+            )
+            return self._parse_pos_catalog_payload(res)
+        except ServiceClientError:
+            return PmsPosCatalog()
+
+    def sync_pos_catalog(
+        self,
+        *,
+        unattended: bool = False,
+        headless: Optional[bool] = None,
+        allow_browser_refresh: bool = True,
+    ) -> PmsPosCatalog:
+        """Forza sul Server la sincronizzazione live del catalogo POS da TeamSystem PMS (`sync_pos_catalog`).
+
+        Args:
+            unattended (bool): Se `True`, non apre browser interattivo su sfida 2FA/CAPTCHA.
+            headless (Optional[bool]): Sovrascrittura opzionale modalità headless Playwright.
+            allow_browser_refresh (bool): Se `False`, tenta esclusivamente Layer 1 HTTP diretto.
+
+        Returns:
+            PmsPosCatalog: Catalogo POS aggiornato dal PMS e persistito sul Server.
+        """
+        params: dict[str, Any] = {
+            "unattended": "true" if unattended else "false",
+            "allow_browser_refresh": "true" if allow_browser_refresh else "false",
+        }
+        if headless is not None:
+            params["headless"] = "true" if headless else "false"
+        res = self._http().post("/api/v1/pms/pos-catalog/sync", params=params)
+        return self._parse_pos_catalog_payload(res)

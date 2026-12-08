@@ -185,6 +185,7 @@ class SettingsTab(
                 "pms": ("pms_tab", w_pms),
                 "pms_notes": ("pms_notes_tab", self.pms_notes_tab),
                 "pms_rooms": ("pms_rooms_tab", self.pms_rooms_tab),
+                "pms_pos": ("pms_pos_tab", self.pms_pos_tab),
                 "pms_expiration": ("pms_expiration_tab", self.pms_expiration_tab),
                 "pms_notify": ("pms_notify_tab", self.pms_notify_tab),
             }
@@ -220,6 +221,7 @@ class SettingsTab(
         self.register_lazy_tab("pms", self.tr("PMS (TeamSystem)"), _make_pms_accessor("pms_tab"), attr_name="pms_tab")
         self.register_lazy_tab("pms_notes", self.tr("PMS: Note Prenotazione"), _make_pms_accessor("pms_notes_tab"), attr_name="pms_notes_tab")
         self.register_lazy_tab("pms_rooms", self.tr("PMS: Note Alloggi"), _make_pms_accessor("pms_rooms_tab"), attr_name="pms_rooms_tab")
+        self.register_lazy_tab("pms_pos", self.tr("PMS: Catalogo POS & Mappature"), _make_pms_accessor("pms_pos_tab"), attr_name="pms_pos_tab")
         self.register_lazy_tab("pms_expiration", self.tr("PMS: Scadenza Opzioni"), _make_pms_accessor("pms_expiration_tab"), attr_name="pms_expiration_tab")
         self.register_lazy_tab("pms_notify", self.tr("PMS: Notifiche Rilascio"), _make_pms_accessor("pms_notify_tab"), attr_name="pms_notify_tab")
         self.register_lazy_tab("scheduler", self.tr("Task Schedulati (Windows)"), lambda: SchedulerSettingsWidget(), attr_name="scheduler_tab")
@@ -516,6 +518,7 @@ class SettingsTab(
                     ("pms", self.tr("🔑 Connessione & Credenziali")),
                     ("pms_notes", self.tr("📝 Note Prenotazione")),
                     ("pms_rooms", self.tr("🛏️ Note Alloggi & Servizi")),
+                    ("pms_pos", self.tr("🏪 Catalogo POS & Mappature")),
                     ("pms_expiration", self.tr("⏱️ Gestione Scadenze Opzioni")),
                     ("pms_notify", self.tr("📬 Notifiche Rilascio")),
                     ("breakfast", self.tr("🥐 Report Colazioni & Pasti")),
@@ -714,6 +717,7 @@ class SettingsTab(
             ("languages", self.tr("Languages")),
             ("pms_notes", self.tr("PMS: Note Prenotazione")),
             ("pms_rooms", self.tr("PMS: Note Alloggi")),
+            ("pms_pos", self.tr("PMS: Catalogo POS & Mappature")),
             ("pms_expiration", self.tr("PMS: Scadenza Opzioni")),
             ("pms_notify", self.tr("PMS: Notifiche Rilascio")),
             ("breakfast", self.tr("PMS: Report Colazioni")),

@@ -14,6 +14,7 @@ from services.contracts.pms import (
     BasePmsClient,
     DEFAULT_PMS_PAYMENT_METHODS,
     PMS_RESERVATION_STATUSES,
+    PmsBillChargeItem,
     PmsInsertionResult,
     PmsOptionExpirationBatchResult,
     PmsOptionExpirationItemResult,
@@ -136,11 +137,92 @@ def render_option_release_template(template: str, context: dict[str, Any]) -> st
     return _OPTION_RELEASE_PLACEHOLDER_RE.sub(_replace, str(template))
 
 
-def compute_net_room_prices(doc: Document) -> list[float]:
+def build_pms_bill_charges_from_document(doc: Document) -> tuple[PmsBillChargeItem, ...]:
+    """Costruisce gli addebiti POS (`PmsBillChargeItem`) associati a supplementi e sale meeting del documento (`build_pms_bill_charges_from_document`).
+
+    Esclude le righe con `send_to_pms=False` e gli omaggi a `0,00 €` (`default_price <= 0`).
+    Ogni addebito viene aggregato in una singola riga alla data di check-in (o data meeting per le sale)
+    con quantità effettiva totale (`calculate_effective_pms_quantity`).
+
+    Args:
+        doc (Document): Entità di dominio preventivo o conferma.
+
+    Returns:
+        tuple[PmsBillChargeItem, ...]: Tupla ordinata degli addebiti pronti per l'invio su conto PMS.
+    """
+    eff_stay = doc.effective_supplement_stay
+    eff_party = doc.effective_party_composition
+    booker_name = f"{doc.guest_name.last_name} {doc.guest_name.first_name}".strip()
+    charges: list[PmsBillChargeItem] = []
+
+    for supp in doc.supplements:
+        if not bool(getattr(supp, "send_to_pms", False)):
+            continue
+        unit_price = round_currency(float(supp.default_price or 0.0))
+        if unit_price <= 0.0:
+            continue
+        qty = supp.calculate_effective_pms_quantity(eff_stay, eff_party)
+        desc = str(getattr(supp, "pms_description", "") or supp.snapshot_supplement_name or "").strip()
+        cat_name = str(getattr(supp, "pms_charge_category_name", "") or "").strip() or "Servizi"
+        charges.append(
+            PmsBillChargeItem(
+                charge_category_name=cat_name,
+                description=desc or "Addebito POS",
+                unit_price_eur=unit_price,
+                quantity=max(1, int(qty)),
+                competence_date=doc.stay_period.check_in,
+                reservation_code=str(doc.hash_id or ""),
+                booker_name=booker_name,
+                charge_category_id=str(getattr(supp, "pms_charge_category_id", "") or "").strip(),
+                vat_id=str(getattr(supp, "pms_vat_id", "") or "").strip(),
+                pms_product_id=str(getattr(supp, "pms_product_id", "") or "").strip(),
+                target_room_index=getattr(supp, "target_room_index", None),
+                dedupe_scope="exact",
+            )
+        )
+
+    for meeting in doc.meetings:
+        if not bool(getattr(meeting, "send_to_pms", False)):
+            continue
+        unit_gross = round_currency(float(meeting.unit_gross_rate or 0.0))
+        if unit_gross <= 0.0:
+            continue
+        qty = max(1, int(meeting.quantity or 1))
+        desc = str(getattr(meeting, "pms_description", "") or meeting.snapshot_meeting_room_name or "").strip()
+        cat_name = str(getattr(meeting, "pms_charge_category_name", "") or "").strip() or "Servizi"
+        charges.append(
+            PmsBillChargeItem(
+                charge_category_name=cat_name,
+                description=desc or "Sala Meeting",
+                unit_price_eur=unit_gross,
+                quantity=qty,
+                competence_date=meeting.meeting_date or doc.stay_period.check_in,
+                reservation_code=str(doc.hash_id or ""),
+                booker_name=booker_name,
+                charge_category_id=str(getattr(meeting, "pms_charge_category_id", "") or "").strip(),
+                vat_id=str(getattr(meeting, "pms_vat_id", "") or "").strip(),
+                pms_product_id=str(getattr(meeting, "pms_product_id", "") or "").strip(),
+                target_room_index=None,
+                dedupe_scope="exact",
+            )
+        )
+
+    return tuple(charges)
+
+
+def compute_net_room_prices(
+    doc: Document,
+    *,
+    has_pms_bill_charges: Optional[bool] = None,
+) -> list[float]:
     """Calcola netto camera prezzi (`compute_net_room_prices`) (del modulo Preventivi e Conferme).
+
+    Quando esistono addebiti POS inviati a prezzo pieno (`has_pms_bill_charges=True`), le camere
+    assorbono l'intero sconto globale così da far quadrare `Camere PMS + Addebiti POS == grand_total`.
 
     Args:
         doc (Document): Istanza del documento o del modello ORM associato.
+        has_pms_bill_charges (Optional[bool]): Flag esplicito opzionale; se `None`, viene dedotto dagli addebiti POS attivi.
 
     Returns:
         list[float]: Collezione degli elementi estratti o elaborati.
@@ -168,12 +250,19 @@ def compute_net_room_prices(doc: Document) -> list[float]:
     if rooms_sum_cents <= 0:
         return raw_totals
 
-    extras_cents = max(0, subtotal_cents - rooms_sum_cents)
-    rooms_discount_share_cents = allocate_proportional_cents(
-        discount_savings_cents, [rooms_sum_cents, extras_cents]
-    )[0]
+    if has_pms_bill_charges is None:
+        has_pms_bill_charges = bool(build_pms_bill_charges_from_document(doc))
+
+    if has_pms_bill_charges:
+        target_discount_cents = min(rooms_sum_cents, discount_savings_cents)
+    else:
+        extras_cents = max(0, subtotal_cents - rooms_sum_cents)
+        target_discount_cents = allocate_proportional_cents(
+            discount_savings_cents, [rooms_sum_cents, extras_cents]
+        )[0]
+
     per_room_discounts = allocate_proportional_cents(
-        min(rooms_sum_cents, rooms_discount_share_cents), raw_cents
+        min(rooms_sum_cents, target_discount_cents), raw_cents
     )
     return [
         from_cents(max(0, raw_c - disc_c))
@@ -265,6 +354,7 @@ def build_pms_reservation_request_from_domain(
     existing_pms_code: Optional[str] = None,
     convert_existing_option: bool = False,
     manual_deposit_amount: Optional[float] = None,
+    bill_charges: Optional[tuple[PmsBillChargeItem, ...]] = None,
 ) -> PmsReservationRequest:
     """Costruisce `PmsReservationRequest` da `Document` puro e cataloghi in memoria senza ORM (`build_pms_reservation_request_from_domain`).
 
@@ -308,7 +398,15 @@ def build_pms_reservation_request_from_domain(
         if rp_it:
             rp_name = rp_it
 
-    net_prices = compute_net_room_prices(doc)
+    eff_bill_charges = (
+        tuple(bill_charges)
+        if bill_charges is not None
+        else build_pms_bill_charges_from_document(doc)
+    )
+    net_prices = compute_net_room_prices(
+        doc,
+        has_pms_bill_charges=bool(eff_bill_charges),
+    )
     room_items: list[PmsRoomReservationItem] = []
     for room, agreed_price in zip(doc.rooms, net_prices):
         eff_stay = room.get_effective_stay(doc.stay_period)
@@ -456,6 +554,7 @@ def build_pms_reservation_request_from_domain(
             if is_group
             else None
         ),
+        bill_charges=eff_bill_charges,
     )
 
 

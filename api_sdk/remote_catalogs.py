@@ -333,6 +333,13 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
     code: str = ""
     name: str = ""
     is_default: bool = False
+    pms_product_id: Optional[str] = None
+    pms_charge_category_id: Optional[str] = None
+    pms_charge_category_name: str = ""
+    pms_vat_id: Optional[str] = None
+    pms_vat_rate: Optional[float] = None
+    pms_description: str = ""
+    send_to_pms: bool = False
     layouts: list[RemoteMeetingLayoutDto] = field(default_factory=list)
     translations: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -390,6 +397,15 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
             code=str(data.get("code") or ""),
             name=str(data.get("name") or ""),
             is_default=bool(data.get("is_default", False)),
+            pms_product_id=(str(data["pms_product_id"]).strip() if data.get("pms_product_id") else None),
+            pms_charge_category_id=(
+                str(data["pms_charge_category_id"]).strip() if data.get("pms_charge_category_id") else None
+            ),
+            pms_charge_category_name=str(data.get("pms_charge_category_name") or "").strip(),
+            pms_vat_id=(str(data["pms_vat_id"]).strip() if data.get("pms_vat_id") else None),
+            pms_vat_rate=(float(data["pms_vat_rate"]) if data.get("pms_vat_rate") is not None else None),
+            pms_description=str(data.get("pms_description") or "").strip(),
+            send_to_pms=bool(data.get("send_to_pms", False)),
             layouts=layouts,
         )
         obj.set_translations(dict(data.get("translations") or {}))
@@ -479,16 +495,69 @@ class _CachedCatalogStore:
         self._lock = RLock()
         self._bootstrap: Optional[dict[str, Any]] = None
         self._settings: Optional[dict[str, Any]] = None
+        self._pos_catalog: Any = None
 
-    def invalidate(self, _entity_type: Optional[str] = None) -> None:
+    def invalidate(self, entity_type: Optional[str] = None) -> None:
         """Svuota la cache costringendo al ricaricamento HTTP alla prossima lettura (`invalidate`).
 
         Args:
-            _entity_type (Optional[str]): Nome catalogo opzionale ignorato (l'invalidazione azzera l'intero snapshot).
+            entity_type (Optional[str]): Nome catalogo opzionale; se `'pos_catalog'` invalida solo la cache POS.
         """
         with self._lock:
+            if entity_type == "pos_catalog":
+                self._pos_catalog = None
+                return
             self._bootstrap = None
             self._settings = None
+            self._pos_catalog = None
+
+    def get_pos_catalog(
+        self,
+        *,
+        force_refresh: bool = False,
+        allow_browser_refresh: bool = False,
+    ) -> Any:
+        """Restituisce il catalogo POS PMS (`PmsPosCatalog`) dalla cache HTTP o sincronizzandolo dal Server (`get_pos_catalog`).
+
+        Args:
+            force_refresh (bool): Se `True`, esegue la sincronizzazione live tramite `POST /api/v1/pms/pos-catalog/sync`.
+            allow_browser_refresh (bool): Se `True` durante `force_refresh`, consente al Server eventuale rinnovo browser SSO.
+
+        Returns:
+            PmsPosCatalog: Catalogo POS con reparti e articoli attivi.
+        """
+        from microservices.clients.pms_client import PmsServiceClient
+
+        with self._lock:
+            if not force_refresh and self._pos_catalog is not None:
+                return self._pos_catalog
+
+        pms_client = PmsServiceClient()
+        if force_refresh:
+            catalog = pms_client.sync_pos_catalog(
+                unattended=not bool(allow_browser_refresh),
+                allow_browser_refresh=bool(allow_browser_refresh),
+            )
+        else:
+            catalog = pms_client.get_pos_catalog(auto_sync_if_empty=True, layer1_only=True)
+
+        with self._lock:
+            if catalog is not None and (getattr(catalog, "departments", ()) or getattr(catalog, "products", ())):
+                self._pos_catalog = catalog
+            elif self._pos_catalog is None:
+                self._pos_catalog = catalog
+            return self._pos_catalog
+
+    def sync_pos_catalog(self, *, allow_browser_refresh: bool = True) -> Any:
+        """Forza la sincronizzazione live del catalogo POS da TeamSystem e aggiorna la cache (`sync_pos_catalog`).
+
+        Args:
+            allow_browser_refresh (bool): Se `True`, consente eventuale rinnovo sessione SSO su TeamSystem.
+
+        Returns:
+            PmsPosCatalog: Catalogo POS appena sincronizzato.
+        """
+        return self.get_pos_catalog(force_refresh=True, allow_browser_refresh=allow_browser_refresh)
 
     def load_all(self, *, force_refresh: bool = False) -> tuple[dict[str, Any], RemoteSystemSettingsDto]:
         """Carica snapshot completo cataloghi e impostazioni globali dal Server (`load_all`).

@@ -1488,6 +1488,7 @@ def build_breakfast_pms_charges(
     child_price: float = 6.0,
     box_price: float = 6.0,
     room_service_price: float = 20.0,
+    pos_mapping: Optional[dict[str, Any]] = None,
 ) -> tuple[list[Any], list[BreakfastRoomItem]]:
     """Costruisce l'elenco degli addebiti da inviare al conto PMS TeamSystem (`build_breakfast_pms_charges`).
 
@@ -1507,6 +1508,7 @@ def build_breakfast_pms_charges(
         child_price (float): Tariffa unitaria colazione bambino in Euro.
         box_price (float): Tariffa unitaria Breakfast Box in Euro.
         room_service_price (float): Tariffa predefinita supplemento Room Service in Euro.
+        pos_mapping (Optional[dict[str, Any]]): Eventuale mappatura POS opzionale (`pms_extra_breakfast_*`, `pms_room_service_*`).
 
     Returns:
         tuple[list[PmsBillChargeItem], list[BreakfastRoomItem]]: Coppia `(addebiti_pronti, camere_senza_id_pms)`.
@@ -1521,6 +1523,19 @@ def build_breakfast_pms_charges(
     bp = round(max(0.0, float(box_price)), 2)
     rsp = round(max(0.0, float(room_service_price)), 2)
 
+    pmap = pos_mapping if isinstance(pos_mapping, dict) else {}
+    extra_prod_id = str(pmap.get("pms_extra_breakfast_product_id") or "").strip()
+    extra_cat_id = str(pmap.get("pms_extra_breakfast_category_id") or "").strip()
+    extra_cat_name = str(pmap.get("pms_extra_breakfast_category_name") or "").strip() or "Colazione Extra"
+    extra_vat_id = str(pmap.get("pms_extra_breakfast_vat_id") or "").strip()
+    extra_desc = str(pmap.get("pms_extra_breakfast_description") or "").strip()
+
+    rs_prod_id = str(pmap.get("pms_room_service_product_id") or "").strip()
+    rs_cat_id = str(pmap.get("pms_room_service_category_id") or "").strip()
+    rs_cat_name = str(pmap.get("pms_room_service_category_name") or "").strip() or "Servizi"
+    rs_vat_id = str(pmap.get("pms_room_service_vat_id") or "").strip()
+    rs_desc = str(pmap.get("pms_room_service_description") or "").strip() or "Room Service BB"
+
     for rm in report.rooms:
         room_charges: list[PmsBillChargeItem] = []
         is_room_only_on_pms = not rm.effective_pms_breakfast_included
@@ -1529,8 +1544,8 @@ def build_breakfast_pms_charges(
             if rm.adults_normal > 0 and ap > 0:
                 room_charges.append(
                     PmsBillChargeItem(
-                        charge_category_name="Colazione Extra",
-                        description="Colazione Extra",
+                        charge_category_name=extra_cat_name,
+                        description=extra_desc or "Colazione Extra",
                         unit_price_eur=ap,
                         quantity=int(rm.adults_normal),
                         competence_date=report.service_date,
@@ -1538,13 +1553,16 @@ def build_breakfast_pms_charges(
                         reservation_id=str(rm.reservation_code or "").strip(),
                         reserved_resource_id=str(rm.reservation_id or "").strip(),
                         booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                        vat_id=extra_vat_id,
+                        pms_product_id=extra_prod_id,
                     )
                 )
             if rm.children_normal > 0 and cp > 0:
                 room_charges.append(
                     PmsBillChargeItem(
-                        charge_category_name="Colazione Extra",
-                        description="Colazione Extra Bambino",
+                        charge_category_name=extra_cat_name,
+                        description=f"{extra_desc} (Bambino)" if extra_desc else "Colazione Extra Bambino",
                         unit_price_eur=cp,
                         quantity=int(rm.children_normal),
                         competence_date=report.service_date,
@@ -1552,12 +1570,15 @@ def build_breakfast_pms_charges(
                         reservation_id=str(rm.reservation_code or "").strip(),
                         reserved_resource_id=str(rm.reservation_id or "").strip(),
                         booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                        vat_id=extra_vat_id,
+                        pms_product_id=extra_prod_id,
                     )
                 )
             if rm.box_count > 0 and bp > 0:
                 room_charges.append(
                     PmsBillChargeItem(
-                        charge_category_name="Colazione Extra",
+                        charge_category_name=extra_cat_name,
                         description="Breakfast Box",
                         unit_price_eur=bp,
                         quantity=int(rm.box_count),
@@ -1566,6 +1587,8 @@ def build_breakfast_pms_charges(
                         reservation_id=str(rm.reservation_code or "").strip(),
                         reserved_resource_id=str(rm.reservation_id or "").strip(),
                         booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                        vat_id=extra_vat_id,
                     )
                 )
 
@@ -1574,8 +1597,8 @@ def build_breakfast_pms_charges(
             if rs_unit > 0:
                 room_charges.append(
                     PmsBillChargeItem(
-                        charge_category_name="Servizi",
-                        description="Room Service BB",
+                        charge_category_name=rs_cat_name,
+                        description=rs_desc,
                         unit_price_eur=rs_unit,
                         quantity=1,
                         competence_date=report.service_date,
@@ -1583,6 +1606,9 @@ def build_breakfast_pms_charges(
                         reservation_id=str(rm.reservation_code or "").strip(),
                         reserved_resource_id=str(rm.reservation_id or "").strip(),
                         booker_name=rm.booker_name,
+                        charge_category_id=rs_cat_id,
+                        vat_id=rs_vat_id,
+                        pms_product_id=rs_prod_id,
                     )
                 )
 

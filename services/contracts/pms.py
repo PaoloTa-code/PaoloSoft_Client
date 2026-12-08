@@ -70,6 +70,92 @@ class PmsPaymentMethod:
     sign: int = 1
 
 
+@dataclass(frozen=True)
+class PmsPosDepartment:
+    """Rappresenta un reparto POS / categoria di addebito configurato sul PMS (`PmsPosDepartment`).
+
+    Attributes:
+        id (str): Identificativo univoco della categoria di addebito su TeamSystem (`chargeCategoryId`).
+        name (str): Denominazione del reparto (es. `'CAMERA'`, `'MINIBAR'`, `'PARKING'`, `'Servizi'`).
+        code (str): Codice breve opzionale del reparto.
+        default_vat_id (str): Identificativo univoco dell'aliquota IVA predefinita (`vatId`).
+        default_vat_code (str): Codice/descrizione breve dell'aliquota IVA (es. `'10'`, `'IVA 10%'`).
+        default_vat_rate (Optional[float]): Percentuale IVA numerica (es. `10.0`, `22.0`).
+        stay_included (bool): Indica se la categoria appartiene ai corrispettivi soggiorno camera.
+        city_tax (bool): Indica se la categoria rappresenta la tassa di soggiorno.
+    """
+
+    id: str
+    name: str
+    code: str = ""
+    default_vat_id: str = ""
+    default_vat_code: str = ""
+    default_vat_rate: Optional[float] = None
+    stay_included: bool = False
+    city_tax: bool = False
+
+    @property
+    def display_label(self) -> str:
+        """Restituisce l'etichetta tab formattata con reparto e aliquota IVA (`display_label`).
+
+        Returns:
+            str: Stringa nel formato `<REPARTO> (IVA: <aliquota>%)` o il nome reparto.
+        """
+        if self.default_vat_rate is not None:
+            rate = float(self.default_vat_rate)
+            rate_str = str(int(rate)) if rate.is_integer() else f"{rate:g}"
+            return f"{self.name} (IVA: {rate_str}%)"
+        if self.default_vat_code:
+            return f"{self.name} (IVA: {self.default_vat_code})"
+        return self.name
+
+
+@dataclass(frozen=True)
+class PmsPosProduct:
+    """Rappresenta un articolo POS predefinito sincronizzato dal PMS (`PmsPosProduct`).
+
+    Attributes:
+        id (str): Identificativo univoco dell'articolo POS su TeamSystem (`productId`).
+        description (str): Descrizione dell'articolo POS così come mostrata in TeamSystem.
+        unit_price_eur (float): Tariffa unitaria predefinita in Euro (lordo IVA).
+        unit_price_cents (int): Tariffa unitaria predefinita espressa in centesimi interi.
+        charge_category_id (str): Identificativo del reparto (`ChargeCategory`) associato.
+        charge_category_name (str): Nome leggibile del reparto associato.
+        vat_id (str): Identificativo IVA effettivo applicato all'articolo.
+        vat_code (str): Codice/etichetta IVA associata.
+        vat_rate (Optional[float]): Aliquota IVA percentuale associata.
+        active (bool): `True` se l'articolo risulta attivo sul PMS (`auditable.state == 'ACTIVE'`).
+    """
+
+    id: str
+    description: str
+    unit_price_eur: float = 0.0
+    unit_price_cents: int = 0
+    charge_category_id: str = ""
+    charge_category_name: str = ""
+    vat_id: str = ""
+    vat_code: str = ""
+    vat_rate: Optional[float] = None
+    active: bool = True
+
+
+@dataclass(frozen=True)
+class PmsPosCatalog:
+    """Catalogo completo reparti e articoli POS sincronizzato dal PMS (`PmsPosCatalog`).
+
+    Attributes:
+        departments (tuple[PmsPosDepartment, ...]): Elenco ordinato dei reparti/categorie POS attivi.
+        products (tuple[PmsPosProduct, ...]): Elenco ordinato degli articoli POS disponibili.
+        synced_at (Optional[str]): Timestamp ISO-8601 UTC dell'ultima sincronizzazione riuscita.
+        source (str): Origine dei dati (`'cache'`, `'graphql_direct'`, `'playwright_graphql'`).
+    """
+
+    departments: tuple[PmsPosDepartment, ...] = ()
+    products: tuple[PmsPosProduct, ...] = ()
+    synced_at: Optional[str] = None
+    source: str = "cache"
+
+
 def map_circuit_to_teamsystem(card_circuit: Optional[str]) -> str:
     """Mappa un circuito carta rilevato dal gateway nel nome metodo TeamSystem PMS (`map_circuit_to_teamsystem`).
 
@@ -295,6 +381,7 @@ class PmsReservationRequest:
     group_name: Optional[str] = None
     deposit_payment_method: Optional[str] = None
     deposit_payment_method_id: Optional[str] = None
+    bill_charges: tuple["PmsBillChargeItem", ...] = ()
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `PmsReservationRequest`.
@@ -367,6 +454,9 @@ class PmsInsertionResult:
     warnings: tuple[str, ...] = ()
     steps_completed: tuple[str, ...] = ()
     execution_time_sec: float = 0.0
+    charges_inserted_count: int = 0
+    charges_skipped_count: int = 0
+    charges_error_count: int = 0
 
     def __post_init__(self) -> None:
         """Arricchisce i messaggi di errore di `PmsInsertionResult` con `[file:riga:carattere]` (`__post_init__`)."""
@@ -534,6 +624,11 @@ class PmsBillChargeItem:
     reserved_resource_id: str = ""
     reservation_code: str = ""
     booker_name: str = ""
+    charge_category_id: str = ""
+    vat_id: str = ""
+    pms_product_id: str = ""
+    target_room_index: Optional[int] = None
+    dedupe_scope: str = "exact"
 
     @property
     def total_eur(self) -> float:
@@ -1002,6 +1097,24 @@ class BasePmsClient(ABC):
             list[dict[str, Any]]: Elenco di dizionari normalizzati (`id`, `name`, `payment_type_code`, `sign`).
         """
         return []
+
+    def fetch_pos_catalog(
+        self,
+        force_refresh: bool = False,
+        unattended: Optional[bool] = None,
+        allow_browser_refresh: bool = True,
+    ) -> PmsPosCatalog:
+        """Restituisce il catalogo POS (reparti e articoli predefiniti) configurato sul PMS (`fetch_pos_catalog`) di `BasePmsClient`.
+
+        Args:
+            force_refresh (bool): Se `True`, forza la sincronizzazione live dal PMS ignorando la cache.
+            unattended (Optional[bool]): Se `True`, esegue senza aprire il browser interattivo.
+            allow_browser_refresh (bool): Se `False`, utilizza esclusivamente Layer 1 HTTP diretto con token in cache.
+
+        Returns:
+            PmsPosCatalog: Istanza di `PmsPosCatalog` (vuota se il provider non supporta la sincronizzazione POS).
+        """
+        return PmsPosCatalog()
 
     def get_capabilities(self) -> PmsCapabilities:
         """Restituisce il descrittore delle capacità supportate dal provider PMS (`get_capabilities`) di `BasePmsClient`.

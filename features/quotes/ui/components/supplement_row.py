@@ -9,6 +9,8 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QHBoxLayout,
+    QLabel,
+    QLineEdit,
     QPushButton,
     QWidget,
 )
@@ -20,21 +22,35 @@ from features.quotes.domain.line_items import AbstractSupplement, SupplementLine
 from features.quotes.domain.value_objects import Language
 from features.quotes.ui.components.base import GeneratorRowComponent
 
+_LOGIC_SHORT_LABELS: tuple[tuple[PricingLogic, str], ...] = (
+    (PricingLogic.PER_STAY, "Una tantum"),
+    (PricingLogic.PER_NIGHT, "Per notte"),
+    (PricingLogic.PER_DAY, "Per giorno"),
+    (PricingLogic.PER_PERSON, "Per persona"),
+    (PricingLogic.PER_PERSON_PER_NIGHT, "A pers./notte"),
+    (PricingLogic.PER_PERSON_PER_DAY, "A pers./giorno"),
+    (PricingLogic.PER_UNIT, "Per unità"),
+)
+
 
 class SupplementRowComponent(GeneratorRowComponent):
-    """Componente grafico PyQt6 `SupplementRowComponent` dedicato a supplemento riga componente (del modulo Preventivi e Conferme).
+    """Componente grafico PyQt6 `SupplementRowComponent` per righe catalogo, articoli POS e addebiti generici (`SupplementRowComponent`).
 
     Attributes:
-        _on_change: Parametro relativo a su modifica (`_on_change`).
-        _on_remove: Parametro relativo a su rimozione (`_on_remove`).
-        supplement_id: Identificativo univoco relativo a supplemento (`supplement_id`).
-        default_price: Importo o valore economico per predefinito prezzo (`default_price`).
-        max_quantity: Parametro relativo a massimo quantità (`max_quantity`).
-        pricing_logic: Parametro relativo a tariffazione logica di calcolo (`pricing_logic`).
-        checkbox: Parametro relativo a casella di spunta (`checkbox`).
-        price_spin: Parametro relativo a prezzo controllo numerico (`price_spin`).
-        qty_combo: Parametro relativo a quantità menu a tendina (`qty_combo`).
-        remove_btn: Parametro relativo a rimozione pulsante (`remove_btn`).
+        _on_change (Optional[Callable[[], None]]): Callback invocato alla modifica dei controlli della riga.
+        _on_remove (Optional[Callable[['SupplementRowComponent'], None]]): Callback di rimozione riga.
+        is_custom_row (bool): `True` se la riga è stata inserita da `Da POS PMS` o `Addebito Generico`.
+        supplement_id (Optional[int]): ID catalogo `Supplement` o `None` per addebiti dinamici.
+        default_price (float): Tariffa unitaria iniziale.
+        max_quantity (int): Quantità massima proposta nella combobox.
+        checkbox (QCheckBox): Casella di attivazione della riga nel documento.
+        name_edit (Optional[QLineEdit]): Campo descrizione inline editabile per righe POS/generiche.
+        logic_combo (QComboBox): Selettore cadenza (`PricingLogic`).
+        price_spin (QDoubleSpinBox): Spinbox prezzo unitario in Euro.
+        qty_combo (QComboBox): Selettore quantità.
+        pms_badge (QLabel): Etichetta visiva reparto/IVA PMS o `Solo Doc`.
+        send_pms_cb (QCheckBox): Flag per inviare l'addebito automaticamente sul conto TeamSystem PMS.
+        remove_btn (QPushButton): Pulsante rimozione riga.
     """
 
     def __init__(
@@ -43,28 +59,72 @@ class SupplementRowComponent(GeneratorRowComponent):
         on_change: Optional[Callable[[], None]] = None,
         max_quantity: int = 20,
         on_remove: Optional[Callable[["SupplementRowComponent"], None]] = None,
+        *,
+        is_custom_row: bool = False,
     ) -> None:
-        """Inizializza una nuova istanza di `SupplementRowComponent` configurando lo stato interno e le dipendenze.
+        """Inizializza una riga supplemento catalogo o addebito POS/generico (`__init__`).
 
         Args:
-            supplement (Any): Istanza ORM `Supplement` o DTO `RemoteCatalogItemDto`.
-            on_change (Optional[Callable[[], None]]): Parametro relativo a su modifica (`on_change`).
-            max_quantity (int): Parametro relativo a massimo quantità (`max_quantity`).
-            on_remove (Optional[Callable[['SupplementRowComponent'], None]]): Parametro relativo a su rimozione (`on_remove`).
+            supplement (Any): Istanza DTO catalogo `RemoteCatalogItemDto` oppure dizionario specifica POS/generico.
+            on_change (Optional[Callable[[], None]]): Callback invocato al cambio valore.
+            max_quantity (int): Quantità massima della combobox.
+            on_remove (Optional[Callable[['SupplementRowComponent'], None]]): Callback al clic su `✕`.
+            is_custom_row (bool): Se `True`, costruisce una riga dinamica/generica con nome editabile inline.
         """
         w = QWidget()
         super().__init__(w)
         self._on_change = on_change
         self._on_remove = on_remove
-        self.supplement_id = supplement.id
-        self.default_price = supplement.default_price
+        self.is_custom_row = bool(is_custom_row or isinstance(supplement, dict))
+
+        if isinstance(supplement, dict):
+            self.supplement_id: Optional[int] = supplement.get("supplement_id")
+            self.default_price = float(supplement.get("unit_price", supplement.get("default_price", 0.0)) or 0.0)
+            init_qty = max(1, int(supplement.get("quantity", 1) or 1))
+            raw_logic = supplement.get("pricing_logic") or "PER_STAY"
+            init_name = str(supplement.get("name") or supplement.get("snapshot_supplement_name") or "").strip()
+            init_desc = str(supplement.get("description") or supplement.get("snapshot_supplement_description") or "")
+            init_pos = {
+                "pms_product_id": supplement.get("pms_product_id"),
+                "pms_charge_category_id": supplement.get("pms_charge_category_id"),
+                "pms_charge_category_name": str(supplement.get("pms_charge_category_name") or ""),
+                "pms_vat_id": supplement.get("pms_vat_id"),
+                "pms_vat_rate": supplement.get("pms_vat_rate"),
+                "pms_description": str(supplement.get("pms_description") or init_name),
+                "send_to_pms": bool(supplement.get("send_to_pms", False)),
+                "target_room_index": supplement.get("target_room_index"),
+            }
+        else:
+            self.supplement_id = getattr(supplement, "id", None)
+            self.default_price = float(getattr(supplement, "default_price", 0.0) or 0.0)
+            init_qty = 1
+            raw_logic = getattr(getattr(supplement, "pricing_logic", None), "value", getattr(supplement, "pricing_logic", "PER_STAY"))
+            init_name = supplement.get_localized("name", get_ui_lang_code())
+            init_desc = ""
+            init_pos = {
+                "pms_product_id": getattr(supplement, "pms_product_id", None),
+                "pms_charge_category_id": getattr(supplement, "pms_charge_category_id", None),
+                "pms_charge_category_name": str(getattr(supplement, "pms_charge_category_name", "") or ""),
+                "pms_vat_id": getattr(supplement, "pms_vat_id", None),
+                "pms_vat_rate": getattr(supplement, "pms_vat_rate", None),
+                "pms_description": str(getattr(supplement, "pms_description", "") or ""),
+                "send_to_pms": bool(getattr(supplement, "send_to_pms", False)),
+                "target_room_index": None,
+            }
+
         self.max_quantity = max(1, max_quantity)
-        raw_logic = getattr(supplement.pricing_logic, "value", supplement.pricing_logic)
-        self.pricing_logic = (
-            supplement.pricing_logic
-            if isinstance(supplement.pricing_logic, PricingLogic)
-            else PricingLogic(str(raw_logic or "PER_STAY"))
-        )
+        try:
+            init_logic = (
+                raw_logic
+                if isinstance(raw_logic, PricingLogic)
+                else PricingLogic(str(raw_logic or "PER_STAY").strip().upper())
+            )
+        except ValueError:
+            init_logic = PricingLogic.PER_STAY
+
+        self._custom_description: str = init_desc
+        self._default_pos_meta: dict[str, Any] = dict(init_pos)
+        self._pos_meta: dict[str, Any] = dict(init_pos)
 
         w.setStyleSheet(
             "QWidget {"
@@ -79,30 +139,63 @@ class SupplementRowComponent(GeneratorRowComponent):
 
         hlay = QHBoxLayout(w)
         hlay.setContentsMargins(6, 4, 6, 4)
-        hlay.setSpacing(8)
+        hlay.setSpacing(6)
 
-        logic_val = self.pricing_logic.value
-        cb_label = f"{supplement.get_localized('name', get_ui_lang_code())} ({logic_val})"
-        self.checkbox = QCheckBox(cb_label)
-        self.checkbox.setProperty("supp_id", supplement.id)
-        self.checkbox.setStyleSheet("QCheckBox { font-weight: 500; color: #1E293B; font-size: 12px; }")
+        if self.is_custom_row:
+            self.checkbox = QCheckBox("")
+            self.checkbox.setChecked(True)
+            self.checkbox.setFixedWidth(18)
+            self.name_edit: Optional[QLineEdit] = QLineEdit(init_name)
+            self.name_edit.setPlaceholderText("Descrizione addebito / supplemento...")
+            self.name_edit.setStyleSheet(
+                "QLineEdit { font-weight: 500; color: #1E293B; font-size: 12px; padding: 2px 6px; "
+                "border: 1px solid #CBD5E1; border-radius: 4px; }"
+            )
+            hlay.addWidget(self.checkbox)
+            hlay.addWidget(self.name_edit, 1)
+        else:
+            self.name_edit = None
+            self.checkbox = QCheckBox(init_name)
+            self.checkbox.setProperty("supp_id", self.supplement_id)
+            self.checkbox.setStyleSheet("QCheckBox { font-weight: 500; color: #1E293B; font-size: 12px; }")
+            hlay.addWidget(self.checkbox, 1)
+
+        self.pms_badge = QLabel()
+        self.pms_badge.setStyleSheet("font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;")
+        hlay.addWidget(self.pms_badge)
+
+        self.send_pms_cb = QCheckBox("PMS")
+        self.send_pms_cb.setToolTip("Invia automaticamente questo addebito sul conto TeamSystem PMS")
+        self.send_pms_cb.setStyleSheet("QCheckBox { font-size: 11px; color: #475569; }")
+        self.send_pms_cb.toggled.connect(self._on_send_pms_toggled)
+        hlay.addWidget(self.send_pms_cb)
+
+        self.logic_combo = QComboBox()
+        for logic_enum, logic_lbl in _LOGIC_SHORT_LABELS:
+            self.logic_combo.addItem(logic_lbl, logic_enum.value)
+        self.logic_combo.setFixedWidth(115)
+        self.logic_combo.setToolTip("Cadenza di calcolo / Pricing logic")
+        self.pricing_logic = init_logic
+        hlay.addWidget(self.logic_combo)
 
         self.price_spin = QDoubleSpinBox()
         self.price_spin.setRange(0.0, 99999.0)
         self.price_spin.setDecimals(2)
         self.price_spin.setSuffix(" €")
         self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.price_spin.setValue(supplement.default_price)
-        self.price_spin.setFixedWidth(85)
+        self.price_spin.setValue(self.default_price)
+        self.price_spin.setFixedWidth(82)
         self.price_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.price_spin.setToolTip("Prezzo unitario / Unit price (modificabile)")
+        self.price_spin.setToolTip("Prezzo unitario / Unit price (0,00 € = Incluso / Omaggio)")
+        hlay.addWidget(self.price_spin)
 
         self.qty_combo = QComboBox()
         self.qty_combo.setEditable(True)
-        self.set_max_quantity(self.max_quantity)
-        self.qty_combo.setCurrentText("1")
-        self.qty_combo.setFixedWidth(60)
+        self.set_max_quantity(max(self.max_quantity, init_qty))
+        self.qty_combo.setCurrentText(str(init_qty))
+        self.qty_combo.setFixedWidth(56)
         self.qty_combo.setToolTip("Quantità / Quantity")
+        hlay.addWidget(self.qty_combo)
 
         self.remove_btn = QPushButton("✕")
         self.remove_btn.setFixedSize(24, 24)
@@ -123,23 +216,134 @@ class SupplementRowComponent(GeneratorRowComponent):
             "}"
         )
         self.remove_btn.clicked.connect(self._handle_remove)
-
-        hlay.addWidget(self.checkbox, 1)
-        hlay.addWidget(self.price_spin)
-        hlay.addWidget(self.qty_combo)
         hlay.addWidget(self.remove_btn)
 
-        # Connect state change to toggle row visibility
+        self._refresh_pms_controls()
+
         self.checkbox.stateChanged.connect(self._sync_visibility)
+        if self.is_custom_row:
+            self.widget.setVisible(True)
 
         if on_change is not None:
             self.connect_signals(on_change)
 
-    def _sync_visibility(self, state: int) -> None:
+    @property
+    def pricing_logic(self) -> PricingLogic:
+        """Restituisce la cadenza di calcolo attualmente selezionata sulla riga (`pricing_logic`).
+
+        Returns:
+            PricingLogic: Enum `PricingLogic` corrente.
+        """
+        raw = self.logic_combo.currentData() if hasattr(self, "logic_combo") else "PER_STAY"
+        try:
+            return PricingLogic(str(raw or "PER_STAY"))
+        except ValueError:
+            return PricingLogic.PER_STAY
+
+    @pricing_logic.setter
+    def pricing_logic(self, value: PricingLogic | str) -> None:
+        """Imposta la cadenza selezionata sulla combobox della riga (`pricing_logic`).
+
+        Args:
+            value (PricingLogic | str): Nuova logica di tariffazione.
+        """
+        val = value.value if isinstance(value, PricingLogic) else str(value or "PER_STAY").strip().upper()
+        idx = self.logic_combo.findData(val)
+        if idx >= 0:
+            self.logic_combo.setCurrentIndex(idx)
+
+    def _on_send_pms_toggled(self, checked: bool) -> None:
+        """Aggiorna stato interno e badge PMS al clic della checkbox `PMS` (`_on_send_pms_toggled`).
+
+        Args:
+            checked (bool): Stato del flag invio al PMS.
+        """
+        self._pos_meta["send_to_pms"] = bool(checked)
+        self._update_pms_badge()
+
+    def _refresh_pms_controls(self) -> None:
+        """Sincronizza checkbox e badge PMS con i metadati correnti della riga (`_refresh_pms_controls`)."""
+        has_cat = bool(
+            str(self._pos_meta.get("pms_charge_category_id") or "").strip()
+            or str(self._pos_meta.get("pms_charge_category_name") or "").strip()
+            or str(self._pos_meta.get("pms_product_id") or "").strip()
+        )
+        self.send_pms_cb.blockSignals(True)
+        self.send_pms_cb.setEnabled(has_cat)
+        self.send_pms_cb.setChecked(bool(has_cat and self._pos_meta.get("send_to_pms", False)))
+        if not has_cat:
+            self.send_pms_cb.setToolTip(
+                "Nessun reparto/articolo POS PMS associato (solo documento). "
+                "Collegalo in Impostazioni o scegli da 'Da POS PMS'."
+            )
+        else:
+            self.send_pms_cb.setToolTip("Invia automaticamente questo addebito sul conto TeamSystem PMS")
+        self.send_pms_cb.blockSignals(False)
+        self._update_pms_badge()
+
+    def _update_pms_badge(self) -> None:
+        """Aggiorna colore e testo del badge reparto/IVA PMS sulla riga (`_update_pms_badge`)."""
+        cat_name = str(self._pos_meta.get("pms_charge_category_name") or "").strip()
+        vat_rate = self._pos_meta.get("pms_vat_rate")
+        send_on = bool(self.send_pms_cb.isChecked() and self.send_pms_cb.isEnabled())
+        if send_on and (cat_name or self._pos_meta.get("pms_product_id")):
+            lbl = cat_name or "POS"
+            if vat_rate is not None:
+                try:
+                    vf = float(vat_rate)
+                    vstr = str(int(vf)) if vf.is_integer() else f"{vf:g}"
+                    lbl = f"{lbl} · IVA {vstr}%"
+                except (TypeError, ValueError):
+                    pass
+            self.pms_badge.setText(lbl)
+            self.pms_badge.setStyleSheet(
+                "background-color: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; "
+                "font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            )
+        else:
+            self.pms_badge.setText("Solo Doc")
+            self.pms_badge.setStyleSheet(
+                "background-color: #F1F5F9; color: #64748B; border: 1px solid #E2E8F0; "
+                "font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;"
+            )
+
+    def get_pos_metadata(self) -> dict[str, Any]:
+        """Restituisce una copia dei metadati POS correnti della riga (`get_pos_metadata`).
+
+        Returns:
+            dict[str, Any]: Dizionario campi POS (`pms_product_id`, `pms_charge_category_id`, ecc.).
+        """
+        out = dict(self._pos_meta)
+        out["send_to_pms"] = bool(self.send_pms_cb.isChecked() and self.send_pms_cb.isEnabled())
+        return out
+
+    def apply_pos_metadata(self, meta: dict[str, Any]) -> None:
+        """Applica metadati POS caricati da un documento salvato o dal selettore POS (`apply_pos_metadata`).
+
+        Args:
+            meta (dict[str, Any]): Dizionario contenente i campi `pms_*` e `target_room_index`.
+        """
+        for key in (
+            "pms_product_id",
+            "pms_charge_category_id",
+            "pms_charge_category_name",
+            "pms_vat_id",
+            "pms_vat_rate",
+            "pms_description",
+            "send_to_pms",
+            "target_room_index",
+        ):
+            if key in meta:
+                self._pos_meta[key] = meta[key]
+        if meta.get("pricing_logic") is not None:
+            self.pricing_logic = meta["pricing_logic"]
+        self._refresh_pms_controls()
+
+    def _sync_visibility(self, _state: int) -> None:
         """Aggiorna e sincronizza visibility (`_sync_visibility`) di `SupplementRowComponent`.
 
         Args:
-            state (int): Parametro relativo a stato (`state`).
+            _state (int): Parametro relativo a stato (`_state`).
         """
         if self.checkbox.isChecked():
             self.widget.show()
@@ -147,8 +351,7 @@ class SupplementRowComponent(GeneratorRowComponent):
             self.widget.hide()
 
     def _handle_remove(self) -> None:
-        """Gestisce l'evento o il callback relativo a rimozione (`_handle_remove`) di `SupplementRowComponent`.
-        """
+        """Gestisce l'evento o il callback relativo a rimozione (`_handle_remove`) di `SupplementRowComponent`."""
         self.checkbox.setChecked(False)
         self.widget.hide()
         if self._on_remove is not None:
@@ -180,25 +383,38 @@ class SupplementRowComponent(GeneratorRowComponent):
             self.checkbox.stateChanged.connect(cb)
             self.qty_combo.currentTextChanged.connect(cb)
             self.price_spin.valueChanged.connect(cb)
+            self.logic_combo.currentIndexChanged.connect(cb)
+            self.send_pms_cb.toggled.connect(cb)
+            if self.name_edit is not None:
+                self.name_edit.textChanged.connect(cb)
 
     def disconnect_signals(self) -> None:
-        """Esegue l'operazione di disconnect segnali Qt (`disconnect_signals`) di `SupplementRowComponent`.
-        """
-        for sig in (
+        """Esegue l'operazione di disconnect segnali Qt (`disconnect_signals`) di `SupplementRowComponent`."""
+        sigs: list[Any] = [
             self.checkbox.stateChanged,
             self.qty_combo.currentTextChanged,
             self.price_spin.valueChanged,
-        ):
+            self.logic_combo.currentIndexChanged,
+            self.send_pms_cb.toggled,
+        ]
+        if self.name_edit is not None:
+            sigs.append(self.name_edit.textChanged)
+        for sig in sigs:
             try:
                 sig.disconnect()
             except TypeError:
                 pass
+        # Riallaccia i collegamenti interni della riga
+        self.checkbox.stateChanged.connect(self._sync_visibility)
+        self.send_pms_cb.toggled.connect(self._on_send_pms_toggled)
 
     def reset_to_default(self) -> None:
         """Rimuove o azzera a predefinito (`reset_to_default`) di `SupplementRowComponent`."""
         self.checkbox.setChecked(False)
         self.qty_combo.setCurrentText("1")
         self.price_spin.setValue(float(self.default_price))
+        self._pos_meta = dict(self._default_pos_meta)
+        self._refresh_pms_controls()
         self.widget.hide()
 
     def to_domain(
@@ -207,36 +423,62 @@ class SupplementRowComponent(GeneratorRowComponent):
         lang: Language,
         **kwargs: Any,
     ) -> Optional[SupplementLineItem]:
-        """Esegue l'operazione di a dominio (`to_domain`) di `SupplementRowComponent`.
+        """Converte la riga UI nell'entità di dominio `SupplementLineItem` (`to_domain`).
 
         Args:
-            session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-            lang (Language): Codice o enum della lingua selezionata (es. `'it'`, `'en'`).
-            **kwargs (Any): Parametri nominali opzionali aggiuntivi.
+            session (Any): Sessione SQLAlchemy attiva oppure `None`.
+            lang (Language): Lingua selezionata sul documento.
+            **kwargs (Any): Parametri opzionali (incluso `loaded_snapshots`).
 
         Returns:
-            Optional[SupplementLineItem]: Istanza di `Optional[SupplementLineItem]` risultante dall'esecuzione.
+            Optional[SupplementLineItem]: Istanza validata o `None` se deselezionata.
         """
+        _ = session
         if not self.checkbox.isChecked():
-            return None
-        supp = next(
-            (s for s in CatalogHttpCache.get_items("supplements") if s.id == self.supplement_id),
-            None,
-        )
-        if not supp:
             return None
         try:
             supp_quantity = int(self.qty_combo.currentText().strip())
         except (ValueError, TypeError):
             supp_quantity = 1
 
+        effective_logic = self.pricing_logic
+        meta = self.get_pos_metadata()
+
+        if self.is_custom_row or not self.supplement_id:
+            custom_name = (
+                self.name_edit.text().strip()
+                if self.name_edit is not None
+                else ""
+            ) or "Addebito POS"
+            pms_desc = str(meta.get("pms_description") or "").strip() or custom_name
+            return AbstractSupplement.create(
+                supplement_id=self.supplement_id,
+                quantity=max(1, supp_quantity),
+                default_price=float(self.price_spin.value()),
+                pricing_logic=effective_logic,
+                snapshot_supplement_name=custom_name,
+                snapshot_supplement_description=self._custom_description,
+                pms_product_id=(str(meta["pms_product_id"]).strip() if meta.get("pms_product_id") else None),
+                pms_charge_category_id=(
+                    str(meta["pms_charge_category_id"]).strip() if meta.get("pms_charge_category_id") else None
+                ),
+                pms_charge_category_name=str(meta.get("pms_charge_category_name") or "").strip(),
+                pms_vat_id=(str(meta["pms_vat_id"]).strip() if meta.get("pms_vat_id") else None),
+                pms_vat_rate=(float(meta["pms_vat_rate"]) if meta.get("pms_vat_rate") is not None else None),
+                pms_description=pms_desc,
+                send_to_pms=bool(meta.get("send_to_pms", False)),
+                target_room_index=meta.get("target_room_index"),
+            )
+
+        supp = next(
+            (s for s in CatalogHttpCache.get_items("supplements") if s.id == self.supplement_id),
+            None,
+        )
+        if not supp:
+            return None
+
         loaded_snapshots: dict[int, dict] = kwargs.get("loaded_snapshots") or {}
         supp_snap = loaded_snapshots.get(supp.id)
-        effective_logic = (
-            supp_snap["pricing_logic"]
-            if supp_snap and supp_snap.get("pricing_logic") is not None
-            else self.pricing_logic
-        )
         if supp_snap and supp_snap.get("lang") == lang.code and supp_snap.get("name"):
             supp_name = supp_snap["name"]
             supp_desc = supp_snap.get("description") or ""
@@ -244,11 +486,22 @@ class SupplementRowComponent(GeneratorRowComponent):
             supp_name = supp.get_localized("name", lang)
             supp_desc = supp.get_localized("description", lang)
 
+        pms_desc = str(meta.get("pms_description") or "").strip() or supp.get_localized("name", "IT") or supp_name
         return AbstractSupplement.create(
             supplement_id=supp.id,
             quantity=max(1, supp_quantity),
-            default_price=self.price_spin.value(),
+            default_price=float(self.price_spin.value()),
             pricing_logic=effective_logic,
             snapshot_supplement_name=supp_name,
             snapshot_supplement_description=supp_desc,
+            pms_product_id=(str(meta["pms_product_id"]).strip() if meta.get("pms_product_id") else None),
+            pms_charge_category_id=(
+                str(meta["pms_charge_category_id"]).strip() if meta.get("pms_charge_category_id") else None
+            ),
+            pms_charge_category_name=str(meta.get("pms_charge_category_name") or "").strip(),
+            pms_vat_id=(str(meta["pms_vat_id"]).strip() if meta.get("pms_vat_id") else None),
+            pms_vat_rate=(float(meta["pms_vat_rate"]) if meta.get("pms_vat_rate") is not None else None),
+            pms_description=pms_desc,
+            send_to_pms=bool(meta.get("send_to_pms", False)),
+            target_room_index=meta.get("target_room_index"),
         )

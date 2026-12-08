@@ -10,6 +10,10 @@ from typing import Any, Optional
 
 import httpx
 
+from core.exceptions import (
+    CheckinParkingConfirmationRequiredError,
+    ServiceApiError,
+)
 from microservices.clients.base import BaseServiceClient
 
 
@@ -360,6 +364,8 @@ class CheckinServiceClient(BaseServiceClient):
         upload_guarantee: bool = True,
         upload_documents: bool = True,
         upload_auth_form: bool = True,
+        car_option_override: Optional[str] = None,
+        skip_parking_charge: bool = False,
     ) -> dict[str, Any]:
         """Invia gli ospiti della sessione al tab `Alloggi` e le foto (documenti, garanzia e modulo firmato) agli `Allegati` di TeamSystem (`submit_to_pms`).
 
@@ -369,9 +375,14 @@ class CheckinServiceClient(BaseServiceClient):
             upload_guarantee (bool): Se `True`, allega anche le foto garanzia acquisite.
             upload_documents (bool): Se `True`, allega anche le foto dei documenti ospiti acquisite.
             upload_auth_form (bool): Se `True`, allega anche il Modulo Autorizzazione firmato.
+            car_option_override (Optional[str]): Eventuale opzione veicolo scelta dall'operatore in risposta al prompt (`PS-CHK-011`).
+            skip_parking_charge (bool): Se `True`, invia la sessione saltando esplicitamente l'addebito parcheggio.
 
         Returns:
-            dict[str, Any]: Risposta completa con `session`, `guests_written`, `attachments`, `message`.
+            dict[str, Any]: Risposta completa con `session`, `guests_written`, `attachments`, `parking_charge`, `message`.
+
+        Raises:
+            CheckinParkingConfirmationRequiredError: Se il Server richiede conferma/selezione veicolo prima dell'invio (HTTP 409 `PS-CHK-011`).
         """
         body: dict[str, Any] = {
             "upload_guarantee": bool(upload_guarantee),
@@ -380,11 +391,48 @@ class CheckinServiceClient(BaseServiceClient):
         }
         if operation_id:
             body["operation_id"] = operation_id
-        return self._http().post(
-            f"/api/v1/checkin/sessions/{session_id}/submit-pms",
-            json=body,
-            timeout=180.0,
-        )
+        if car_option_override is not None:
+            body["car_option_override"] = str(car_option_override).strip()
+        if skip_parking_charge:
+            body["skip_parking_charge"] = True
+        try:
+            return self._http().post(
+                f"/api/v1/checkin/sessions/{session_id}/submit-pms",
+                json=body,
+                timeout=180.0,
+            )
+        except ServiceApiError as exc:
+            if exc.status_code == 409 and str(exc.error_code or "").strip().upper() == "PS-CHK-011":
+                raise CheckinParkingConfirmationRequiredError(
+                    exc.message,
+                    details=dict(exc.details or {}),
+                ) from exc
+            raise
+
+    def get_parking_mapping(self) -> dict[str, str]:
+        """Legge dal Server la mappatura veicoli Check-in (`auto`, `van`, `bus`, `moto`) verso articoli POS (`get_parking_mapping`).
+
+        Returns:
+            dict[str, str]: Mappa normalizzata `{vehicle_type: pms_product_id}`.
+        """
+        res = self._http().get("/api/v1/checkin/parking-mapping", timeout=30.0)
+        return dict(res.get("mapping") or {})
+
+    def save_parking_mapping(self, mapping: dict[str, str]) -> dict[str, str]:
+        """Salva sul Server la mappatura veicoli Check-in verso articoli POS (`save_parking_mapping`).
+
+        Args:
+            mapping (dict[str, str]): Mappa `{vehicle_type: pms_product_id}` con chiavi `auto`, `van`, `bus`, `moto`.
+
+        Returns:
+            dict[str, str]: Mappa normalizzata effettivamente salvata sul Server.
+        """
+        payload = {
+            k: str((mapping or {}).get(k) or "").strip()
+            for k in ("auto", "van", "bus", "moto")
+        }
+        res = self._http().put("/api/v1/checkin/parking-mapping", json=payload, timeout=30.0)
+        return dict(res.get("mapping") or {})
 
     def get_auth_form_prefill(self, session_id: str) -> dict[str, Any]:
         """Recupera i dati precompilati del Modulo Autorizzazione per una sessione (`get_auth_form_prefill`).
