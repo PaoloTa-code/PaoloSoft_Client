@@ -681,8 +681,8 @@ class PmsBillChargeOutcome:
         quantity (int): Quantità elaborata.
         unit_price_eur (float): Prezzo unitario in Euro.
         total_eur (float): Totale addebito in Euro.
-        status (str): Esito (`'INSERTED'`, `'SKIPPED_DUPLICATE'`, `'ERROR'`).
-        production_id (Optional[str]): ID della `Production` creata o già esistente sul PMS.
+        status (str): Esito (`'INSERTED'`, `'SKIPPED_DUPLICATE'`, `'DELETED'`, `'NOT_FOUND'`, `'ERROR'`).
+        production_id (Optional[str]): ID della `Production` creata, rimossa o già esistente sul PMS.
         bill_id (Optional[str]): ID del conto (`Bill`) di destinazione.
         source (str): Canale utilizzato (`'graphql_direct'`, `'graphql_page'`, `'dom_fallback'`, `'skipped'`, `'error'`).
         message (str): Messaggio diagnostico o di conferma in italiano.
@@ -708,6 +708,7 @@ class PmsBillChargesBatchResult:
     Attributes:
         success (bool): `True` se nessun addebito ha prodotto errori bloccanti (`error_count == 0`).
         inserted_count (int): Numero di addebiti inseriti effettivamente sul PMS.
+        deleted_count (int): Numero di addebiti rimossi effettivamente dal PMS.
         skipped_duplicate_count (int): Numero di addebiti già presenti sul conto PMS e saltati per idempotenza.
         error_count (int): Numero di addebiti non riusciti.
         items (tuple[PmsBillChargeOutcome, ...]): Dettaglio riga per riga degli esiti.
@@ -717,6 +718,7 @@ class PmsBillChargesBatchResult:
 
     success: bool
     inserted_count: int = 0
+    deleted_count: int = 0
     skipped_duplicate_count: int = 0
     error_count: int = 0
     items: tuple[PmsBillChargeOutcome, ...] = ()
@@ -1107,6 +1109,26 @@ class BasePmsClient(ABC):
             success=False,
             error_count=len(charges),
             error_message=f"{self.provider_name} non supporta l'inserimento addebiti sui conti.",
+        )
+
+    def delete_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> PmsBillChargesBatchResult:
+        """Rimuove un lotto di addebiti manuali/extra dai conti aperti delle prenotazioni PMS (`delete_bill_charges`).
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti da rimuovere dai conti aperti.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)` per l'avanzamento.
+
+        Returns:
+            PmsBillChargesBatchResult: Esito dettagliato del batch con conteggi rimossi ed errori.
+        """
+        return PmsBillChargesBatchResult(
+            success=False,
+            error_count=len(charges),
+            error_message=f"{self.provider_name} non supporta la rimozione addebiti dai conti.",
         )
 
     def fetch_active_payment_methods(

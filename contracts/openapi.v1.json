@@ -4254,6 +4254,48 @@
         }
       }
     },
+    "/api/v1/pms/bills/charges/delete": {
+      "post": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Delete Bill Charges",
+        "description": "Endpoint HTTP `POST /bills/charges/delete` per rimozione addebiti manuali dai conti aperti PMS (`delete_bill_charges`).\n\nRichiede `operator_confirmed=True` e rimuove solo righe manuali su conti aperti non fatturati\ntramite mutazione GraphQL `deleteProduction`.\n\nArgs:\n    req (PmsBillChargesRequestSchema): Payload con elenco addebiti da rimuovere e conferma operatore.\n\nReturns:\n    PmsBillChargesBatchResultSchema: Esito aggregato e riga per riga della rimozione.\n\nRaises:\n    HTTPException: `403` se manca la conferma operatore, `409` su Session 0 visibile o sfida 2FA/CAPTCHA.",
+        "operationId": "delete_bill_charges_api_v1_pms_bills_charges_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PmsBillChargesRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsBillChargesBatchResultSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pms/lookups/checkin": {
       "get": {
         "tags": [
@@ -13863,7 +13905,7 @@
         },
         "type": "object",
         "title": "PmsBillChargeOutcomeSchema",
-        "description": "Schema Pydantic `PmsBillChargeOutcomeSchema` per l'esito di un singolo addebito su conto PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    room_number (str): Numero camera associato.\n    description (str): Descrizione dell'addebito.\n    charge_category_name (str): Categoria risolta sul PMS.\n    quantity (int): Quantità elaborata.\n    unit_price_eur (float): Prezzo unitario in Euro.\n    total_eur (float): Importo totale in Euro.\n    status (str): Esito (`'INSERTED'`, `'SKIPPED_DUPLICATE'`, `'ERROR'`).\n    production_id (Optional[str]): ID `Production` sul PMS.\n    bill_id (Optional[str]): ID `Bill` sul PMS.\n    source (str): Canale utilizzato (`graphql_direct`, `graphql_page`, `dom_fallback`, `skipped`, `error`).\n    message (str): Messaggio diagnostico leggibile."
+        "description": "Schema Pydantic `PmsBillChargeOutcomeSchema` per l'esito di un singolo addebito su conto PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    room_number (str): Numero camera associato.\n    description (str): Descrizione dell'addebito.\n    charge_category_name (str): Categoria risolta sul PMS.\n    quantity (int): Quantità elaborata.\n    unit_price_eur (float): Prezzo unitario in Euro.\n    total_eur (float): Importo totale in Euro.\n    status (str): Esito (`'INSERTED'`, `'SKIPPED_DUPLICATE'`, `'DELETED'`, `'NOT_FOUND'`, `'ERROR'`).\n    production_id (Optional[str]): ID `Production` sul PMS.\n    bill_id (Optional[str]): ID `Bill` sul PMS.\n    source (str): Canale utilizzato (`graphql_direct`, `graphql_page`, `dom_fallback`, `skipped`, `error`).\n    message (str): Messaggio diagnostico leggibile."
       },
       "PmsBillChargesBatchResultSchema": {
         "properties": {
@@ -13874,6 +13916,11 @@
           "inserted_count": {
             "type": "integer",
             "title": "Inserted Count",
+            "default": 0
+          },
+          "deleted_count": {
+            "type": "integer",
+            "title": "Deleted Count",
             "default": 0
           },
           "skipped_duplicate_count": {
@@ -13915,7 +13962,7 @@
           "success"
         ],
         "title": "PmsBillChargesBatchResultSchema",
-        "description": "Schema Pydantic `PmsBillChargesBatchResultSchema` per la risposta aggregata del batch addebiti PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    success (bool): `True` se nessun addebito ha generato errore.\n    inserted_count (int): Numero addebiti inseriti.\n    skipped_duplicate_count (int): Numero addebiti già presenti saltati per idempotenza.\n    error_count (int): Numero addebiti in errore.\n    items (list[PmsBillChargeOutcomeSchema]): Esiti riga per riga.\n    error_message (Optional[str]): Eventuale errore globale.\n    execution_time_sec (float): Tempo totale di esecuzione in secondi."
+        "description": "Schema Pydantic `PmsBillChargesBatchResultSchema` per la risposta aggregata del batch addebiti PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    success (bool): `True` se nessun addebito ha generato errore.\n    inserted_count (int): Numero addebiti inseriti.\n    deleted_count (int): Numero addebiti rimossi.\n    skipped_duplicate_count (int): Numero addebiti già presenti saltati per idempotenza.\n    error_count (int): Numero addebiti in errore.\n    items (list[PmsBillChargeOutcomeSchema]): Esiti riga per riga.\n    error_message (Optional[str]): Eventuale errore globale.\n    execution_time_sec (float): Tempo totale di esecuzione in secondi."
       },
       "PmsBillChargesRequestSchema": {
         "properties": {

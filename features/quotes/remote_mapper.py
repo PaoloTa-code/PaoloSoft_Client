@@ -491,7 +491,12 @@ def build_thin_client_pms_reservation_request(
 
     existing_pms_code: Optional[str] = None
     convert_existing = False
-    if saved_doc.kind == DocumentKind.CONFIRMATION and saved_doc.source_quote_hash:
+    if doc_payload.get("pms_inserted_at"):
+        own_code = extract_pms_numeric_code(doc_payload.get("pms_insertion_notes"))
+        if own_code:
+            existing_pms_code = own_code
+            convert_existing = True
+    if not existing_pms_code and saved_doc.kind == DocumentKind.CONFIRMATION and saved_doc.source_quote_hash:
         own_sdk = sdk is None
         client = sdk if sdk is not None else PaoloSoftApiClient.from_active_config()
         try:

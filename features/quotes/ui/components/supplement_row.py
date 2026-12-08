@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -127,20 +128,27 @@ class SupplementRowComponent(GeneratorRowComponent):
         self._default_pos_meta: dict[str, Any] = dict(init_pos)
         self._pos_meta: dict[str, Any] = dict(init_pos)
 
+        w.setObjectName("suppCard")
         w.setStyleSheet(
-            "QWidget {"
+            "QWidget#suppCard {"
             "  background-color: #FFFFFF;"
-            "  border: 1px solid #E2E8F0;"
-            "  border-radius: 4px;"
+            "  border: 1px solid #CBD5E1;"
+            "  border-radius: 6px;"
             "}"
-            "QWidget:hover {"
-            "  border-color: #CBD5E1;"
+            "QWidget#suppCard:hover {"
+            "  border-color: #94A3B8;"
+            "  background-color: #F8FAFC;"
             "}"
         )
 
-        hlay = QHBoxLayout(w)
-        hlay.setContentsMargins(6, 4, 6, 4)
-        hlay.setSpacing(6)
+        card_lay = QVBoxLayout(w)
+        card_lay.setContentsMargins(10, 8, 10, 8)
+        card_lay.setSpacing(6)
+
+        # Riga 1 (Testata): attivazione, titolo/descrizione e pulsante rimozione
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(6)
 
         if self.is_custom_row:
             self.checkbox = QCheckBox("")
@@ -149,54 +157,17 @@ class SupplementRowComponent(GeneratorRowComponent):
             self.name_edit: Optional[QLineEdit] = QLineEdit(init_name)
             self.name_edit.setPlaceholderText("Descrizione addebito / supplemento...")
             self.name_edit.setStyleSheet(
-                "QLineEdit { font-weight: 500; color: #1E293B; font-size: 12px; padding: 2px 6px; "
-                "border: 1px solid #CBD5E1; border-radius: 4px; }"
+                "QLineEdit { font-weight: 600; color: #0F172A; font-size: 12px; padding: 3px 6px; "
+                "border: 1px solid #CBD5E1; border-radius: 4px; background-color: #FFFFFF; }"
             )
-            hlay.addWidget(self.checkbox)
-            hlay.addWidget(self.name_edit, 1)
+            header_row.addWidget(self.checkbox)
+            header_row.addWidget(self.name_edit, 1)
         else:
             self.name_edit = None
             self.checkbox = QCheckBox(init_name)
             self.checkbox.setProperty("supp_id", self.supplement_id)
-            self.checkbox.setStyleSheet("QCheckBox { font-weight: 500; color: #1E293B; font-size: 12px; }")
-            hlay.addWidget(self.checkbox, 1)
-
-        self.pms_badge = QLabel()
-        self.pms_badge.setStyleSheet("font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;")
-        hlay.addWidget(self.pms_badge)
-
-        self.send_pms_cb = QCheckBox("PMS")
-        self.send_pms_cb.setToolTip("Invia automaticamente questo addebito sul conto TeamSystem PMS")
-        self.send_pms_cb.setStyleSheet("QCheckBox { font-size: 11px; color: #475569; }")
-        self.send_pms_cb.toggled.connect(self._on_send_pms_toggled)
-        hlay.addWidget(self.send_pms_cb)
-
-        self.logic_combo = QComboBox()
-        for logic_enum, logic_lbl in _LOGIC_SHORT_LABELS:
-            self.logic_combo.addItem(logic_lbl, logic_enum.value)
-        self.logic_combo.setFixedWidth(115)
-        self.logic_combo.setToolTip("Cadenza di calcolo / Pricing logic")
-        self.pricing_logic = init_logic
-        hlay.addWidget(self.logic_combo)
-
-        self.price_spin = QDoubleSpinBox()
-        self.price_spin.setRange(0.0, 99999.0)
-        self.price_spin.setDecimals(2)
-        self.price_spin.setSuffix(" €")
-        self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.price_spin.setValue(self.default_price)
-        self.price_spin.setFixedWidth(82)
-        self.price_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.price_spin.setToolTip("Prezzo unitario / Unit price (0,00 € = Incluso / Omaggio)")
-        hlay.addWidget(self.price_spin)
-
-        self.qty_combo = QComboBox()
-        self.qty_combo.setEditable(True)
-        self.set_max_quantity(max(self.max_quantity, init_qty))
-        self.qty_combo.setCurrentText(str(init_qty))
-        self.qty_combo.setFixedWidth(56)
-        self.qty_combo.setToolTip("Quantità / Quantity")
-        hlay.addWidget(self.qty_combo)
+            self.checkbox.setStyleSheet("QCheckBox { font-weight: 600; color: #0F172A; font-size: 12px; }")
+            header_row.addWidget(self.checkbox, 1)
 
         self.remove_btn = QPushButton("✕")
         self.remove_btn.setFixedSize(24, 24)
@@ -217,7 +188,71 @@ class SupplementRowComponent(GeneratorRowComponent):
             "}"
         )
         self.remove_btn.clicked.connect(self._handle_remove)
-        hlay.addWidget(self.remove_btn)
+        header_row.addWidget(self.remove_btn)
+        card_lay.addLayout(header_row)
+
+        # Riga 2 (Parametri economici): Prezzo, Quantità, Cadenza
+        params_row = QHBoxLayout()
+        params_row.setContentsMargins(0, 0, 0, 0)
+        params_row.setSpacing(6)
+
+        lbl_style = "color: #64748B; font-size: 11px; font-weight: 600;"
+        price_lbl = QLabel("Prezzo:")
+        price_lbl.setStyleSheet(lbl_style)
+        params_row.addWidget(price_lbl)
+
+        self.price_spin = QDoubleSpinBox()
+        self.price_spin.setRange(0.0, 99999.0)
+        self.price_spin.setDecimals(2)
+        self.price_spin.setSuffix(" €")
+        self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.price_spin.setValue(self.default_price)
+        self.price_spin.setFixedWidth(90)
+        self.price_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.price_spin.setToolTip("Prezzo unitario / Unit price (0,00 € = Incluso / Omaggio)")
+        params_row.addWidget(self.price_spin)
+
+        qty_lbl = QLabel("Qtà:")
+        qty_lbl.setStyleSheet(lbl_style)
+        params_row.addWidget(qty_lbl)
+
+        self.qty_combo = QComboBox()
+        self.qty_combo.setEditable(True)
+        self.set_max_quantity(max(self.max_quantity, init_qty))
+        self.qty_combo.setCurrentText(str(init_qty))
+        self.qty_combo.setFixedWidth(60)
+        self.qty_combo.setToolTip("Quantità / Quantity")
+        params_row.addWidget(self.qty_combo)
+
+        logic_lbl = QLabel("Cadenza:")
+        logic_lbl.setStyleSheet(lbl_style)
+        params_row.addWidget(logic_lbl)
+
+        self.logic_combo = QComboBox()
+        for logic_enum, logic_lbl_txt in _LOGIC_SHORT_LABELS:
+            self.logic_combo.addItem(logic_lbl_txt, logic_enum.value)
+        self.logic_combo.setMinimumWidth(120)
+        self.logic_combo.setToolTip("Cadenza di calcolo / Pricing logic")
+        self.pricing_logic = init_logic
+        params_row.addWidget(self.logic_combo, 1)
+        card_lay.addLayout(params_row)
+
+        # Riga 3 (Integrazione PMS): Flag invio e badge reparto/IVA
+        pms_row = QHBoxLayout()
+        pms_row.setContentsMargins(0, 0, 0, 0)
+        pms_row.setSpacing(6)
+
+        self.send_pms_cb = QCheckBox("Invia al PMS")
+        self.send_pms_cb.setToolTip("Invia automaticamente questo addebito sul conto TeamSystem PMS")
+        self.send_pms_cb.setStyleSheet("QCheckBox { font-size: 11px; color: #475569; font-weight: 500; }")
+        self.send_pms_cb.toggled.connect(self._on_send_pms_toggled)
+        pms_row.addWidget(self.send_pms_cb)
+
+        self.pms_badge = QLabel()
+        self.pms_badge.setStyleSheet("font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;")
+        pms_row.addWidget(self.pms_badge)
+        pms_row.addStretch()
+        card_lay.addLayout(pms_row)
 
         self._refresh_pms_controls()
 

@@ -38,6 +38,7 @@ from features.breakfast import (
     BreakfastRoomItem,
     BreakfastWeeklyExcelManager,
     build_breakfast_pms_charges,
+    build_breakfast_pms_removal_candidates,
     extract_breakfast_report,
     get_breakfast_adult_price,
     get_breakfast_box_price,
@@ -68,6 +69,7 @@ from features.breakfast.ui.breakfast_table_presenter import (
     row_rs_widgets as _row_table_rs_widgets,
     update_summary_labels as _update_table_summary_labels,
 )
+from services.contracts.pms import PmsBillChargesBatchResult
 from core.service_ports import (
     get_core_service_client,
     get_document_service_client,
@@ -701,6 +703,8 @@ class BreakfastReportDialog(QDialog):
         self.pms_service = pms_service
         self.report: Optional[BreakfastDayReport] = None
         self._worker: Optional[Any] = None
+        self._pms_charge_baseline: dict[tuple[str, str, str], Any] = {}
+        self._cached_pos_mapping: Optional[dict[str, Any]] = None
 
         self.setWindowTitle(self.tr("Report Colazioni & Pasti — PaoloSoft Hotel Management"))
         self.resize(1260, 740)
@@ -1135,6 +1139,68 @@ class BreakfastReportDialog(QDialog):
     # Table Population and Live Auto-Calculation
     # -------------------------------------------------------------
 
+    @staticmethod
+    def _charge_baseline_key(item: Any) -> tuple[str, str, str]:
+        """Costruisce la chiave canonica di confronto per un addebito colazione/room service (`_charge_baseline_key`).
+
+        Args:
+            item (Any): Oggetto `PmsBillChargeItem` da indicizzare nella baseline locale.
+
+        Returns:
+            tuple[str, str, str]: Chiave `(id_risorsa_o_prenotazione, data_competenza_iso, descrizione_norm)`.
+        """
+        rr_or_res = str(
+            getattr(item, "reserved_resource_id", "") or getattr(item, "reservation_id", "") or ""
+        ).strip()
+        comp_date = str(getattr(item, "competence_date_iso", "") or "").strip()
+        desc = str(getattr(item, "description", "") or "").strip().lower()
+        return (rr_or_res, comp_date, desc)
+
+    def _compute_pms_charge_diff(
+        self,
+        rep: BreakfastDayReport,
+        pos_mapping: Optional[dict[str, Any]],
+    ) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+        """Calcola addebiti da inserire, da rimuovere e da sostituire sul PMS (`_compute_pms_charge_diff`).
+
+        Confronta gli addebiti correnti derivati dalla tabella con la baseline memorizzata al caricamento
+        o all'ultima sincronizzazione, individuando sia gli addebiti completamente rimossi sia le voci
+        modificate per quantità o prezzo unitario.
+
+        Args:
+            rep (BreakfastDayReport): Report giornaliero corrente estratto dalla griglia.
+            pos_mapping (Optional[dict[str, Any]]): Eventuale configurazione mappatura POS colazioni/servizi.
+
+        Returns:
+            tuple[list[Any], list[Any], list[Any], list[Any]]: Quadrupla
+                `(desired_charges, to_delete_charges, to_replace_delete_charges, unlinked_rooms)`.
+        """
+        desired_charges, unlinked_rooms = build_breakfast_pms_charges(
+            rep,
+            adult_price=self.adult_price,
+            child_price=self.child_price,
+            box_price=self.box_price,
+            room_service_price=self.room_service_price,
+            pos_mapping=pos_mapping,
+        )
+        desired_by_key = {self._charge_baseline_key(ch): ch for ch in desired_charges}
+        to_delete_charges: list[Any] = []
+        to_replace_delete_charges: list[Any] = []
+
+        for key, prev_ch in self._pms_charge_baseline.items():
+            cur_ch = desired_by_key.get(key)
+            if cur_ch is None:
+                to_delete_charges.append(prev_ch)
+                continue
+            prev_qty = int(getattr(prev_ch, "quantity", 1) or 1)
+            cur_qty = int(getattr(cur_ch, "quantity", 1) or 1)
+            prev_price = float(getattr(prev_ch, "unit_price_eur", 0.0) or 0.0)
+            cur_price = float(getattr(cur_ch, "unit_price_eur", 0.0) or 0.0)
+            if prev_qty != cur_qty or abs(prev_price - cur_price) > 0.005:
+                to_replace_delete_charges.append(prev_ch)
+
+        return desired_charges, to_delete_charges, to_replace_delete_charges, unlinked_rooms
+
     def _populate_table_from_report(self, report: BreakfastDayReport) -> None:
         """Compila e popola tabella da report (`_populate_table_from_report`) di `BreakfastReportDialog`.
 
@@ -1146,6 +1212,23 @@ class BreakfastReportDialog(QDialog):
 
         for rm in report.rooms:
             self._append_room_row(rm)
+
+        try:
+            self._cached_pos_mapping = load_breakfast_settings()
+        except Exception:
+            self._cached_pos_mapping = {}
+
+        baseline_charges, _unlinked = build_breakfast_pms_charges(
+            report,
+            adult_price=self.adult_price,
+            child_price=self.child_price,
+            box_price=self.box_price,
+            room_service_price=self.room_service_price,
+            pos_mapping=self._cached_pos_mapping,
+        )
+        self._pms_charge_baseline = {
+            self._charge_baseline_key(ch): ch for ch in baseline_charges
+        }
 
         self._refresh_summary_and_pending()
 
@@ -1364,17 +1447,22 @@ class BreakfastReportDialog(QDialog):
             lbl_forecast_summary=self.lbl_forecast_summary,
         )
         if hasattr(self, "btn_insert_pms"):
-            pending_charges, _unlinked = build_breakfast_pms_charges(
+            pending_charges, to_delete_charges, to_replace_delete_charges, _unlinked = self._compute_pms_charge_diff(
                 rep,
-                adult_price=self.adult_price,
-                child_price=self.child_price,
-                box_price=self.box_price,
-                room_service_price=self.room_service_price,
+                self._cached_pos_mapping,
             )
-            if pending_charges:
-                self.btn_insert_pms.setText(self.tr("💳 Inserisci in PMS ({count})").format(count=len(pending_charges)))
+            add_count = len(pending_charges)
+            del_count = len(to_delete_charges) + len(to_replace_delete_charges)
+            if add_count > 0 and del_count > 0:
+                self.btn_insert_pms.setText(
+                    self.tr("💳 Sincronizza PMS (+{add} / -{rem})").format(add=add_count, rem=del_count)
+                )
+            elif add_count > 0:
+                self.btn_insert_pms.setText(self.tr("💳 Inserisci in PMS ({count})").format(count=add_count))
+            elif del_count > 0:
+                self.btn_insert_pms.setText(self.tr("💳 Rimuovi da PMS ({count})").format(count=del_count))
             else:
-                self.btn_insert_pms.setText(self.tr("💳 Inserisci in PMS"))
+                self.btn_insert_pms.setText(self.tr("💳 Inserisci / Sincronizza PMS"))
 
     # -------------------------------------------------------------
     # Export Actions
@@ -1908,7 +1996,11 @@ class BreakfastReportDialog(QDialog):
         dialog.exec()
 
     def insert_charges_to_pms(self) -> None:
-        """Inserisce sul PMS TeamSystem le colazioni extra Room Only e i supplementi Room Service (`insert_charges_to_pms`)."""
+        """Sincronizza sul PMS TeamSystem gli addebiti di colazioni extra e Room Service (`insert_charges_to_pms`).
+
+        Esegue prima le eventuali rimozioni rilevate rispetto alla baseline (es. Room Service disattivato o
+        colazioni extra portate a zero / modificate) e successivamente gli inserimenti idempotenti sui conti aperti.
+        """
         if self._worker is not None and self._worker.isRunning():
             return
 
@@ -1925,16 +2017,21 @@ class BreakfastReportDialog(QDialog):
             pos_mapping = load_breakfast_settings()
         except Exception:
             pos_mapping = {}
+        self._cached_pos_mapping = pos_mapping
 
-        charges, unlinked_rooms = build_breakfast_pms_charges(
+        charges, to_delete_charges, to_replace_delete_charges, unlinked_rooms = self._compute_pms_charge_diff(
             rep,
-            adult_price=self.adult_price,
-            child_price=self.child_price,
-            box_price=self.box_price,
-            room_service_price=self.room_service_price,
-            pos_mapping=pos_mapping,
+            pos_mapping,
         )
-        if not charges:
+        all_deletions = [*to_delete_charges, *to_replace_delete_charges]
+        used_fallback_scan = False
+        if not charges and not all_deletions:
+            fallback_candidates = build_breakfast_pms_removal_candidates(rep, pos_mapping=pos_mapping)
+            if fallback_candidates:
+                all_deletions = fallback_candidates
+                used_fallback_scan = True
+
+        if not charges and not all_deletions:
             extra_note = ""
             if unlinked_rooms:
                 nums = ", ".join(f"#{r.room_number}" for r in unlinked_rooms)
@@ -1943,24 +2040,72 @@ class BreakfastReportDialog(QDialog):
                 ).format(nums=nums)
             QMessageBox.information(
                 self,
-                self.tr("Nessun Addebito Extra da Inserire"),
+                self.tr("Nessun Addebito Extra da Sincronizzare"),
                 self.tr(
                     "Non risultano colazioni extra su prenotazioni Room Only né supplementi Room Service "
-                    "da addebitare sul PMS TeamSystem.{extra_note}"
+                    "da inserire o rimuovere sul PMS TeamSystem.{extra_note}"
                 ).format(extra_note=extra_note),
             )
             return
 
-        lines_html = []
-        grand_total = 0.0
-        for ch in charges:
-            grand_total += ch.total_eur
+        def _fmt_charge_li(ch: Any) -> str:
+            """Formatta una riga HTML riepilogativa per conferma operatore (`_fmt_charge_li`).
+
+            Args:
+                ch (Any): Oggetto `PmsBillChargeItem` da mostrare nel riepilogo.
+
+            Returns:
+                str: Elemento `<li>...</li>` formattato in HTML.
+            """
             who = f" — {ch.booker_name}" if ch.booker_name else ""
-            lines_html.append(
+            return (
                 f"<li><b>Camera #{ch.room_number}</b>{who}: "
                 f"<b>{ch.description}</b> ({ch.quantity}× € {ch.unit_price_eur:.2f} = <b>€ {ch.total_eur:.2f}</b>) "
                 f"— Reparto: <i>{ch.charge_category_name}</i></li>"
             )
+
+        sections_html: list[str] = []
+        if all_deletions:
+            del_items_html = "".join(_fmt_charge_li(ch) for ch in all_deletions)
+            if used_fallback_scan:
+                sections_html.append(
+                    self.tr(
+                        "<b>Verifica e rimozione eventuali addebiti residui ({count} voci controllate)</b> "
+                        "(data competenza <b>{svc_date}</b>):<ul>{items}</ul>"
+                    ).format(
+                        count=len(all_deletions),
+                        svc_date=rep.service_date.strftime("%d/%m/%Y"),
+                        items=del_items_html,
+                    )
+                )
+            else:
+                sections_html.append(
+                    self.tr(
+                        "<span style='color:#b91c1c;'><b>Rimozioni da conti aperti ({count})</b></span> "
+                        "(data competenza <b>{svc_date}</b>):<ul>{items}</ul>"
+                    ).format(
+                        count=len(all_deletions),
+                        svc_date=rep.service_date.strftime("%d/%m/%Y"),
+                        items=del_items_html,
+                    )
+                )
+
+        if charges:
+            grand_total = sum(float(ch.total_eur) for ch in charges)
+            ins_items_html = "".join(_fmt_charge_li(ch) for ch in charges)
+            sections_html.append(
+                self.tr(
+                    "<b>Inserimenti / Conferme su conti aperti ({count}, totale € {total:.2f})</b> "
+                    "(data competenza <b>{svc_date}</b>):<ul>{items}</ul>"
+                    "Gli addebiti già presenti sul conto PMS verranno saltati automaticamente (controllo anti-duplicati)."
+                ).format(
+                    count=len(charges),
+                    total=round(grand_total, 2),
+                    svc_date=rep.service_date.strftime("%d/%m/%Y"),
+                    items=ins_items_html,
+                )
+            )
+
         unlinked_html = ""
         if unlinked_rooms:
             u_nums = ", ".join(f"#{r.room_number}" for r in unlinked_rooms)
@@ -1968,22 +2113,12 @@ class BreakfastReportDialog(QDialog):
                 f"<br/><span style='color:#b45309;'>⚠️ Escluse (senza link prenotazione PMS): {u_nums}</span>"
             )
 
-        confirm_msg = self.tr(
-            "Stai per inserire <b>{count} addebiti</b> sui conti aperti di TeamSystem PMS "
-            "(data competenza <b>{svc_date}</b>, totale complessivo <b>€ {total:.2f}</b>):"
-            "<ul>{items}</ul>"
-            "Gli addebiti già presenti sul conto PMS verranno saltati automaticamente (controllo anti-duplicati).{unlinked}"
-            "<br/><br/>Vuoi procedere con l'inserimento in PMS?"
-        ).format(
-            count=len(charges),
-            svc_date=rep.service_date.strftime("%d/%m/%Y"),
-            total=round(grand_total, 2),
-            items="".join(lines_html),
-            unlinked=unlinked_html,
+        confirm_msg = "".join(sections_html) + unlinked_html + self.tr(
+            "<br/><br/>Vuoi procedere con la sincronizzazione in PMS?"
         )
         reply = QMessageBox.question(
             self,
-            self.tr("Conferma Inserimento Addebiti su PMS"),
+            self.tr("Conferma Sincronizzazione Addebiti su PMS"),
             confirm_msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
@@ -1999,38 +2134,96 @@ class BreakfastReportDialog(QDialog):
             record_dispatch=False,
         )
 
+        total_ops = len(all_deletions) + len(charges)
         headless_override = not self.headless_check.isChecked()
         self._set_action_buttons_enabled(False)
         self.progress_bar.setVisible(True)
-        self.progress_bar.setRange(0, len(charges) + 2)
+        self.progress_bar.setRange(0, max(total_ops, 1) + 2)
         self.progress_bar.setValue(1)
         self.progress_label.setVisible(True)
-        self.progress_label.setText(self.tr("Invio addebiti al PMS TeamSystem..."))
+        self.progress_label.setText(self.tr("Sincronizzazione addebiti con il PMS TeamSystem..."))
 
         def _insert_work(progress_cb=None):
-            """Esegue l'inserimento batch degli addebiti sul PMS TeamSystem (`_insert_work`).
+            """Esegue in sequenza rimozioni e inserimenti batch degli addebiti sul PMS TeamSystem (`_insert_work`).
 
             Args:
                 progress_cb: Callback opzionale `(step, total, message)`.
 
             Returns:
-                PmsBillChargesBatchResult: Risultato completo del batch addebiti.
+                PmsBillChargesBatchResult: Risultato combinato dell'operazione sul PMS.
             """
-            if self.pms_service is not None:
-                client = self.pms_service.get_client(headless_override=headless_override)
-                return client.insert_bill_charges(charges, progress_cb=progress_cb)
-            return get_pms_service_client().insert_bill_charges(
-                charges,
-                operator_confirmed=True,
-                headless=headless_override,
-                progress_cb=progress_cb,
-            )
+            del_res = None
+            ins_res = None
+
+            if all_deletions:
+                if self.pms_service is not None:
+                    client = self.pms_service.get_client(headless_override=headless_override)
+                    if hasattr(client, "delete_bill_charges"):
+                        del_res = client.delete_bill_charges(
+                            all_deletions,
+                            progress_cb=progress_cb,
+                            operator_confirmed=True,
+                        )
+                else:
+                    del_res = get_pms_service_client().delete_bill_charges(
+                        all_deletions,
+                        operator_confirmed=True,
+                        headless=headless_override,
+                        progress_cb=progress_cb,
+                    )
+
+            if charges:
+                if self.pms_service is not None:
+                    client = self.pms_service.get_client(headless_override=headless_override)
+                    ins_res = client.insert_bill_charges(charges, progress_cb=progress_cb)
+                else:
+                    ins_res = get_pms_service_client().insert_bill_charges(
+                        charges,
+                        operator_confirmed=True,
+                        headless=headless_override,
+                        progress_cb=progress_cb,
+                    )
+
+            if del_res is not None and ins_res is not None:
+                merged_items = tuple(getattr(del_res, "items", ()) or ()) + tuple(
+                    getattr(ins_res, "items", ()) or ()
+                )
+                merged_err = int(getattr(del_res, "error_count", 0) or 0) + int(
+                    getattr(ins_res, "error_count", 0) or 0
+                )
+                err_msgs = [
+                    str(m)
+                    for m in (
+                        getattr(del_res, "error_message", None),
+                        getattr(ins_res, "error_message", None),
+                    )
+                    if m
+                ]
+                return PmsBillChargesBatchResult(
+                    success=(merged_err == 0 and bool(getattr(del_res, "success", True)) and bool(getattr(ins_res, "success", True))),
+                    inserted_count=int(getattr(ins_res, "inserted_count", 0) or 0),
+                    deleted_count=int(getattr(del_res, "deleted_count", 0) or 0),
+                    skipped_duplicate_count=int(getattr(ins_res, "skipped_duplicate_count", 0) or 0),
+                    error_count=merged_err,
+                    items=merged_items,
+                    error_message="; ".join(err_msgs) if err_msgs else None,
+                    execution_time_sec=round(
+                        float(getattr(del_res, "execution_time_sec", 0.0) or 0.0)
+                        + float(getattr(ins_res, "execution_time_sec", 0.0) or 0.0),
+                        2,
+                    ),
+                )
+            if ins_res is not None:
+                return ins_res
+            if del_res is not None:
+                return del_res
+            return PmsBillChargesBatchResult(success=True)
 
         def _on_done(result) -> None:
-            """Presenta all'operatore il riepilogo puntuale degli addebiti inseriti/saltati/in errore (`_on_done`).
+            """Presenta all'operatore il riepilogo di inserimenti, rimozioni, saltati ed errori (`_on_done`).
 
             Args:
-                result: Oggetto `PmsBillChargesBatchResult` oppure errore di fallback.
+                result: Oggetto `PmsBillChargesBatchResult` oppure errore testuale di fallback.
             """
             self._worker = None
             self._set_action_buttons_enabled(True)
@@ -2040,16 +2233,30 @@ class BreakfastReportDialog(QDialog):
             if isinstance(result, str):
                 QMessageBox.critical(
                     self,
-                    self.tr("Errore Inserimento Addebiti PMS"),
-                    self.tr("Impossibile completare l'inserimento sul PMS:\n{err}").format(err=result),
+                    self.tr("Errore Sincronizzazione Addebiti PMS"),
+                    self.tr("Impossibile completare l'operazione sul PMS:\n{err}").format(err=result),
                 )
                 return
 
+            result_items = tuple(getattr(result, "items", ()) or ())
+            if int(getattr(result, "error_count", 0) or 0) == 0 and bool(getattr(result, "success", True)):
+                self._pms_charge_baseline = {
+                    self._charge_baseline_key(ch): ch for ch in charges
+                }
+                self._refresh_summary_and_pending()
+
             detail_lines: list[str] = []
-            for it in getattr(result, "items", ()) or ():
-                if it.status == "INSERTED":
+            not_found_count = 0
+            for it in result_items:
+                status = str(getattr(it, "status", "") or "")
+                if status == "INSERTED":
                     icon = "✅"
-                elif it.status == "SKIPPED_DUPLICATE":
+                elif status == "DELETED":
+                    icon = "🗑️"
+                elif status == "NOT_FOUND":
+                    icon = "ℹ️"
+                    not_found_count += 1
+                elif status == "SKIPPED_DUPLICATE":
                     icon = "⏭️"
                 else:
                     icon = "❌"
@@ -2057,27 +2264,37 @@ class BreakfastReportDialog(QDialog):
                     f"{icon} Camera #{it.room_number} — {it.description} ({it.quantity}× € {it.unit_price_eur:.2f}): {it.message}"
                 )
 
-            summary_header = self.tr(
-                "Operazione completata in {sec:.1f}s:\n"
-                "• Inseriti sul conto PMS: {ins}\n"
-                "• Già presenti (saltati): {skip}\n"
-                "• Errori: {err}"
-            ).format(
-                sec=float(getattr(result, "execution_time_sec", 0.0) or 0.0),
-                ins=int(getattr(result, "inserted_count", 0) or 0),
-                skip=int(getattr(result, "skipped_duplicate_count", 0) or 0),
-                err=int(getattr(result, "error_count", 0) or 0),
-            )
-            full_text = summary_header
+            ins_count = int(getattr(result, "inserted_count", 0) or 0)
+            del_count = int(getattr(result, "deleted_count", 0) or 0)
+            skip_count = int(getattr(result, "skipped_duplicate_count", 0) or 0)
+            err_count = int(getattr(result, "error_count", 0) or 0)
+
+            summary_parts = [
+                self.tr("Operazione completata in {sec:.1f}s:").format(
+                    sec=float(getattr(result, "execution_time_sec", 0.0) or 0.0)
+                ),
+                self.tr("• Inseriti sul conto PMS: {ins}").format(ins=ins_count),
+                self.tr("• Rimossi dal conto PMS: {rem}").format(rem=del_count),
+                self.tr("• Già presenti (saltati): {skip}").format(skip=skip_count),
+            ]
+            if not_found_count > 0:
+                summary_parts.append(
+                    self.tr("• Non trovati / già assenti sul conto: {nf}").format(nf=not_found_count)
+                )
+            summary_parts.append(self.tr("• Errori: {err}").format(err=err_count))
+
+            full_text = "\n".join(summary_parts)
             if detail_lines:
                 full_text += "\n\n" + "\n".join(detail_lines)
             elif getattr(result, "error_message", None):
                 full_text += f"\n\nDettaglio: {result.error_message}"
 
-            if getattr(result, "error_count", 0) > 0 or not getattr(result, "success", False):
-                QMessageBox.warning(self, self.tr("Inserimento Addebiti PMS — Completato con Avvisi"), full_text)
+            if err_count > 0 or not getattr(result, "success", False):
+                QMessageBox.warning(self, self.tr("Sincronizzazione Addebiti PMS — Completata con Avvisi"), full_text)
+            elif del_count > 0 and ins_count == 0:
+                QMessageBox.information(self, self.tr("Addebiti Rimossi dal PMS"), full_text)
             else:
-                QMessageBox.information(self, self.tr("Addebiti Inseriti su PMS"), full_text)
+                QMessageBox.information(self, self.tr("Addebiti Sincronizzati su PMS"), full_text)
 
         if not self._run_async:
             try:
@@ -2089,7 +2306,7 @@ class BreakfastReportDialog(QDialog):
         worker = create_background_task(
             _insert_work,
             pass_progress_cb=True,
-            initial_step=(1, len(charges) + 2, "Connessione Layer 1 API TeamSystem PMS..."),
+            initial_step=(1, max(total_ops, 1) + 2, "Connessione Layer 1 API TeamSystem PMS..."),
             error_fallback=lambda exc: str(exc),
             parent=self,
         )

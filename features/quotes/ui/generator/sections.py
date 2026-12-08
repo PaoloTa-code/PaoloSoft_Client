@@ -436,8 +436,11 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
     supp_main_layout.setContentsMargins(8, 8, 8, 8)
     supp_main_layout.setSpacing(6)
 
-    tab.supp_bar = QHBoxLayout()
+    tab.supp_bar = QVBoxLayout()
     tab.supp_bar.setSpacing(6)
+
+    supp_bar_row1 = QHBoxLayout()
+    supp_bar_row1.setSpacing(6)
     tab.supp_selector_combo = QComboBox()
     tab.supp_selector_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     tab.supp_selector_combo.setStyleSheet(
@@ -449,7 +452,11 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
         "QPushButton:hover { background-color: #E2E8F0; border-color: #94A3B8; }"
     )
     tab.add_supp_btn.clicked.connect(tab.add_selected_supplement)
+    supp_bar_row1.addWidget(tab.supp_selector_combo, 1)
+    supp_bar_row1.addWidget(tab.add_supp_btn)
 
+    supp_bar_row2 = QHBoxLayout()
+    supp_bar_row2.setSpacing(6)
     tab.add_pos_btn = QPushButton(tab.tr("🏪 Da POS PMS"))
     tab.add_pos_btn.setToolTip(tab.tr("Scegli un articolo dal catalogo POS TeamSystem (diviso per reparti/IVA)"))
     tab.add_pos_btn.setStyleSheet(
@@ -466,10 +473,12 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
     )
     tab.add_generic_pos_btn.clicked.connect(lambda: tab.open_pos_picker_dialog(start_generic=True))
 
-    tab.supp_bar.addWidget(tab.supp_selector_combo, 1)
-    tab.supp_bar.addWidget(tab.add_supp_btn)
-    tab.supp_bar.addWidget(tab.add_pos_btn)
-    tab.supp_bar.addWidget(tab.add_generic_pos_btn)
+    supp_bar_row2.addWidget(tab.add_pos_btn)
+    supp_bar_row2.addWidget(tab.add_generic_pos_btn)
+    supp_bar_row2.addStretch()
+
+    tab.supp_bar.addLayout(supp_bar_row1)
+    tab.supp_bar.addLayout(supp_bar_row2)
     supp_main_layout.addLayout(tab.supp_bar)
 
     tab.supp_empty_lbl = QLabel(tab.tr("Nessun supplemento selezionato."))
@@ -479,7 +488,7 @@ def build_supplements_sections_and_ending_groups(tab) -> tuple[QGroupBox, QGroup
     supp_main_layout.addWidget(tab.supp_empty_lbl)
 
     tab.supp_layout = QVBoxLayout()
-    tab.supp_layout.setSpacing(4)
+    tab.supp_layout.setSpacing(8)
     supp_main_layout.addLayout(tab.supp_layout)
 
     tab.sec_group = QGroupBox(tab.tr("Template Sections (Clauses)"))

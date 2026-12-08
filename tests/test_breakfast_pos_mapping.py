@@ -203,3 +203,168 @@ def test_breakfast_settings_panel_pos_combos_apply_price_and_save_fallback(monke
     assert out["pms_extra_breakfast_category_name"] == "RISTORANTE"
     assert out["pms_room_service_product_id"] == "prod-rs-legacy"
     assert out["pms_room_service_description"] == "Room Service Legacy"
+
+
+def test_breakfast_removal_candidates_and_dialog_sync_deletion_flow(monkeypatch) -> None:
+    """Verifica generazione candidati di rimozione e flusso UI di sincronizzazione/eliminazione addebiti PMS."""
+    from datetime import date
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+    import features.breakfast.config as bf_cfg_mod
+    import features.breakfast.ui.breakfast_dialog as bf_dlg_mod
+    from features.breakfast.domain import (
+        BreakfastDayReport,
+        BreakfastRoomItem,
+        build_breakfast_pms_removal_candidates,
+    )
+    from features.breakfast.ui.breakfast_dialog import BreakfastReportDialog
+    from services.contracts.pms import PmsBillChargeOutcome, PmsBillChargesBatchResult
+
+    _app = QApplication.instance() or QApplication([])
+
+    report = BreakfastDayReport(
+        query_date=date(2026, 8, 12),
+        service_date=date(2026, 8, 12),
+        rooms=[
+            BreakfastRoomItem(
+                room_number="101",
+                reservation_code="res-101",
+                reservation_id="rr-101",
+                booker_name="Rossi Mario",
+                guest_names="Rossi Mario",
+                board_name="BB",
+                has_breakfast_included=True,
+                adults_normal=2,
+                room_service=True,
+            ),
+            BreakfastRoomItem(
+                room_number="102",
+                reservation_code="res-102",
+                reservation_id="rr-102",
+                booker_name="Bianchi Luca",
+                guest_names="Bianchi Luca",
+                board_name="RO",
+                has_breakfast_included=False,
+                adults_normal=0,
+                children_normal=0,
+                box_count=0,
+                room_service=False,
+            ),
+            BreakfastRoomItem(
+                room_number="103",
+                reservation_code="",
+                reservation_id="",
+                booker_name="Manuale",
+                guest_names="Manuale",
+                board_name="RO",
+                has_breakfast_included=False,
+            ),
+        ],
+    )
+
+    candidates = build_breakfast_pms_removal_candidates(
+        report,
+        pos_mapping={
+            "pms_room_service_category_id": "cat-srv",
+            "pms_room_service_category_name": "Servizi",
+            "pms_room_service_description": "Room Service BB",
+            "pms_extra_breakfast_category_id": "cat-rist",
+            "pms_extra_breakfast_category_name": "RISTORANTE",
+            "pms_extra_breakfast_description": "Colazione Buffet",
+        },
+    )
+    # 101 ha RS attivo (nessun candidato), 102 è RO con tutto a 0 -> RS + Adulto + Bambino + Box, 103 non collegata al PMS -> esclusa
+    assert all(c.room_number == "102" for c in candidates)
+    assert {c.description for c in candidates} == {
+        "Room Service BB",
+        "Colazione Buffet",
+        "Colazione Buffet (Bambino)",
+        "Breakfast Box",
+    }
+
+    # Test dialogo completo: caricamento baseline con Room Service attivo -> rimozione spunta -> chiamata delete_bill_charges
+    monkeypatch.setattr(bf_cfg_mod, "load_breakfast_settings", lambda: {})
+    monkeypatch.setattr(bf_dlg_mod, "load_breakfast_settings", lambda: {})
+    monkeypatch.setattr(BreakfastReportDialog, "_init_default_dates", lambda self: None)
+    monkeypatch.setattr(BreakfastReportDialog, "_record_baseline_and_ledger", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *a, **kw: QMessageBox.StandardButton.Yes),
+    )
+    info_titles: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _p, title, _msg, *a, **kw: info_titles.append(str(title)) or QMessageBox.StandardButton.Ok),
+    )
+
+    deleted_calls: list[list[Any]] = []
+    inserted_calls: list[list[Any]] = []
+
+    class _StubPmsClient:
+        """Client PMS fittizio per catturare `delete_bill_charges` e `insert_bill_charges` (`_StubPmsClient`)."""
+
+        def delete_bill_charges(self, charges: list[Any], **_kw: Any) -> PmsBillChargesBatchResult:
+            """Registra gli addebiti passati a `delete_bill_charges` (`delete_bill_charges`)."""
+            deleted_calls.append(list(charges))
+            return PmsBillChargesBatchResult(
+                success=True,
+                deleted_count=len(charges),
+                items=tuple(
+                    PmsBillChargeOutcome(
+                        room_number=c.room_number,
+                        description=c.description,
+                        charge_category_name=c.charge_category_name,
+                        quantity=c.quantity,
+                        unit_price_eur=c.unit_price_eur,
+                        total_eur=c.total_eur,
+                        status="DELETED",
+                        message="Rimosso",
+                    )
+                    for c in charges
+                ),
+            )
+
+        def insert_bill_charges(self, charges: list[Any], **_kw: Any) -> PmsBillChargesBatchResult:
+            """Registra gli addebiti passati a `insert_bill_charges` (`insert_bill_charges`)."""
+            inserted_calls.append(list(charges))
+            return PmsBillChargesBatchResult(success=True, inserted_count=len(charges))
+
+    class _StubPmsService:
+        """Servizio PMS fittizio per `BreakfastReportDialog` (`_StubPmsService`)."""
+
+        def get_client(self, headless_override: Any = None) -> _StubPmsClient:
+            """Restituisce lo stub client PMS (`get_client`)."""
+            return _StubPmsClient()
+
+    dlg = BreakfastReportDialog(pms_service=_StubPmsService())
+    dlg._run_async = False
+    try:
+        initial_report = BreakfastDayReport(
+            query_date=date(2026, 8, 12),
+            service_date=date(2026, 8, 12),
+            rooms=[report.rooms[0]],
+        )
+        dlg.report = initial_report
+        dlg._populate_table_from_report(initial_report)
+        assert len(dlg._pms_charge_baseline) == 1
+        assert "(1)" in dlg.btn_insert_pms.text()
+
+        # L'operatore toglie la spunta Room Service sulla camera 101
+        rs_cb, _rs_spin = dlg._row_rs_widgets(0)
+        assert rs_cb is not None
+        rs_cb.setChecked(False)
+        dlg._refresh_summary_and_pending()
+        assert "Rimuovi da PMS (1)" in dlg.btn_insert_pms.text()
+
+        dlg.insert_charges_to_pms()
+        assert len(deleted_calls) == 1
+        assert len(deleted_calls[0]) == 1
+        assert deleted_calls[0][0].room_number == "101"
+        assert deleted_calls[0][0].description == "Room Service BB"
+        assert inserted_calls == []
+        assert dlg._pms_charge_baseline == {}
+        assert any("Rimossi" in t for t in info_titles)
+    finally:
+        dlg.close()

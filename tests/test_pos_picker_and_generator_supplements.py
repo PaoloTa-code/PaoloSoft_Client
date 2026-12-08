@@ -234,3 +234,105 @@ def test_normalize_vat_rate_percent_and_department_display_label() -> None:
     assert dept_10.display_label == "CAMERA (IVA: 10%)"
     assert dept_22.display_label == "SALE MEETING (IVA: 22%)"
     assert dept_zero.display_label == "BOLLI (IVA: 0%)"
+
+
+def test_supplement_row_uses_vertical_card_layout_and_keeps_domain_mapping() -> None:
+    """Verifica che `SupplementRowComponent` adotti il layout a scheda verticale (`QVBoxLayout`) mantenendo `to_domain()`."""
+    from PyQt6.QtWidgets import QVBoxLayout
+
+    _ensure_qapp()
+    spec = {
+        "name": "Garage Coperto",
+        "pms_description": "Garage Notturno",
+        "unit_price": 18.0,
+        "pricing_logic": PricingLogic.PER_NIGHT.value,
+        "quantity": 1,
+        "send_to_pms": True,
+        "pms_charge_category_id": "cat-park",
+        "pms_charge_category_name": "PARKING",
+    }
+    row = SupplementRowComponent(spec, is_custom_row=True)
+    try:
+        assert row.widget.objectName() == "suppCard"
+        card_layout = row.widget.layout()
+        assert isinstance(card_layout, QVBoxLayout)
+        assert card_layout.count() == 3
+        dom = row.to_domain(None, Language("IT"))
+        assert dom is not None
+        assert dom.snapshot_supplement_name == "Garage Coperto"
+        assert dom.default_price == 18.0
+        assert dom.pricing_logic == PricingLogic.PER_NIGHT
+    finally:
+        row.widget.close()
+
+
+def test_confirmed_reservation_rate_update_preserves_existing_pms_code(monkeypatch) -> None:
+    """Verifica che una prenotazione già confermata (`pms_inserted_at` presente) invii `existing_pms_code` al PMS."""
+    from datetime import datetime
+    from types import SimpleNamespace
+    import api_sdk.remote_catalogs as remote_cat_mod
+    import services.contracts.payments as payments_mod
+    from features.quotes.remote_mapper import build_thin_client_pms_reservation_request
+    from features.quotes.ui.pms_insert_dialog import PmsInsertDialog
+    from services.contracts.pms import PmsCapabilities
+
+    _ensure_qapp()
+    monkeypatch.setattr(remote_cat_mod.CatalogHttpCache, "get_items", staticmethod(lambda *_a, **_kw: ()))
+    monkeypatch.setattr(remote_cat_mod.CatalogHttpCache, "get_system_settings", staticmethod(lambda *_a, **_kw: None))
+    monkeypatch.setattr(payments_mod, "get_payment_verification", lambda **_kw: None)
+    stay = StayPeriod(date(2026, 8, 10), date(2026, 8, 13))
+    party = PartyComposition(adults=2, children=0, infants=0)
+    doc = Document(
+        id=101,
+        kind=DocumentKind.CONFIRMATION,
+        hash_id="C2026-1010",
+        progressive_number=101,
+        status_id=3,
+        language=Language("IT"),
+        guest_name=GuestName("Anna", "Verdi", phone="333", email="a@example.com"),
+        stay_period=stay,
+        party_composition=party,
+        rooms=[
+            RoomLineItem(
+                room_type_id=1,
+                board_basis_id=1,
+                quantity=1,
+                unit_price=140.0,
+                rate_type=RateType.PER_NIGHT,
+                snapshot_room_name="Superior",
+                snapshot_room_description="",
+                snapshot_board_name="B&B",
+                snapshot_board_description="",
+                occupancy=party,
+            )
+        ],
+    )
+    doc_payload = document_to_api_payload(doc)
+    doc_payload["is_optioned"] = False
+    doc_payload["pms_inserted_at"] = "2026-08-01T10:00:00"
+    doc_payload["pms_insertion_notes"] = "Prenotazione (Codice PMS: 25151) inserita!"
+
+    req = build_thin_client_pms_reservation_request(doc_payload, settings=SimpleNamespace())
+    assert req.existing_pms_code == "25151"
+    assert req.convert_existing_option is True
+    assert req.is_optioned is False
+
+    class _DummyService:
+        """Servizio PMS minimale per istanziare `PmsInsertDialog` nei test (`_DummyService`)."""
+
+        def get_capabilities(self) -> PmsCapabilities:
+            """Restituisce capacità fittizie (`get_capabilities`)."""
+            return PmsCapabilities(provider="teamsystem", display_name="TeamSystem PMS")
+
+    monkeypatch.setattr(PmsInsertDialog, "_load_pms_payment_methods_async", lambda *a, **kw: None)
+    dlg = PmsInsertDialog(
+        req,
+        _DummyService(),
+        already_inserted_at=datetime(2026, 8, 1, 10, 0),
+        already_inserted_notes="Prenotazione (Codice PMS: 25151) inserita!",
+    )
+    try:
+        assert "Aggiorna prenotazione PMS esistente (#25151)" in dlg.convert_option_cb.text()
+        assert "Converti e aggiorna opzione" not in dlg.convert_option_cb.text()
+    finally:
+        dlg.close()

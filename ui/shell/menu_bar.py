@@ -155,6 +155,7 @@ class MenuBarController:
                     ("pms", lambda: tr("🔑 Connessione & Credenziali")),
                     ("pms_notes", lambda: tr("📝 Note Prenotazione")),
                     ("pms_rooms", lambda: tr("🛏️ Note Alloggi & Servizi")),
+                    ("pms_pos", lambda: tr("🏪 Catalogo POS & Mappature")),
                     ("pms_expiration", lambda: tr("⏱️ Gestione Scadenze Opzioni")),
                     ("pms_notify", lambda: tr("📬 Notifiche Rilascio")),
                     ("breakfast", lambda: tr("🥐 Report Colazioni & Pasti")),
@@ -167,6 +168,7 @@ class MenuBarController:
                 [
                     ("scheduler", lambda: tr("🗓️ Task Schedulati (Windows)")),
                     ("microservices", lambda: tr("🔌 Microservizi & Cronologia Job")),
+                    ("checkin_ai", lambda: tr("🧠 AI & OCR Check-in (Ollama)")),
                     ("__action:server_conn__", lambda: tr("🌐 Connessione Server LAN / .psconnect...")),
                 ],
             ),

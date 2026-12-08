@@ -1623,3 +1623,108 @@ def build_breakfast_pms_charges(
         charges.extend(room_charges)
 
     return charges, unlinked_rooms
+
+
+def build_breakfast_pms_removal_candidates(
+    report: BreakfastDayReport,
+    *,
+    pos_mapping: Optional[dict[str, Any]] = None,
+) -> list[Any]:
+    """Costruisce l'elenco degli addebiti Room Service / Colazioni Extra potenzialmente rimovibili dal PMS (`build_breakfast_pms_removal_candidates`).
+
+    Per ogni camera collegata al PMS, genera i candidati per le voci attualmente azzerate o disattivate
+    (es. checkbox Room Service tolta o ospiti Room Only portati a 0), così da poterle verificare ed
+    eliminare dai conti aperti su TeamSystem PMS.
+
+    Args:
+        report (BreakfastDayReport): Report giornaliero corrente modificato dall'operatore.
+        pos_mapping (Optional[dict[str, Any]]): Eventuale mappatura POS (`pms_extra_breakfast_*`, `pms_room_service_*`).
+
+    Returns:
+        list[PmsBillChargeItem]: Elenco candidati da verificare/eliminare via `/bills/charges/delete`.
+    """
+    from services.contracts.pms import PmsBillChargeItem
+
+    candidates: list[PmsBillChargeItem] = []
+    pmap = pos_mapping if isinstance(pos_mapping, dict) else {}
+    extra_cat_id = str(pmap.get("pms_extra_breakfast_category_id") or "").strip()
+    extra_cat_name = str(pmap.get("pms_extra_breakfast_category_name") or "").strip() or "Colazione Extra"
+    extra_desc = str(pmap.get("pms_extra_breakfast_description") or "").strip()
+    extra_adult_desc = extra_desc or "Colazione Extra"
+    extra_child_desc = f"{extra_desc} (Bambino)" if extra_desc else "Colazione Extra Bambino"
+
+    rs_cat_id = str(pmap.get("pms_room_service_category_id") or "").strip()
+    rs_cat_name = str(pmap.get("pms_room_service_category_name") or "").strip() or "Servizi"
+    rs_desc = str(pmap.get("pms_room_service_description") or "").strip() or "Room Service BB"
+
+    for rm in report.rooms:
+        res_code_or_id = str(rm.reservation_code or "").strip()
+        rr_id = str(rm.reservation_id or "").strip()
+        if not (res_code_or_id or rr_id):
+            continue
+
+        if not rm.has_active_room_service:
+            candidates.append(
+                PmsBillChargeItem(
+                    charge_category_name=rs_cat_name,
+                    description=rs_desc,
+                    unit_price_eur=0.0,
+                    quantity=1,
+                    competence_date=report.service_date,
+                    room_number=rm.room_number,
+                    reservation_id=res_code_or_id,
+                    reserved_resource_id=rr_id,
+                    booker_name=rm.booker_name,
+                    charge_category_id=rs_cat_id,
+                )
+            )
+
+        is_room_only_on_pms = not rm.effective_pms_breakfast_included
+        if is_room_only_on_pms:
+            if rm.adults_normal <= 0:
+                candidates.append(
+                    PmsBillChargeItem(
+                        charge_category_name=extra_cat_name,
+                        description=extra_adult_desc,
+                        unit_price_eur=0.0,
+                        quantity=1,
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=res_code_or_id,
+                        reserved_resource_id=rr_id,
+                        booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                    )
+                )
+            if rm.children_normal <= 0:
+                candidates.append(
+                    PmsBillChargeItem(
+                        charge_category_name=extra_cat_name,
+                        description=extra_child_desc,
+                        unit_price_eur=0.0,
+                        quantity=1,
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=res_code_or_id,
+                        reserved_resource_id=rr_id,
+                        booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                    )
+                )
+            if rm.box_count <= 0:
+                candidates.append(
+                    PmsBillChargeItem(
+                        charge_category_name=extra_cat_name,
+                        description="Breakfast Box",
+                        unit_price_eur=0.0,
+                        quantity=1,
+                        competence_date=report.service_date,
+                        room_number=rm.room_number,
+                        reservation_id=res_code_or_id,
+                        reserved_resource_id=rr_id,
+                        booker_name=rm.booker_name,
+                        charge_category_id=extra_cat_id,
+                    )
+                )
+
+    return candidates

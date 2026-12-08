@@ -162,6 +162,30 @@ class HttpPmsClientAdapter(BasePmsClient):
             progress_cb=progress_cb,
         )
 
+    def delete_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        progress_cb: Optional[PmsProgressCallback] = None,
+        *,
+        operator_confirmed: bool = False,
+    ) -> PmsBillChargesBatchResult:
+        """Inoltra via HTTP la rimozione addebiti dai conti aperti PMS (`delete_bill_charges`) di `HttpPmsClientAdapter`.
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti da rimuovere.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)`.
+            operator_confirmed (bool): Flag di conferma esplicita dell'operatore.
+
+        Returns:
+            PmsBillChargesBatchResult: Risultato del lotto elaborato sul Server.
+        """
+        return self._client.delete_bill_charges(
+            charges,
+            operator_confirmed=operator_confirmed,
+            headless=self._headless_override,
+            progress_cb=progress_cb,
+        )
+
     def fetch_cruscotto_occupancy(
         self,
         query_date: date,
@@ -899,6 +923,68 @@ class PmsServiceClient(BaseServiceClient):
         Returns:
             PmsBillChargesBatchResult: Risultato completo del batch con dettaglio riga per riga.
         """
+        return self._post_bill_charges_endpoint(
+            "/api/v1/pms/bills/charges",
+            charges=charges,
+            operator_confirmed=operator_confirmed,
+            provider=provider,
+            headless=headless,
+            progress_cb=progress_cb,
+        )
+
+    def delete_bill_charges(
+        self,
+        charges: list[PmsBillChargeItem],
+        *,
+        operator_confirmed: bool = False,
+        provider: Optional[str] = None,
+        headless: Optional[bool] = None,
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> PmsBillChargesBatchResult:
+        """Invia al Server la rimozione di un lotto di addebiti manuali sui conti aperti PMS (`delete_bill_charges`).
+
+        Args:
+            charges (list[PmsBillChargeItem]): Elenco addebiti da rimuovere.
+            operator_confirmed (bool): Deve essere `True` dopo conferma esplicita dell'operatore.
+            provider (Optional[str]): Nome provider opzionale.
+            headless (Optional[bool]): Sovrascrittura modalità headless.
+            progress_cb (Optional[PmsProgressCallback]): Callback avanzamento opzionale `(step, total, message)`.
+
+        Returns:
+            PmsBillChargesBatchResult: Risultato completo del batch con dettaglio riga per riga.
+        """
+        return self._post_bill_charges_endpoint(
+            "/api/v1/pms/bills/charges/delete",
+            charges=charges,
+            operator_confirmed=operator_confirmed,
+            provider=provider,
+            headless=headless,
+            progress_cb=progress_cb,
+        )
+
+    def _post_bill_charges_endpoint(
+        self,
+        endpoint_path: str,
+        *,
+        charges: list[PmsBillChargeItem],
+        operator_confirmed: bool,
+        provider: Optional[str],
+        headless: Optional[bool],
+        progress_cb: Optional[PmsProgressCallback],
+    ) -> PmsBillChargesBatchResult:
+        """Esegue la chiamata HTTP a `/api/v1/pms/bills/charges*` serializzando e parsando il lotto (`_post_bill_charges_endpoint`).
+
+        Args:
+            endpoint_path (str): Percorso relativo dell'endpoint Server (`'/api/v1/pms/bills/charges'` o `'/delete'`).
+            charges (list[PmsBillChargeItem]): Elenco degli addebiti.
+            operator_confirmed (bool): Flag conferma operatore.
+            provider (Optional[str]): Provider opzionale.
+            headless (Optional[bool]): Modalità headless opzionale.
+            progress_cb (Optional[PmsProgressCallback]): Callback opzionale `(step, total, message)`.
+
+        Returns:
+            PmsBillChargesBatchResult: Esito deserializzato del batch.
+        """
         if not charges:
             return PmsBillChargesBatchResult(success=True)
 
@@ -931,7 +1017,7 @@ class PmsServiceClient(BaseServiceClient):
         try:
             res = self._request_with_progress(
                 "POST",
-                "/api/v1/pms/bills/charges",
+                endpoint_path,
                 payload=payload,
                 progress_cb=progress_cb,
                 default_total=len(charges) + 2,
@@ -961,6 +1047,7 @@ class PmsServiceClient(BaseServiceClient):
         return PmsBillChargesBatchResult(
             success=bool(res.get("success", False)),
             inserted_count=int(res.get("inserted_count") or 0),
+            deleted_count=int(res.get("deleted_count") or 0),
             skipped_duplicate_count=int(res.get("skipped_duplicate_count") or 0),
             error_count=int(res.get("error_count") or 0),
             items=items,

@@ -226,7 +226,8 @@ class PmsInsertDialog(QDialog):
         Args:
             root (QVBoxLayout): Parametro relativo a radice (`root`).
         """
-        if self.request.convert_existing_option and self.request.existing_pms_code:
+        has_existing_pms = bool(self.request.convert_existing_option and self.request.existing_pms_code)
+        if has_existing_pms:
             conv_frame = QFrame()
             conv_frame.setStyleSheet(
                 "QFrame { background-color: #f0fdf4; border: 1px solid #16a34a; border-radius: 6px; padding: 6px; }"
@@ -234,23 +235,31 @@ class PmsInsertDialog(QDialog):
             conv_layout = QVBoxLayout(conv_frame)
             conv_layout.setContentsMargins(8, 4, 8, 4)
             conv_layout.setSpacing(2)
-            self.convert_option_cb = QCheckBox(
-                self.tr("Converti opzione PMS esistente (#{code}) in 'Confermata'").format(
-                    code=self.request.existing_pms_code
+            if self.already_inserted_at is not None:
+                cb_text = self.tr(
+                    "Aggiorna prenotazione PMS esistente (#{code}) — tariffe camere, stato, note e addebiti POS"
+                ).format(code=self.request.existing_pms_code)
+                sub_text = self.tr(
+                    "Rilevato inserimento PMS precedente su questo documento: le tariffe aggiornate delle camere, "
+                    "lo stato e gli addebiti verranno applicati alla prenotazione #{code}. "
+                    "Deseleziona solo se vuoi creare una prenotazione duplicata ex-novo."
+                ).format(code=self.request.existing_pms_code)
+            else:
+                cb_text = self.tr(
+                    "Converti e aggiorna opzione PMS esistente (#{code}) in 'Confermata'"
+                ).format(code=self.request.existing_pms_code)
+                sub_text = self.tr(
+                    "Rilevata prenotazione opzionata creata dal preventivo di origine. "
+                    "L'operazione aggiornerà stato, tariffe camere, note e azzererà la scadenza opzione."
                 )
-            )
+            self.convert_option_cb = QCheckBox(cb_text)
             self.convert_option_cb.setChecked(True)
             self.convert_option_cb.setStyleSheet(
                 "color: #15803d; font-weight: bold; font-size: 12px; border: none; background: transparent;"
             )
             conv_layout.addWidget(self.convert_option_cb)
 
-            conv_sub_lbl = QLabel(
-                self.tr(
-                    "Rilevata prenotazione opzionata creata dal preventivo di origine. "
-                    "L'operazione aggiornerà lo stato in 'Confermata' e azzererà la scadenza opzione in ~200ms."
-                )
-            )
+            conv_sub_lbl = QLabel(sub_text)
             conv_sub_lbl.setWordWrap(True)
             conv_sub_lbl.setStyleSheet("color: #166534; font-size: 11px; border: none; background: transparent;")
             conv_layout.addWidget(conv_sub_lbl)
@@ -265,12 +274,18 @@ class PmsInsertDialog(QDialog):
             warn_layout.setContentsMargins(8, 4, 8, 4)
             ts_str = self.already_inserted_at.strftime("%d/%m/%Y %H:%M")
             extra_note = f" ({self.already_inserted_notes})" if self.already_inserted_notes else ""
-            self.duplicate_warn_lbl = QLabel(
-                self.tr(
+            if has_existing_pms:
+                warn_msg = self.tr(
+                    "⚠️ Questo documento risulta già inserito nel PMS in data {timestamp}{notes}.\n"
+                    "Puoi aggiornare la prenotazione esistente (#{code}) lasciando attiva la spunta sopra, "
+                    "oppure deselezionarla per crearne una nuova."
+                ).format(timestamp=ts_str, notes=extra_note, code=self.request.existing_pms_code)
+            else:
+                warn_msg = self.tr(
                     "⚠️ Attenzione: questa Conferma risulta già inserita nel PMS in data {timestamp}{notes}.\n"
                     "Avviando nuovamente la procedura verrà creata una nuova prenotazione su TeamSystem."
                 ).format(timestamp=ts_str, notes=extra_note)
-            )
+            self.duplicate_warn_lbl = QLabel(warn_msg)
             self.duplicate_warn_lbl.setWordWrap(True)
             self.duplicate_warn_lbl.setStyleSheet(
                 "color: #b45309; font-weight: bold; font-size: 11px; border: none; background: transparent;"
