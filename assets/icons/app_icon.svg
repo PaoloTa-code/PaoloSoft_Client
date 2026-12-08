@@ -2,16 +2,16 @@
   <defs>
     <!-- Deep luxury midnight navy badge gradient -->
     <linearGradient id="bgGrad" x1="15%" y1="0%" x2="85%" y2="100%">
-      <stop offset="0%" stop-color="#1A335C"/>
-      <stop offset="50%" stop-color="#0F203E"/>
-      <stop offset="100%" stop-color="#071122"/>
+      <stop offset="0%" stop-color="#19325A"/>
+      <stop offset="50%" stop-color="#0E1F3C"/>
+      <stop offset="100%" stop-color="#060F20"/>
     </linearGradient>
 
     <!-- Subtle top radial spotlight inside badge -->
-    <radialGradient id="topGlow" cx="50%" cy="24%" r="60%">
-      <stop offset="0%" stop-color="#2E5490" stop-opacity="0.48"/>
+    <radialGradient id="topGlow" cx="50%" cy="24%" r="62%">
+      <stop offset="0%" stop-color="#2D528E" stop-opacity="0.46"/>
       <stop offset="65%" stop-color="#122647" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#071122" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#060F20" stop-opacity="0"/>
     </radialGradient>
 
     <!-- Outer champagne-gold metallic border gradient -->
@@ -22,183 +22,216 @@
       <stop offset="100%" stop-color="#F2D480"/>
     </linearGradient>
 
-    <!-- Primary brushed gold gradient for face plane & arch -->
-    <linearGradient id="goldMain" x1="20%" y1="0%" x2="80%" y2="100%">
+    <!-- Primary brushed gold gradient for emblem, columns & laurel -->
+    <linearGradient id="goldMain" x1="18%" y1="0%" x2="82%" y2="100%">
       <stop offset="0%" stop-color="#FDE9A6"/>
-      <stop offset="42%" stop-color="#E7BE5D"/>
-      <stop offset="78%" stop-color="#C99835"/>
-      <stop offset="100%" stop-color="#A3751F"/>
+      <stop offset="42%" stop-color="#E6BD5C"/>
+      <stop offset="78%" stop-color="#C89633"/>
+      <stop offset="100%" stop-color="#9F721D"/>
     </linearGradient>
 
-    <!-- Luminous bright champagne gold for bell & hospitality stars -->
-    <linearGradient id="goldBright" x1="22%" y1="0%" x2="78%" y2="100%">
-      <stop offset="0%" stop-color="#FFF5CA"/>
-      <stop offset="38%" stop-color="#EFC968"/>
-      <stop offset="78%" stop-color="#C99834"/>
-      <stop offset="100%" stop-color="#9C6E1C"/>
+    <!-- Luminous bright champagne gold for 7 stars & master key -->
+    <linearGradient id="goldBright" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFF6CE"/>
+      <stop offset="38%" stop-color="#F0CA69"/>
+      <stop offset="78%" stop-color="#C89734"/>
+      <stop offset="100%" stop-color="#9A6D1B"/>
+    </linearGradient>
+
+    <!-- Vertical architectural column sheen -->
+    <linearGradient id="colGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#B08126"/>
+      <stop offset="32%" stop-color="#F7DF92"/>
+      <stop offset="62%" stop-color="#D7A946"/>
+      <stop offset="100%" stop-color="#93681B"/>
     </linearGradient>
 
     <!-- Cohesive sculpted dark-bronze gradient for buzz-cut hair & trimmed short beard -->
     <linearGradient id="groomGrad" x1="20%" y1="0%" x2="80%" y2="100%">
       <stop offset="0%" stop-color="#6B4D1A"/>
-      <stop offset="50%" stop-color="#4B3410"/>
-      <stop offset="100%" stop-color="#2E1F09"/>
+      <stop offset="50%" stop-color="#4A3410"/>
+      <stop offset="100%" stop-color="#2D1E08"/>
     </linearGradient>
 
     <!-- Subtle gold highlight along top of buzz-cut crown -->
     <linearGradient id="hairHighlight" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#A87E2C" stop-opacity="0.5"/>
+      <stop offset="0%" stop-color="#A87E2C" stop-opacity="0.45"/>
       <stop offset="50%" stop-color="#F6DC8C" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#A87E2C" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#A87E2C" stop-opacity="0.45"/>
     </linearGradient>
 
-    <!-- Dark charcoal-slate tailored jacket fill (inspired by dark collared jacket) -->
+    <!-- Structured dark-slate tailored jacket fill -->
     <linearGradient id="jacketGrad" x1="50%" y1="0%" x2="50%" y2="100%">
-      <stop offset="0%" stop-color="#243D66"/>
-      <stop offset="100%" stop-color="#10203B"/>
+      <stop offset="0%" stop-color="#233C64"/>
+      <stop offset="100%" stop-color="#0F1F3A"/>
     </linearGradient>
 
-    <!-- Subtle darker navy inner recess behind portal arch -->
-    <linearGradient id="archFill" x1="50%" y1="0%" x2="50%" y2="100%">
-      <stop offset="0%" stop-color="#162D54" stop-opacity="0.5"/>
-      <stop offset="100%" stop-color="#081326" stop-opacity="0.22"/>
+    <!-- Subtle recessed interior behind columns -->
+    <linearGradient id="stoaFill" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#162D54" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#071225" stop-opacity="0.18"/>
     </linearGradient>
 
-    <!-- Clip path for clean squircle interior -->
     <clipPath id="badgeClip">
       <rect x="8" y="8" width="496" height="496" rx="114" ry="114"/>
     </clipPath>
   </defs>
 
-  <!-- 1. Squircle App Icon Base (full optical Windows 11 footprint) -->
+  <!-- 1. Squircle App Icon Base -->
   <rect x="8" y="8" width="496" height="496" rx="114" ry="114" fill="url(#bgGrad)"/>
   <rect x="8" y="8" width="496" height="496" rx="114" ry="114" fill="url(#topGlow)"/>
-  <!-- Crisp metallic outer rim -->
   <rect x="15" y="15" width="482" height="482" rx="107" ry="107"
         fill="none" stroke="url(#rimGrad)" stroke-width="5.5" opacity="0.86"/>
 
   <g clip-path="url(#badgeClip)">
-    <!-- 2. Boutique Hotel Architectural Archway (breaks cleanly open around the 3-star crest!) -->
-    <!-- Soft architectural recess -->
-    <path d="M 74 422 L 74 246 A 182 182 0 0 1 438 246 L 438 422 Z"
-          fill="url(#archFill)"/>
-    <!-- Left arch pillar curving gracefully up toward the left flanking star -->
-    <path d="M 74 420 L 74 246 A 182 182 0 0 1 164 89"
-          fill="none" stroke="url(#goldMain)" stroke-width="9" stroke-linecap="round"/>
-    <!-- Right arch pillar curving gracefully up toward the right flanking star -->
-    <path d="M 438 420 L 438 246 A 182 182 0 0 0 348 89"
-          fill="none" stroke="url(#goldMain)" stroke-width="9" stroke-linecap="round"/>
-    <!-- Subtle inner double architectural filigree -->
-    <path d="M 92 414 L 92 248 A 164 164 0 0 1 174 106"
-          fill="none" stroke="#F7DF95" stroke-width="2.2" stroke-linecap="round" opacity="0.34"/>
-    <path d="M 420 414 L 420 248 A 164 164 0 0 0 338 106"
-          fill="none" stroke="#F7DF95" stroke-width="2.2" stroke-linecap="round" opacity="0.34"/>
+    <!-- Subtle classical recess behind colonnade -->
+    <path d="M 80 426 L 80 220 A 176 176 0 0 1 432 220 L 432 426 Z" fill="url(#stoaFill)"/>
 
-    <!-- 3. Luxury Hospitality 3-Star Crest in Open Arch Apex (clean breathing space, zero overlap!) -->
-    <!-- Center main star (5-point) -->
-    <polygon points="256,42 264.2,63.2 287,64.4 269.2,78.4 275.2,100.4 256,87.6 236.8,100.4 242.8,78.4 225,64.4 247.8,63.2"
-             fill="url(#goldBright)"/>
-    <!-- Left flanking star -->
-    <polygon points="196,64 200.8,76.4 214.2,77.2 203.8,85.4 207.2,98 196,90.6 184.8,98 188.2,85.4 177.8,77.2 191.2,76.4"
-             fill="url(#goldBright)" opacity="0.94"/>
-    <!-- Right flanking star -->
-    <polygon points="316,64 320.8,76.4 334.2,77.2 323.8,85.4 327.2,98 316,90.6 304.8,98 308.2,85.4 297.8,77.2 311.2,76.4"
-             fill="url(#goldBright)" opacity="0.94"/>
+    <!-- 2. Seven Golden Stars Ascending Crown Arc -->
+    <polygon points="84.0,147.2 87.9,157.1 98.5,157.7 90.2,164.4 93.0,174.7 84.0,168.9 75.1,174.7 77.9,164.4 69.6,157.7 80.2,157.1" fill="url(#goldBright)" opacity="0.96"/>
+    <polygon points="126.9,90.2 131.0,100.9 142.5,101.5 133.5,108.7 136.5,119.8 126.9,113.6 117.2,119.8 120.2,108.7 111.3,101.5 122.7,100.9" fill="url(#goldBright)" opacity="0.97"/>
+    <polygon points="186.8,52.0 191.3,63.7 203.8,64.3 194.1,72.2 197.3,84.2 186.8,77.4 176.4,84.2 179.6,72.2 169.9,64.3 182.4,63.7" fill="url(#goldBright)" opacity="0.99"/>
+    <polygon points="256.0,35.4 261.4,49.6 276.5,50.3 264.7,59.8 268.7,74.5 256.0,66.2 243.3,74.5 247.3,59.8 235.5,50.3 250.6,49.6" fill="url(#goldBright)" opacity="1.00"/>
+    <polygon points="325.2,52.0 329.6,63.7 342.1,64.3 332.4,72.2 335.6,84.2 325.2,77.4 314.7,84.2 317.9,72.2 308.2,64.3 320.7,63.7" fill="url(#goldBright)" opacity="0.99"/>
+    <polygon points="385.1,90.2 389.3,100.9 400.7,101.5 391.8,108.7 394.8,119.8 385.1,113.6 375.5,119.8 378.5,108.7 369.5,101.5 381.0,100.9" fill="url(#goldBright)" opacity="0.97"/>
+    <polygon points="428.0,147.2 431.8,157.1 442.4,157.7 434.1,164.4 436.9,174.7 428.0,168.9 419.0,174.7 421.8,164.4 413.5,157.7 424.1,157.1" fill="url(#goldBright)" opacity="0.96"/>
 
-    <!-- 4. Stylized Abstract Hotelier / Concierge Silhouette (Faceless Geometric Emblem) -->
-    <!-- Broad Structured Shoulders & Dark Collared Jacket -->
-    <path d="M 108 408
-             C 112 338, 146 298, 206 287
-             L 256 330
-             L 306 287
-             C 366 298, 400 338, 404 408 Z"
-          fill="url(#jacketGrad)" stroke="url(#goldMain)" stroke-width="8" stroke-linejoin="round"/>
+    <!-- 3. Twin Classical Stoic Doric Columns (Stoa / Substance / Grand Hospitality Architecture) -->
+    <!-- Left Column (x center = 76) -->
+    <g id="leftColumn">
+      <rect x="55" y="208" width="42" height="9" rx="3" fill="url(#goldBright)"/>
+      <path d="M 59 217 L 93 217 L 88 227 L 64 227 Z" fill="url(#goldMain)"/>
+      <rect x="65" y="227" width="22" height="178" fill="url(#colGrad)"/>
+      <line x1="72" y1="231" x2="72" y2="401" stroke="#0C1B35" stroke-width="2.6" opacity="0.55"/>
+      <line x1="80" y1="231" x2="80" y2="401" stroke="#0C1B35" stroke-width="2.6" opacity="0.55"/>
+      <path d="M 62 405 L 90 405 L 94 414 L 58 414 Z" fill="url(#goldMain)"/>
+      <rect x="54" y="414" width="44" height="10" rx="3" fill="url(#goldBright)"/>
+    </g>
+
+    <!-- Right Column (x center = 436) -->
+    <g id="rightColumn">
+      <rect x="415" y="208" width="42" height="9" rx="3" fill="url(#goldBright)"/>
+      <path d="M 419 217 L 453 217 L 448 227 L 424 227 Z" fill="url(#goldMain)"/>
+      <rect x="425" y="227" width="22" height="178" fill="url(#colGrad)"/>
+      <line x1="432" y1="231" x2="432" y2="401" stroke="#0C1B35" stroke-width="2.6" opacity="0.55"/>
+      <line x1="440" y1="231" x2="440" y2="401" stroke="#0C1B35" stroke-width="2.6" opacity="0.55"/>
+      <path d="M 422 405 L 450 405 L 454 414 L 418 414 Z" fill="url(#goldMain)"/>
+      <rect x="414" y="414" width="44" height="10" rx="3" fill="url(#goldBright)"/>
+    </g>
+
+    <!-- 4. Stylized Abstract Stoic Silhouette (Inspired by photo, completely faceless & anonymous) -->
+    <!-- Grounded Broad Shoulders & Structured Tailored Jacket -->
+    <path d="M 118 378
+             C 122 316, 152 284, 208 273
+             L 256 314
+             L 304 273
+             C 360 284, 390 316, 394 378 Z"
+          fill="url(#jacketGrad)" stroke="url(#goldMain)" stroke-width="7.5" stroke-linejoin="round"/>
 
     <!-- Inner dark crew-neck collar shadow -->
-    <path d="M 214 287 L 256 328 L 298 287 C 284 299, 228 299, 214 287 Z"
-          fill="#091529"/>
+    <path d="M 216 273 L 256 312 L 296 273 C 282 285, 230 285, 216 273 Z" fill="#081326"/>
 
-    <!-- Crisp Structured Jacket Lapels (Left & Right, clean minimal tailoring) -->
-    <path d="M 205 287 L 173 315 L 207 334 L 196 347 L 256 390 L 256 330 Z"
-          fill="#172D50" stroke="url(#goldMain)" stroke-width="6" stroke-linejoin="round"/>
-    <path d="M 307 287 L 339 315 L 305 334 L 316 347 L 256 390 L 256 330 Z"
-          fill="#172D50" stroke="url(#goldMain)" stroke-width="6" stroke-linejoin="round"/>
+    <!-- Sharp Symmetrical Tailored Lapels -->
+    <path d="M 207 273 L 176 300 L 209 318 L 198 331 L 256 372 L 256 314 Z"
+          fill="#162B4E" stroke="url(#goldMain)" stroke-width="5.5" stroke-linejoin="round"/>
+    <path d="M 305 273 L 336 300 L 303 318 L 314 331 L 256 372 L 256 314 Z"
+          fill="#162B4E" stroke="url(#goldMain)" stroke-width="5.5" stroke-linejoin="round"/>
 
-    <!-- Subtle Minimalist Gold Hospitality Lapel Pin on Right Chest -->
-    <circle cx="336" cy="343" r="6.5" fill="url(#goldBright)"/>
+    <!-- Neck (solid geometric column) -->
+    <path d="M 230 245 L 230 275 C 239 286, 273 286, 282 275 L 282 245 Z" fill="url(#goldMain)"/>
 
-    <!-- Neck (clean tapered geometric column) -->
-    <path d="M 229 258 L 229 289 C 238 300, 274 300, 283 289 L 283 258 Z"
-          fill="url(#goldMain)"/>
+    <!-- Abstract Faceless Head Plane (Clean Champagne Gold, zero facial features) -->
+    <path d="M 256 112
+             C 303 112, 327 142, 324 187
+             C 322 230, 297 266, 256 270
+             C 215 266, 190 230, 188 187
+             C 185 142, 209 112, 256 112 Z"
+          fill="url(#goldMain)" stroke="#081326" stroke-width="6"/>
 
-    <!-- Abstract Faceless Geometric Head Plane (Warm Champagne Gold, zero eyes/nose/mouth) -->
-    <path d="M 256 122
-             C 304 122, 329 152, 326 198
-             C 324 241, 298 278, 256 282
-             C 214 278, 188 241, 186 198
-             C 183 152, 208 122, 256 122 Z"
-          fill="url(#goldMain)" stroke="#091529" stroke-width="6.5"/>
-
-    <!-- Signature Short Buzz-Cut / Faded Crown Silhouette (Rich solid sculpted dark-bronze cap, harmonious with beard) -->
-    <path d="M 188 186
-             C 186 146, 212 122, 256 122
-             C 300 122, 326 146, 324 186
-             C 319 170, 311 160, 298 153
-             C 282 146, 230 146, 214 153
-             C 201 160, 193 170, 188 186 Z"
+    <!-- Signature Short Buzz-Cut / Faded Crown Silhouette -->
+    <path d="M 190 175
+             C 188 136, 213 112, 256 112
+             C 299 112, 324 136, 322 175
+             C 317 159, 309 150, 296 143
+             C 281 136, 231 136, 216 143
+             C 203 150, 195 159, 190 175 Z"
           fill="url(#groomGrad)"/>
-    <!-- Crisp subtle crown highlight edge -->
-    <path d="M 192 178
-             C 194 144, 218 123, 256 123
-             C 294 123, 318 144, 320 178"
-          fill="none" stroke="url(#hairHighlight)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 194 167
+             C 196 134, 219 113, 256 113
+             C 293 113, 316 134, 318 167"
+          fill="none" stroke="url(#hairHighlight)" stroke-width="3.8" stroke-linecap="round"/>
 
-    <!-- Signature Neat Trimmed Short Beard Band (Crisp sculpted geometric U-jawline, completely faceless/mouthless) -->
-    <path d="M 187 204
-             C 190 245, 216 278, 256 282
-             C 296 278, 322 245, 325 204
-             C 317 224, 306 238, 291 247
-             C 276 256, 236 256, 221 247
-             C 206 238, 195 224, 187 204 Z"
+    <!-- Signature Neat Trimmed Short Beard Band (Crisp sculpted U-jawline, completely mouthless) -->
+    <path d="M 189 193
+             C 192 234, 217 266, 256 270
+             C 295 266, 320 234, 323 193
+             C 315 213, 304 226, 290 235
+             C 275 244, 237 244, 222 235
+             C 208 226, 197 213, 189 193 Z"
           fill="url(#groomGrad)"/>
-    <!-- Clean bright gold outer jaw edge for razor-sharp contrast at 16px-32px -->
-    <path d="M 188 205
-             C 191 245, 216 278, 256 282
-             C 296 278, 321 245, 324 205"
-          fill="none" stroke="#F8E29A" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M 190 194
+             C 193 234, 217 266, 256 270
+             C 295 266, 319 234, 322 194"
+          fill="none" stroke="#F8E29A" stroke-width="4.2" stroke-linecap="round"/>
 
-    <!-- 5. Foreground Hospitality Anchor: Gleaming Golden Hotel Reception Service Bell -->
-    <!-- Deep midnight-navy separation halo behind bell so it stands out sharply over the jacket -->
-    <path d="M 138 448
-             L 374 448
-             A 16 16 0 0 0 374 416
-             L 358 416
-             C 353 364, 311 334, 274 330
-             L 274 318
-             A 18 12 0 0 0 238 318
-             L 238 330
-             C 201 334, 159 364, 154 416
-             L 138 416
-             A 16 16 0 0 0 138 448 Z"
-          fill="#081326"/>
+    <!-- 5. Stoic Laurel Wreath Base (Perseverance & Earned Victory) -->
+    <path d="M 252 460 C 202 458, 152 440, 124 404" fill="none" stroke="url(#goldBright)" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M 260 460 C 310 458, 360 440, 388 404" fill="none" stroke="url(#goldBright)" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M 240.1 452.0 C 230.1 458.4, 221.5 454.7, 217.9 446.0 C 225.4 440.3, 234.6 441.4, 240.1 452.0 Z" fill="url(#goldMain)"/>
+    <path d="M 271.9 452.0 C 277.4 441.4, 286.6 440.3, 294.1 446.0 C 290.5 454.7, 281.9 458.4, 271.9 452.0 Z" fill="url(#goldMain)"/>
+    <path d="M 213.0 449.9 C 201.6 454.7, 193.4 449.5, 191.0 440.1 C 199.6 435.6, 208.9 438.2, 213.0 449.9 Z" fill="url(#goldMain)"/>
+    <path d="M 299.0 449.9 C 303.1 438.2, 312.4 435.6, 321.0 440.1 C 318.6 449.5, 310.4 454.7, 299.0 449.9 Z" fill="url(#goldMain)"/>
+    <path d="M 185.9 443.7 C 174.0 446.5, 166.7 440.0, 166.1 430.3 C 175.3 427.3, 184.0 431.6, 185.9 443.7 Z" fill="url(#goldMain)"/>
+    <path d="M 326.1 443.7 C 328.0 431.6, 336.7 427.3, 345.9 430.3 C 345.3 440.0, 338.0 446.5, 326.1 443.7 Z" fill="url(#goldMain)"/>
+    <path d="M 160.1 433.1 C 148.4 433.5, 142.8 426.1, 143.9 416.9 C 153.1 415.8, 160.5 421.4, 160.1 433.1 Z" fill="url(#goldMain)"/>
+    <path d="M 351.9 433.1 C 351.5 421.4, 358.9 415.8, 368.1 416.9 C 369.2 426.1, 363.6 433.5, 351.9 433.1 Z" fill="url(#goldMain)"/>
+    <path d="M 137.9 418.7 C 127.0 417.2, 123.3 409.5, 126.1 401.3 C 134.8 401.7, 140.6 408.0, 137.9 418.7 Z" fill="url(#goldMain)"/>
+    <path d="M 374.1 418.7 C 371.4 408.0, 377.2 401.7, 385.9 401.3 C 388.7 409.5, 385.0 417.2, 374.1 418.7 Z" fill="url(#goldMain)"/>
+    <path d="M 226.2 453.2 C 224.2 463.0, 217.0 465.8, 209.8 462.8 C 210.7 454.9, 216.8 450.2, 226.2 453.2 Z" fill="url(#goldMain)"/>
+    <path d="M 285.8 453.2 C 295.2 450.2, 301.3 454.9, 302.2 462.8 C 295.0 465.8, 287.8 463.0, 285.8 453.2 Z" fill="url(#goldMain)"/>
+    <path d="M 199.4 449.6 C 195.4 459.1, 187.5 460.8, 180.6 456.4 C 183.1 448.6, 190.2 444.8, 199.4 449.6 Z" fill="url(#goldMain)"/>
+    <path d="M 312.6 449.6 C 321.8 444.8, 328.9 448.6, 331.4 456.4 C 324.5 460.8, 316.6 459.1, 312.6 449.6 Z" fill="url(#goldMain)"/>
+    <path d="M 172.4 442.4 C 167.1 450.8, 159.4 451.0, 153.6 445.6 C 157.2 438.6, 164.5 436.2, 172.4 442.4 Z" fill="url(#goldMain)"/>
+    <path d="M 339.6 442.4 C 347.5 436.2, 354.8 438.6, 358.4 445.6 C 352.6 451.0, 344.9 450.8, 339.6 442.4 Z" fill="url(#goldMain)"/>
+    <path d="M 149.0 431.6 C 142.2 438.2, 135.1 436.6, 131.0 430.4 C 135.9 424.8, 143.2 424.2, 149.0 431.6 Z" fill="url(#goldMain)"/>
+    <path d="M 363.0 431.6 C 368.8 424.2, 376.1 424.8, 381.0 430.4 C 376.9 436.6, 369.8 438.2, 363.0 431.6 Z" fill="url(#goldMain)"/>
+    <!-- Central keystone diamond uniting the two laurel branches -->
+    <polygon points="256,448 267,460 256,472 245,460" fill="url(#goldBright)"/>
 
-    <!-- Bell Plunger Button & Stem -->
-    <rect x="248" y="328" width="16" height="16" rx="4" fill="url(#goldMain)"/>
-    <rect x="231" y="316" width="50" height="14" rx="7" fill="url(#goldBright)"/>
+    <!-- 6. Horizontal Executive Master Key (Hospitality Competence across the entire property + Ascending Results Wards) -->
+    <!-- Deep navy crisp cutout halo around Master Key with clean breathing margin above the laurel -->
+    <path d="M 134 378
+             L 172 340
+             L 210 378
+             L 228 360
+             L 372 360
+             L 372 392
+             L 360 392
+             L 360 424
+             L 284 424
+             L 284 392
+             L 228 392
+             L 210 378
+             L 172 416 Z"
+          fill="#071225"/>
 
-    <!-- Bell Dome -->
-    <path d="M 164 418
-             C 164 364, 204 338, 256 338
-             C 308 338, 348 364, 348 418 Z"
-          fill="url(#goldBright)"/>
+    <!-- Master Key Octagonal/Diamond Bow (left side, x=142..208, cy=376) -->
+    <polygon points="175,343 208,376 175,409 142,376"
+             fill="url(#goldBright)" stroke="#071225" stroke-width="3" stroke-linejoin="round"/>
+    <!-- Hollow inner compass diamond inside key bow -->
+    <polygon points="175,357 194,376 175,395 156,376" fill="#0B1932"/>
+    <!-- Precision compass-center jewel inside bow -->
+    <polygon points="175,366 184,376 175,386 166,376" fill="url(#goldBright)"/>
 
-    <!-- Crisp specular reflection arc on upper-left of bell dome -->
-    <path d="M 188 403 C 193 375, 215 356, 243 351"
-          fill="none" stroke="#FFFBE6" stroke-width="8" stroke-linecap="round" opacity="0.9"/>
+    <!-- Solid Key Collar & Horizontal Shaft -->
+    <rect x="206" y="363" width="12" height="26" rx="4" fill="url(#goldMain)"/>
+    <rect x="215" y="368" width="150" height="16" rx="5" fill="url(#goldBright)"/>
+    <!-- Crisp metallic highlight bevel along upper edge of key shaft -->
+    <line x1="221" y1="372" x2="358" y2="372" stroke="#FFF9E0" stroke-width="3.2" stroke-linecap="round" opacity="0.88"/>
 
-    <!-- Sleek Horizontal Reception Bell Base Bar -->
-    <rect x="140" y="418" width="232" height="25" rx="12.5" fill="url(#goldMain)"/>
-    <!-- Crisp dark accent seam between dome and base -->
-    <line x1="156" y1="419" x2="356" y2="419" stroke="#081326" stroke-width="4.5"/>
+    <!-- Three Ascending Precision Key Wards (Competence & Growing Tangible Results!) -->
+    <rect x="292" y="383" width="14" height="17" rx="3" fill="url(#goldMain)"/>
+    <rect x="314" y="383" width="14" height="25" rx="3" fill="url(#goldBright)"/>
+    <rect x="336" y="383" width="15" height="33" rx="3" fill="url(#goldBright)"/>
   </g>
 </svg>
