@@ -13,7 +13,12 @@ from features.quotes.domain.value_objects import GuestName, PartyComposition, St
 from features.quotes.remote_mapper import api_payload_to_document, document_to_api_payload
 from features.quotes.ui.components.supplement_row import SupplementRowComponent
 from features.quotes.ui.pos_picker_dialog import PmsPosPickerDialog
-from services.contracts.pms import PmsPosCatalog, PmsPosDepartment, PmsPosProduct
+from services.contracts.pms import (
+    PmsPosCatalog,
+    PmsPosDepartment,
+    PmsPosProduct,
+    normalize_vat_rate_percent,
+)
 
 _QAPP_REF: QApplication | None = None
 
@@ -211,3 +216,21 @@ def test_supplement_row_and_remote_mapper_pos_roundtrip() -> None:
     assert rs.target_room_index == 0
     assert rebuilt.meetings[0].pms_product_id == "p-meet"
     assert rebuilt.meetings[0].send_to_pms is True
+
+
+def test_normalize_vat_rate_percent_and_department_display_label() -> None:
+    """Verifica la normalizzazione delle aliquote IVA frazionarie TeamSystem e `display_label`."""
+    assert normalize_vat_rate_percent(0.1) == 10.0
+    assert normalize_vat_rate_percent(0.22) == 22.0
+    assert normalize_vat_rate_percent(0.04) == 4.0
+    assert normalize_vat_rate_percent(0) == 0.0
+    assert normalize_vat_rate_percent(10.0) == 10.0
+    assert normalize_vat_rate_percent(22.5) == 22.5
+    assert normalize_vat_rate_percent(None) is None
+
+    dept_10 = PmsPosDepartment(id="c1", name="CAMERA", default_vat_rate=0.1)
+    dept_22 = PmsPosDepartment(id="c2", name="SALE MEETING", default_vat_rate=0.22)
+    dept_zero = PmsPosDepartment(id="c3", name="BOLLI", default_vat_rate=0)
+    assert dept_10.display_label == "CAMERA (IVA: 10%)"
+    assert dept_22.display_label == "SALE MEETING (IVA: 22%)"
+    assert dept_zero.display_label == "BOLLI (IVA: 0%)"

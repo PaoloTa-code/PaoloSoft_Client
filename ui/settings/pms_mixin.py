@@ -1004,7 +1004,12 @@ class SettingsPmsMixin:
 
         if status_lbl is not None:
             synced_at = getattr(catalog, "synced_at", None)
-            if depts or prods:
+            sync_warning = str(getattr(catalog, "sync_warning", "") or "").strip()
+            if sync_warning:
+                status_lbl.setStyleSheet("font-weight: 600; font-size: 11px; color: #B45309;")
+                status_lbl.setText(sync_warning)
+            elif depts or prods:
+                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569;")
                 ts_part = f" · Sync: {str(synced_at).replace('T', ' ')[:19]}" if synced_at else ""
                 status_lbl.setText(
                     self.tr("✅ {d} reparti e {p} articoli POS caricati{ts}.").format(
@@ -1012,6 +1017,7 @@ class SettingsPmsMixin:
                     )
                 )
             else:
+                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569;")
                 status_lbl.setText(
                     self.tr("Nessun articolo POS in cache: premi '↻ Sincronizza da TeamSystem'.")
                 )

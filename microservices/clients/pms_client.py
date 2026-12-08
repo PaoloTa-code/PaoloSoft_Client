@@ -27,6 +27,7 @@ from services.contracts.pms import (
     RawHousekeepingSnapshot,
     RawScrapedAvailabilityResult,
     RawScrapedRoomOffer,
+    normalize_vat_rate_percent,
 )
 
 
@@ -1055,7 +1056,7 @@ class PmsServiceClient(BaseServiceClient):
                 code=str(d.get("code") or "").strip(),
                 default_vat_id=str(d.get("default_vat_id") or "").strip(),
                 default_vat_code=str(d.get("default_vat_code") or "").strip(),
-                default_vat_rate=(float(d["default_vat_rate"]) if d.get("default_vat_rate") is not None else None),
+                default_vat_rate=normalize_vat_rate_percent(d.get("default_vat_rate")),
                 stay_included=bool(d.get("stay_included", False)),
                 city_tax=bool(d.get("city_tax", False)),
             )
@@ -1072,17 +1073,21 @@ class PmsServiceClient(BaseServiceClient):
                 charge_category_name=str(p.get("charge_category_name") or "").strip(),
                 vat_id=str(p.get("vat_id") or "").strip(),
                 vat_code=str(p.get("vat_code") or "").strip(),
-                vat_rate=(float(p["vat_rate"]) if p.get("vat_rate") is not None else None),
+                vat_rate=normalize_vat_rate_percent(p.get("vat_rate")),
                 active=bool(p.get("active", True)),
             )
             for p in (payload.get("products") or [])
             if isinstance(p, dict) and str(p.get("id") or "").strip()
         )
+        raw_msg = str(payload.get("message") or "").strip()
+        sync_warning = raw_msg if raw_msg.startswith("⚠️") else ""
         return PmsPosCatalog(
             departments=depts,
             products=prods,
             synced_at=str(payload["synced_at"]) if payload.get("synced_at") else None,
             source=str(payload.get("source") or "cache"),
+            products_sync_failed=bool(sync_warning),
+            sync_warning=sync_warning,
         )
 
     def get_pos_catalog(

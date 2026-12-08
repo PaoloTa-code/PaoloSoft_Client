@@ -32,6 +32,32 @@ def round_currency(value: float | Decimal | int) -> float:
         return round(float(value or 0.0), 2)
 
 
+def normalize_vat_rate_percent(raw_value: Any) -> Optional[float]:
+    """Normalizza un'aliquota IVA espressa come frazione decimale TeamSystem o percentuale (`normalize_vat_rate_percent`).
+
+    TeamSystem Hospitality restituisce `defaultVat.value` come rapporto decimale
+    (es. `0.1` -> `10.0`, `0.22` -> `22.0`, `0.04` -> `4.0`, `0` -> `0.0`).
+    Valori superiori a `1.0` sono già percentuali e restano invariati.
+
+    Args:
+        raw_value (Any): Valore grezzo dell'aliquota IVA (numero o stringa) oppure `None`.
+
+    Returns:
+        Optional[float]: Percentuale IVA normalizzata arrotondata a 2 decimali oppure `None`.
+    """
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, str) and not raw_value.strip():
+        return None
+    try:
+        val = float(raw_value)
+    except (TypeError, ValueError):
+        return None
+    if 0.0 < val <= 1.0:
+        return round(val * 100.0, 2)
+    return round(val, 2)
+
+
 PmsProgressCallback = Callable[[int, int, str], None]
 
 PMS_RESERVATION_STATUSES: tuple[str, ...] = (
@@ -101,8 +127,8 @@ class PmsPosDepartment:
         Returns:
             str: Stringa nel formato `<REPARTO> (IVA: <aliquota>%)` o il nome reparto.
         """
-        if self.default_vat_rate is not None:
-            rate = float(self.default_vat_rate)
+        rate = normalize_vat_rate_percent(self.default_vat_rate)
+        if rate is not None:
             rate_str = str(int(rate)) if rate.is_integer() else f"{rate:g}"
             return f"{self.name} (IVA: {rate_str}%)"
         if self.default_vat_code:
@@ -148,12 +174,16 @@ class PmsPosCatalog:
         products (tuple[PmsPosProduct, ...]): Elenco ordinato degli articoli POS disponibili.
         synced_at (Optional[str]): Timestamp ISO-8601 UTC dell'ultima sincronizzazione riuscita.
         source (str): Origine dei dati (`'cache'`, `'graphql_direct'`, `'playwright_graphql'`).
+        products_sync_failed (bool): `True` se la query `Products` è fallita in fase di sync.
+        sync_warning (str): Eventuale avviso diagnostico non bloccante rilevato durante il sync.
     """
 
     departments: tuple[PmsPosDepartment, ...] = ()
     products: tuple[PmsPosProduct, ...] = ()
     synced_at: Optional[str] = None
     source: str = "cache"
+    products_sync_failed: bool = False
+    sync_warning: str = ""
 
 
 def map_circuit_to_teamsystem(card_circuit: Optional[str]) -> str:

@@ -21,6 +21,7 @@ from features.quotes.domain.enums import PricingLogic
 from features.quotes.domain.line_items import AbstractSupplement, SupplementLineItem
 from features.quotes.domain.value_objects import Language
 from features.quotes.ui.components.base import GeneratorRowComponent
+from services.contracts.pms import normalize_vat_rate_percent
 
 _LOGIC_SHORT_LABELS: tuple[tuple[PricingLogic, str], ...] = (
     (PricingLogic.PER_STAY, "Una tantum"),
@@ -289,12 +290,10 @@ class SupplementRowComponent(GeneratorRowComponent):
         if send_on and (cat_name or self._pos_meta.get("pms_product_id")):
             lbl = cat_name or "POS"
             if vat_rate is not None:
-                try:
-                    vf = float(vat_rate)
+                vf = normalize_vat_rate_percent(vat_rate)
+                if vf is not None:
                     vstr = str(int(vf)) if vf.is_integer() else f"{vf:g}"
                     lbl = f"{lbl} · IVA {vstr}%"
-                except (TypeError, ValueError):
-                    pass
             self.pms_badge.setText(lbl)
             self.pms_badge.setStyleSheet(
                 "background-color: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; "
