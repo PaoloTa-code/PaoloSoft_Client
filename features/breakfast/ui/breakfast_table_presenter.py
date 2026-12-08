@@ -34,19 +34,11 @@ ReportDispatchStore: Any = None
 
 
 def _get_report_dispatch_store() -> Any:
-    """Carica in modo lazy `ReportDispatchStore` solo quando disponibile (`_get_report_dispatch_store`).
+    """Restituisce l'eventuale store iniettato nei test (`_get_report_dispatch_store`).
 
     Returns:
-        Any: Classe `ReportDispatchStore` oppure `None` su Thin Client HTTP.
+        Any: Eventuale store sostitutivo oppure `None` nel Thin Client HTTP.
     """
-    global ReportDispatchStore
-    if ReportDispatchStore is not None:
-        return ReportDispatchStore
-    try:
-        from core.db.report_dispatches import ReportDispatchStore as _DbStore
-        ReportDispatchStore = _DbStore
-    except ImportError:
-        return None
     return ReportDispatchStore
 
 logger = logging.getLogger(__name__)

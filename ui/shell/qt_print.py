@@ -100,19 +100,9 @@ def _render_html_to_pdf_via_chromium(
         )
         if ok and saved_path and os.path.isfile(saved_path) and os.path.getsize(saved_path) > 0:
             return True, saved_path
+        return False, "Servizio remoto di rendering PDF non ha prodotto un file valido."
     except Exception as exc:
-        logger.debug("document-service HTTP PDF render unavailable, trying local Chromium: %s", exc)
-
-    try:
-        from services.document_rendering import render_html_to_pdf_headless
-
-        return render_html_to_pdf_headless(
-            html_text,
-            output_pdf_path,
-            margins_mm=margins_mm,
-            enforce_table_borders=enforce_table_borders,
-        )
-    except Exception as exc:
+        logger.debug("document-service HTTP PDF render unavailable: %s", exc)
         return False, str(exc)
 
 

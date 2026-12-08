@@ -13,7 +13,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 from features.quotes.domain.enums import PricingLogic
@@ -220,15 +219,10 @@ class SupplementRowComponent(GeneratorRowComponent):
         """
         if not self.checkbox.isChecked():
             return None
-        if session is None or is_http_thin_client():
-            supp = next(
-                (s for s in CatalogHttpCache.get_items("supplements") if s.id == self.supplement_id),
-                None,
-            )
-        else:
-            from features.quotes.persistence.models import Supplement
-
-            supp = session.get(Supplement, self.supplement_id)
+        supp = next(
+            (s for s in CatalogHttpCache.get_items("supplements") if s.id == self.supplement_id),
+            None,
+        )
         if not supp:
             return None
         try:

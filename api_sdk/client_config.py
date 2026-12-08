@@ -8,6 +8,7 @@ from ctypes import wintypes
 from dataclasses import asdict, dataclass, field
 import importlib.util
 import json
+import logging
 import os
 import socket
 import sys
@@ -16,6 +17,8 @@ import urllib.parse
 
 from core.exceptions import ConfigurationFormatError
 from core.fs_atomic import atomic_write_json
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_SERVER_URL = "http://127.0.0.1:27400"
 _FALLBACK_OBFUSCATION_PREFIX = "b64:"
@@ -214,8 +217,10 @@ def dpapi_protect_secret(plaintext: str) -> str:
                     return _DPAPI_PREFIX + base64.b64encode(encrypted).decode("ascii")
                 finally:
                     kernel32.LocalFree(out_blob.pbData)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Cifratura DPAPI non riuscita (%s); fallback offuscamento Base64 per il token LAN.", exc)
+    else:
+        logger.warning("DPAPI non disponibile sulla piattaforma corrente; token LAN salvato con fallback Base64.")
     return _FALLBACK_OBFUSCATION_PREFIX + base64.b64encode(raw_bytes).decode("ascii")
 
 

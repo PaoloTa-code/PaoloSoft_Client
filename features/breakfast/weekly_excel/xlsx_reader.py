@@ -6,11 +6,9 @@ import os
 from datetime import date
 from typing import Any, Optional
 
-try:
-    import openpyxl
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
+# Il Thin Client delega ogni lettura .xlsx al microservizio `document` del Server.
+openpyxl: Any = None
+HAS_OPENPYXL = False
 
 from features.breakfast.weekly_excel.sheet_layout import (
     DEFAULT_ROOM_SERVICE_PRICE,

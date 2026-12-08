@@ -41,9 +41,6 @@ from services.contracts.pms import (
     extract_room_meal_notes,
 )
 
-if TYPE_CHECKING:
-    from services.teamsystem.graphql import TeamSystemGraphQLClient
-
 
 
 logger = logging.getLogger(__name__)
@@ -92,7 +89,7 @@ class TeamSystemBreakfastManager:
     def __init__(
         self,
         base_origin: str,
-        graphql_client: Optional[TeamSystemGraphQLClient],
+        graphql_client: Optional[Any],
         timeout_ms: int = 35000,
         dismiss_popups_fn: Optional[Any] = None,
     ) -> None:
@@ -100,24 +97,15 @@ class TeamSystemBreakfastManager:
 
         Args:
             base_origin (str): Parametro relativo a base origine (`base_origin`).
-            graphql_client (Optional[TeamSystemGraphQLClient]): Parametro relativo a GraphQL client (`graphql_client`).
+            graphql_client (Optional[Any]): Eventuale client GraphQL opzionale (sempre `None` nel Thin Client HTTP).
             timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
-            dismiss_popups_fn (Optional[Any]): Funzione callable o callback per chiusura popup finestre popup funzione (`dismiss_popups_fn`).
+            dismiss_popups_fn (Optional[Any]): Callback opzionale di chiusura popup.
         """
         self.base_origin = base_origin.rstrip("/")
         self.graphql_client = graphql_client
         self.timeout_ms = timeout_ms
         self.dismiss_popups_fn = dismiss_popups_fn
         self.cruscotto_mgr = None
-        if graphql_client is not None:
-            from services.teamsystem.cruscotto import TeamSystemCruscottoManager
-
-            self.cruscotto_mgr = TeamSystemCruscottoManager(
-                base_origin=self.base_origin,
-                graphql_client=graphql_client,  # type: ignore[arg-type]
-                timeout_ms=timeout_ms,
-                dismiss_popups_fn=dismiss_popups_fn,
-            )
 
     @staticmethod
     def _emit(

@@ -25,10 +25,10 @@ logger = logging.getLogger(__name__)
 
 
 class _SyncAsgiTransportAdapter(httpx.BaseTransport):
-    """Modello ORM SQLAlchemy `_SyncAsgiTransportAdapter` per la persistenza di sincronizzazione ASGI trasporto adattatore (dell'architettura Microservizi FastAPI).
+    """Adattatore sincrono per trasporti `httpx.AsyncBaseTransport` nei test ASGI (`_SyncAsgiTransportAdapter`).
 
     Attributes:
-        _async_transport: Parametro relativo a asincrono trasporto (`_async_transport`).
+        _async_transport (httpx.AsyncBaseTransport): Trasporto ASGI asincrono adattato.
     """
 
     def __init__(self, async_transport: httpx.AsyncBaseTransport) -> None:
@@ -77,9 +77,8 @@ class _SyncAsgiTransportAdapter(httpx.BaseTransport):
 _ACTIVE_HTTP_CLIENTS: "weakref.WeakSet[ServiceHttpClient]" = weakref.WeakSet()
 
 
-def _close_all_active_http_clients() -> None:
-    """Chiude, arresta o rilascia tutti gli elementi attivo HTTP client (`_close_all_active_http_clients`) (dell'architettura Microservizi FastAPI).
-    """
+def close_all_active_http_clients() -> None:
+    """Chiude tutti i client HTTP attivi (utile al cambio profilo Server o ad `atexit`) (`close_all_active_http_clients`)."""
     for client_wrapper in list(_ACTIVE_HTTP_CLIENTS):
         try:
             client_wrapper.close()
@@ -87,7 +86,8 @@ def _close_all_active_http_clients() -> None:
             pass
 
 
-atexit.register(_close_all_active_http_clients)
+_close_all_active_http_clients = close_all_active_http_clients
+atexit.register(close_all_active_http_clients)
 
 
 def _resolve_default_lan_api_token(explicit_token: Optional[str]) -> Optional[str]:
@@ -103,12 +103,11 @@ def _resolve_default_lan_api_token(explicit_token: Optional[str]) -> Optional[st
     if clean_explicit:
         return clean_explicit
     try:
-        from api_sdk.client_config import get_active_server_profile, is_http_thin_client
+        from api_sdk.client_config import get_active_server_profile
 
-        if is_http_thin_client():
-            prof_tok = (get_active_server_profile().api_token or "").strip()
-            if prof_tok:
-                return prof_tok
+        prof_tok = (get_active_server_profile().api_token or "").strip()
+        if prof_tok:
+            return prof_tok
     except ImportError:
         pass
     return get_lan_api_token()
@@ -166,7 +165,7 @@ class ServiceHttpClient:
         else:
             self._transport = transport
         self._pool_lock = threading.Lock()
-        self._pooled_clients: dict[float, httpx.Client] = {}
+        self._pooled_client: Optional[httpx.Client] = None
         _ACTIVE_HTTP_CLIENTS.add(self)
 
     def _build_request_headers(self, headers: Optional[dict[str, str]] = None) -> dict[str, str]:
@@ -206,29 +205,29 @@ class ServiceHttpClient:
         return httpx.Client(**kwargs)
 
     def _get_pooled_client(self, timeout_override: Optional[float] = None) -> httpx.Client:
-        """Recupera e restituisce pooled client (`_get_pooled_client`) di `ServiceHttpClient`.
+        """Restituisce l'unico `httpx.Client` in pool della sessione evitando leak per timeout (`_get_pooled_client`).
 
         Args:
-            timeout_override (Optional[float]): Parametro relativo a timeout sovrascrittura (`timeout_override`).
+            timeout_override (Optional[float]): Parametro mantenuto per retrocompatibilità; il timeout effettivo è passato per richiesta.
 
         Returns:
-            httpx.Client: Istanza di `httpx.Client` risultante dall'esecuzione.
+            httpx.Client: Istanza `httpx.Client` condivisa e aperta.
         """
-        eff_timeout = float(timeout_override or self.timeout)
+        _ = timeout_override
         with self._pool_lock:
-            existing = self._pooled_clients.get(eff_timeout)
+            existing = self._pooled_client
             if existing is not None and not existing.is_closed:
                 return existing
-            created = self._build_client(timeout_override=eff_timeout)
-            self._pooled_clients[eff_timeout] = created
+            created = self._build_client(timeout_override=self.timeout)
+            self._pooled_client = created
             return created
 
     def close(self) -> None:
-        """Esegue l'operazione di chiusura (`close`) di `ServiceHttpClient`."""
+        """Chiude e rilascia il client HTTP in pool (`close`) di `ServiceHttpClient`."""
         with self._pool_lock:
-            clients = list(self._pooled_clients.values())
-            self._pooled_clients.clear()
-        for client in clients:
+            client = self._pooled_client
+            self._pooled_client = None
+        if client is not None:
             try:
                 client.close()
             except Exception:
@@ -275,78 +274,79 @@ class ServiceHttpClient:
         )
         last_exc: Optional[Exception] = None
 
-        client = self._get_pooled_client(timeout_override=timeout)
-        if True:
-            for attempt in range(attempts):
-                try:
-                    resp = client.request(
-                        upper_method,
-                        path,
-                        json=json,
-                        params=params,
-                        headers=req_headers,
-                    )
-                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
-                    last_exc = exc
-                    if attempt + 1 < attempts:
-                        time.sleep(self.retry_backoff_sec * (2**attempt))
-                        continue
-                    raise ServiceUnavailableError(
-                        f"Servizio '{self.service_name}' non raggiungibile su {self.base_url}: {exc}",
-                        service=self.service_name,
-                        error_code="SERVICE_UNAVAILABLE",
-                    ) from exc
-
-                if resp.status_code in (502, 503, 504) and attempt + 1 < attempts:
+        client = self._get_pooled_client()
+        eff_timeout = float(timeout) if timeout is not None else self.timeout
+        for attempt in range(attempts):
+            try:
+                resp = client.request(
+                    upper_method,
+                    path,
+                    json=json,
+                    params=params,
+                    headers=req_headers,
+                    timeout=eff_timeout,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+                last_exc = exc
+                if attempt + 1 < attempts:
                     time.sleep(self.retry_backoff_sec * (2**attempt))
                     continue
+                raise ServiceUnavailableError(
+                    f"Servizio '{self.service_name}' non raggiungibile su {self.base_url}: {exc}",
+                    service=self.service_name,
+                    error_code="SERVICE_UNAVAILABLE",
+                ) from exc
 
-                if resp.status_code >= 400:
-                    err_code = f"HTTP_{resp.status_code}"
-                    err_msg = resp.text
-                    details: dict[str, Any] = {}
-                    try:
-                        body = resp.json()
-                        if isinstance(body, dict):
-                            err_code = str(body.get("error_code") or err_code)
-                            err_msg = str(body.get("message") or body.get("detail") or err_msg)
-                            details = dict(body.get("details") or {})
-                            remote_src = body.get("source_location") or details.get("source_location")
-                            remote_loc = SourceLocation.from_dict(remote_src) or parse_source_location_tag(err_msg)
-                            if remote_loc is not None:
-                                details["source_location"] = remote_loc.to_dict()
-                                details["source_location_remote"] = True
-                                err_msg = append_source_location(err_msg, remote_loc)
-                    except Exception:
-                        pass
-                    if resp.status_code in (502, 503, 504):
-                        raise ServiceUnavailableError(
-                            err_msg,
-                            service=self.service_name,
-                            status_code=resp.status_code,
-                            error_code=err_code,
-                            details=details,
-                        )
-                    raise ServiceApiError(
+            if resp.status_code in (502, 503, 504) and attempt + 1 < attempts:
+                time.sleep(self.retry_backoff_sec * (2**attempt))
+                continue
+
+            if resp.status_code >= 400:
+                err_code = f"HTTP_{resp.status_code}"
+                err_msg = resp.text
+                details: dict[str, Any] = {}
+                try:
+                    body = resp.json()
+                    if isinstance(body, dict):
+                        err_code = str(body.get("error_code") or err_code)
+                        err_msg = str(body.get("message") or body.get("detail") or err_msg)
+                        details = dict(body.get("details") or {})
+                        remote_src = body.get("source_location") or details.get("source_location")
+                        remote_loc = SourceLocation.from_dict(remote_src) or parse_source_location_tag(err_msg)
+                        if remote_loc is not None:
+                            details["source_location"] = remote_loc.to_dict()
+                            details["source_location_remote"] = True
+                            err_msg = append_source_location(err_msg, remote_loc)
+                except Exception:
+                    pass
+                if resp.status_code in (502, 503, 504):
+                    raise ServiceUnavailableError(
                         err_msg,
                         service=self.service_name,
                         status_code=resp.status_code,
                         error_code=err_code,
                         details=details,
                     )
+                raise ServiceApiError(
+                    err_msg,
+                    service=self.service_name,
+                    status_code=resp.status_code,
+                    error_code=err_code,
+                    details=details,
+                )
 
-                if not resp.content:
-                    return {}
-                try:
-                    parsed = resp.json()
-                    return parsed if isinstance(parsed, dict) else {"data": parsed}
-                except Exception as exc:
-                    raise ServiceApiError(
-                        f"Risposta non JSON da '{self.service_name}': {exc}",
-                        service=self.service_name,
-                        status_code=resp.status_code,
-                        error_code="INVALID_JSON",
-                    ) from exc
+            if not resp.content:
+                return {}
+            try:
+                parsed = resp.json()
+                return parsed if isinstance(parsed, dict) else {"data": parsed}
+            except Exception as exc:
+                raise ServiceApiError(
+                    f"Risposta non JSON da '{self.service_name}': {exc}",
+                    service=self.service_name,
+                    status_code=resp.status_code,
+                    error_code="INVALID_JSON",
+                ) from exc
 
         raise ServiceUnavailableError(
             f"Servizio '{self.service_name}' non raggiungibile: {last_exc}",
@@ -474,7 +474,8 @@ class ServiceHttpClient:
 
         upper_method = method.strip().upper()
         attempts = 1 + (self.max_retries if upper_method in ("GET", "HEAD", "OPTIONS") else 0)
-        client = self._get_pooled_client(timeout_override=timeout)
+        client = self._get_pooled_client()
+        eff_timeout = float(timeout) if timeout is not None else self.timeout
         last_exc: Optional[Exception] = None
         for attempt in range(attempts):
             try:
@@ -483,6 +484,7 @@ class ServiceHttpClient:
                     path,
                     params=params,
                     headers=req_headers,
+                    timeout=eff_timeout,
                 )
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
                 last_exc = exc

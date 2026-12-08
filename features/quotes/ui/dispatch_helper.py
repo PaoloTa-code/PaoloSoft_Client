@@ -7,8 +7,7 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 
 
 def html_to_plain_clipboard_text(html_text: str) -> str:
@@ -42,7 +41,7 @@ def html_to_plain_clipboard_text(html_text: str) -> str:
 
 def record_document_dispatch_safely(
     parent: QWidget,
-    session_factory: Callable[[], Any],
+    session_factory: Optional[Callable[[], Any]],
     doc_id: Optional[int],
     *,
     channel: str,
@@ -52,66 +51,35 @@ def record_document_dispatch_safely(
     error_title: str = "Warning",
     error_prefix: str = "Could not record dispatch: ",
 ) -> bool:
-    """Salva in modo persistente documento invio in sicurezza (`record_document_dispatch_safely`) (del modulo Preventivi e Conferme).
+    """Registra sul Server l'avvenuto invio del documento gestendo eventuali errori UI (`record_document_dispatch_safely`).
 
     Args:
-        parent (QWidget): Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
-        session_factory (Callable[[], Any]): Funzione callable o callback per sessione factory (`session_factory`).
-        doc_id (Optional[int]): Identificativo univoco relativo a documento (`doc_id`).
-        channel (str): Canale di invio o distribuzione utilizzato (es. `'email'`, `'whatsapp'`, `'both'`).
-        updated_email (Optional[str]): Parametro relativo a aggiornato email (`updated_email`).
-        updated_phone (Optional[str]): Parametro relativo a aggiornato telefono (`updated_phone`).
-        on_success (Optional[Callable[[], None]]): Parametro relativo a su success (`on_success`).
-        error_title (str): Stringa o testo per errore titolo (`error_title`).
-        error_prefix (str): Parametro relativo a errore prefisso (`error_prefix`).
+        parent (QWidget): Widget genitore PyQt6 per eventuali avvisi.
+        session_factory (Optional[Callable[[], Any]]): Parametro ignorato nel Thin Client HTTP.
+        doc_id (Optional[int]): Identificativo univoco del documento inviato.
+        channel (str): Canale di invio utilizzato (es. `'email'`, `'whatsapp'`).
+        updated_email (Optional[str]): Eventuale indirizzo email aggiornato dell'ospite.
+        updated_phone (Optional[str]): Eventuale recapito telefonico aggiornato dell'ospite.
+        on_success (Optional[Callable[[], None]]): Callback eseguito in caso di successo.
+        error_title (str): Titolo del dialogo di avviso in caso di errore.
+        error_prefix (str): Prefisso testuale per il messaggio di errore.
 
     Returns:
-        bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+        bool: `True` se la registrazione è andata a buon fine, `False` altrimenti.
     """
-    if session_factory is None or is_http_thin_client():
-        if not doc_id:
-            return True
-        sdk = PaoloSoftApiClient.from_active_config()
-        try:
-            contact = updated_email or updated_phone
-            sdk.core.patch_quote_status(
-                int(doc_id),
-                dispatch_channel=channel,
-                recipient_contact=contact,
-            )
-            if on_success is not None:
-                on_success()
-            return True
-        except Exception as exc:
-            QMessageBox.warning(parent, error_title, f"{error_prefix}{exc}")
-            return False
-        finally:
-            sdk.close()
-
-    from features.quotes.persistence.repository import (
-        SQLAlchemyConfigurationRepository,
-        SQLAlchemyDocumentRepository,
-    )
-    from features.quotes.service import DocumentApplicationService
-
-    write_session = session_factory()
+    _ = session_factory
+    if not doc_id:
+        return True
     try:
-        repo = SQLAlchemyDocumentRepository(write_session)
-        config = SQLAlchemyConfigurationRepository(write_session)
-        app_service = DocumentApplicationService(repo, config)
-        app_service.record_document_dispatch(
-            doc_id,
-            channel=channel,
-            updated_email=updated_email,
-            updated_phone=updated_phone,
+        contact = updated_email or updated_phone
+        get_shared_api_client().core.patch_quote_status(
+            int(doc_id),
+            dispatch_channel=channel,
+            recipient_contact=contact,
         )
-        write_session.commit()
         if on_success is not None:
             on_success()
         return True
     except Exception as exc:
-        write_session.rollback()
         QMessageBox.warning(parent, error_title, f"{error_prefix}{exc}")
         return False
-    finally:
-        write_session.close()

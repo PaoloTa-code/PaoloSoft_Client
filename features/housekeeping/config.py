@@ -1,12 +1,9 @@
 """Modulo `features/housekeeping/config.py` dedicato a configurazione (del modulo Situazione Governante)."""
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
-from core.config import load_config, save_config
-
-if TYPE_CHECKING:
-    from core.db.feature_settings import FeatureConfigBridge
+from api_sdk.client import get_shared_api_client
 
 HOUSEKEEPING_CONFIG_SECTION = "housekeeping"
 _SENTINEL = object()
@@ -32,73 +29,26 @@ DEFAULT_HOUSEKEEPING_WHATSAPP_TEMPLATE = (
 )
 
 
-def _get_bridge() -> "FeatureConfigBridge":
-    """Recupera e restituisce ponte di sincronizzazione (`_get_bridge`) (del modulo Situazione Governante).
+def _read_section() -> dict[str, Any]:
+    """Recupera la configurazione della Situazione Governante tramite le API REST del Server (`_read_section`).
 
     Returns:
-        FeatureConfigBridge: Istanza di `FeatureConfigBridge` risultante dall'esecuzione.
-    """
-    from core.db.feature_settings import FeatureConfigBridge
-
-    return FeatureConfigBridge(
-        HOUSEKEEPING_CONFIG_SECTION,
-        nested_in_config_json=True,
-        load_cfg_fn=lambda: load_config(),
-        save_cfg_fn=lambda data: save_config(data),
-    )
-
-
-def _is_remote_client_mode() -> bool:
-    """Verifica in sicurezza se l'app è in modalità Thin Client HTTP (`_is_remote_client_mode`).
-
-    Returns:
-        bool: `True` se `api_sdk` indica Thin Client HTTP, `False` sul Server headless.
+        dict[str, Any]: Dizionario delle impostazioni Situazione Governante.
     """
     try:
-        from api_sdk.client_config import is_http_thin_client
-
-        return bool(is_http_thin_client())
-    except ImportError:
-        return False
-
-
-def _read_section() -> dict[str, Any]:
-    """Recupera e restituisce sezione documento (`_read_section`) (del modulo Situazione Governante).
-
-    Returns:
-        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
-    """
-    if _is_remote_client_mode():
-        try:
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                res = sdk.core.get_housekeeping_settings()
-                return dict((res or {}).get("settings") or res or {})
-            finally:
-                sdk.close()
-        except Exception:
-            return {}
-    return _get_bridge().read_namespace()
+        res = get_shared_api_client().core.get_housekeeping_settings()
+        return dict((res or {}).get("settings") or res or {})
+    except Exception:
+        return {}
 
 
 def _write_section_batch(values: dict[str, Any]) -> None:
-    """Salva in modo persistente sezione documento lotto (`_write_section_batch`) (del modulo Situazione Governante).
+    """Salva la configurazione della Situazione Governante tramite le API REST del Server (`_write_section_batch`).
 
     Args:
-        values (dict[str, Any]): Parametro relativo a valori (`values`).
+        values (dict[str, Any]): Parametri da persistere sul Server.
     """
-    if _is_remote_client_mode():
-        from api_sdk.client import PaoloSoftApiClient
-
-        sdk = PaoloSoftApiClient.from_active_config()
-        try:
-            sdk.core.update_housekeeping_settings(dict(values or {}))
-        finally:
-            sdk.close()
-        return
-    _get_bridge().write_batch(values)
+    get_shared_api_client().core.update_housekeeping_settings(dict(values or {}))
 
 
 def load_housekeeping_settings() -> dict[str, Any]:

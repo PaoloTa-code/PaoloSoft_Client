@@ -35,12 +35,10 @@ if (-not $DataDir -or -not $DataDir.Trim()) {
 if (-not $Branch -or -not $Branch.Trim()) {
     try {
         $detected = (& git -c safe.directory=* -C $AppDir rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
-        if ($detected -and $detected -ne "HEAD" -and $detected -ne "cleaning") { $Branch = $detected } else { $Branch = "main" }
+        if ($detected -and $detected -ne "HEAD") { $Branch = $detected } else { $Branch = "main" }
     } catch {
         $Branch = "main"
     }
-} elseif ($Branch.Trim() -eq "cleaning") {
-    $Branch = "main"
 }
 
 $LogsDir = Join-Path $DataDir "logs"
@@ -78,6 +76,41 @@ function Sync-RootClientLaunchers {
                 Write-ClientLog "Aggiornato launcher root '$batName' da deploy\client."
             }
         }
+    }
+}
+
+function Sync-DesktopShortcutIcons {
+    param([string]$CodeRoot)
+    $icoPath = Join-Path $CodeRoot "assets\icon.ico"
+    if (-not (Test-Path $icoPath)) {
+        return
+    }
+    $desktopRoot = if (Test-Path (Join-Path $env:USERPROFILE "Desktop")) {
+        Join-Path $env:USERPROFILE "Desktop"
+    } else {
+        [Environment]::GetFolderPath("Desktop")
+    }
+    if (-not $desktopRoot -or -not (Test-Path $desktopRoot)) {
+        return
+    }
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $normRoot = [System.IO.Path]::GetFullPath($CodeRoot).TrimEnd('\').ToLowerInvariant()
+        $desiredLoc = "$icoPath,0"
+        Get-ChildItem -Path $desktopRoot -Filter "PaoloSoft Client*.lnk" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            $sc = $wsh.CreateShortcut($_.FullName)
+            $target = if ($sc.TargetPath) { $sc.TargetPath.ToLowerInvariant() } else { "" }
+            $workDir = if ($sc.WorkingDirectory) { $sc.WorkingDirectory.TrimEnd('\').ToLowerInvariant() } else { "" }
+            if (($target -like "$normRoot*") -or ($workDir -eq $normRoot)) {
+                if ($sc.IconLocation -ne $desiredLoc) {
+                    $sc.IconLocation = $desiredLoc
+                    $sc.Save()
+                    Write-ClientLog "Aggiornata icona collegamento Desktop '$($_.Name)'."
+                }
+            }
+        }
+    } catch {
+        Write-ClientLog "Avviso aggiornamento icona collegamenti Desktop: $($_.Exception.Message)" "WARN"
     }
 }
 
@@ -174,6 +207,7 @@ if (-not $SkipPull -and (Test-Path (Join-Path $AppDir ".git")) -and (Get-Command
 }
 
 Sync-RootClientLaunchers -CodeRoot $AppDir
+Sync-DesktopShortcutIcons -CodeRoot $AppDir
 
 $ReqPath = Join-Path $AppDir "requirements-client.txt"
 if (-not (Test-Path $ReqPath)) {

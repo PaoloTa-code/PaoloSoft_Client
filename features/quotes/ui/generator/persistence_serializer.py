@@ -6,7 +6,6 @@ from datetime import date, time
 from types import SimpleNamespace
 from typing import Any, Optional
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.enums import PricingLogic
 
@@ -36,34 +35,17 @@ class LoadedDocumentSnapshots:
     has_validity_section: bool = False
 
 
-def extract_language_options(session: Any) -> tuple[list[str], str]:
-    """Analizza ed estrae lingua opzioni (`extract_language_options`) (del modulo Preventivi e Conferme).
+def extract_language_options(session: Any = None) -> tuple[list[str], str]:
+    """Analizza ed estrae lingua opzioni dalla cache HTTP (`extract_language_options`).
 
     Args:
-        session (Any): Sessione SQLAlchemy attiva oppure `None` su Thin Client HTTP.
+        session (Any): Parametro ignorato nel Thin Client HTTP (mantenuto per firma compatibile).
 
     Returns:
-        tuple[list[str], str]: Collezione degli elementi estratti o elaborati.
+        tuple[list[str], str]: Lista codici lingua e codice lingua predefinito.
     """
-    if session is None or is_http_thin_client():
-        langs = CatalogHttpCache.get_languages()
-        codes = [lang.code.strip().upper() for lang in langs if lang.code] if langs else ["IT", "EN"]
-        default_code = next(
-            (lang.code.strip().upper() for lang in langs if lang.is_default and lang.code),
-            codes[0] if codes else "IT",
-        )
-        return codes, default_code
-
-    from core.db.models import SupportedLanguage
-
-    langs = (
-        session.query(SupportedLanguage)
-        .order_by(
-            SupportedLanguage.sort_order.asc(),
-            SupportedLanguage.id.asc(),
-        )
-        .all()
-    )
+    _ = session
+    langs = CatalogHttpCache.get_languages()
     codes = [lang.code.strip().upper() for lang in langs if lang.code] if langs else ["IT", "EN"]
     default_code = next(
         (lang.code.strip().upper() for lang in langs if lang.is_default and lang.code),
@@ -224,24 +206,10 @@ def extract_loaded_document_snapshots(
         "conditions": doc.snapshot_rate_plan_conditions,
     }
 
-    if session is None or is_http_thin_client():
-        has_validity_section = any(
-            getattr(ds, "snapshot_internal_name", None) == "Scadenza Offerta"
-            for ds in doc.sections
-        )
-    else:
-        from features.quotes.persistence.models import TemplateSection
-
-        exp_sec = (
-            session.query(TemplateSection)
-            .filter_by(internal_name="Scadenza Offerta")
-            .first()
-        )
-        has_validity_section = any(
-            (exp_sec and ds.section_id == exp_sec.id)
-            or getattr(ds, "snapshot_internal_name", None) == "Scadenza Offerta"
-            for ds in doc.sections
-        )
+    has_validity_section = any(
+        getattr(ds, "snapshot_internal_name", None) == "Scadenza Offerta"
+        for ds in doc.sections
+    )
 
     return LoadedDocumentSnapshots(
         supp_snapshots=supp_snapshots,
@@ -256,56 +224,29 @@ def extract_loaded_document_snapshots(
 
 
 def fetch_catalog_bundle(session: Any, mode: Any) -> dict[str, Any]:
-    """Recupera e restituisce catalogo pacchetto (`fetch_catalog_bundle`) (del modulo Preventivi e Conferme).
+    """Recupera e restituisce il pacchetto cataloghi tramite la cache HTTP (`fetch_catalog_bundle`).
 
     Args:
-        session (Any): Sessione SQLAlchemy attiva oppure `None` su Thin Client HTTP.
+        session (Any): Parametro ignorato nel Thin Client HTTP (mantenuto per compatibilità).
         mode (Any): Modalità operativa selezionata (es. Individuale, Gruppo, Meeting).
 
     Returns:
-        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
+        dict[str, Any]: Dizionario strutturato con i cataloghi remoti.
     """
-    if session is None or is_http_thin_client():
-        CatalogHttpCache.load_all(force_refresh=True)
-        settings = CatalogHttpCache.get_system_settings()
-        sections = sorted(
-            CatalogHttpCache.get_items("template_sections"),
-            key=lambda x: (int(x.sort_order or 0), int(x.id or 0)),
-        )
-        return {
-            "rate_plans": CatalogHttpCache.get_items("rate_plans"),
-            "payment_methods": CatalogHttpCache.get_items("payment_methods"),
-            "settings": settings,
-            "default_payment_method_id": mode.get_default_payment_method_id(settings),
-            "max_supplement_quantity": getattr(settings, "max_supplement_quantity", None) or 20,
-            "supplements": CatalogHttpCache.get_items("supplements"),
-            "sections": sections,
-        }
-
-    from core.db.models import SystemSettings
-    from features.quotes.persistence.models import (
-        PaymentMethod,
-        RatePlan,
-        Supplement,
-        TemplateSection,
-    )
-
-    rate_plans = session.query(RatePlan).all()
-    payment_methods = session.query(PaymentMethod).all()
-    settings = session.query(SystemSettings).first()
-    supplements = session.query(Supplement).all()
-    sections = (
-        session.query(TemplateSection)
-        .order_by(TemplateSection.sort_order.asc(), TemplateSection.id.asc())
-        .all()
+    _ = session
+    CatalogHttpCache.load_all(force_refresh=True)
+    settings = CatalogHttpCache.get_system_settings()
+    sections = sorted(
+        CatalogHttpCache.get_items("template_sections"),
+        key=lambda x: (int(x.sort_order or 0), int(x.id or 0)),
     )
     return {
-        "rate_plans": rate_plans,
-        "payment_methods": payment_methods,
+        "rate_plans": CatalogHttpCache.get_items("rate_plans"),
+        "payment_methods": CatalogHttpCache.get_items("payment_methods"),
         "settings": settings,
         "default_payment_method_id": mode.get_default_payment_method_id(settings),
         "max_supplement_quantity": getattr(settings, "max_supplement_quantity", None) or 20,
-        "supplements": supplements,
+        "supplements": CatalogHttpCache.get_items("supplements"),
         "sections": sections,
     }
 

@@ -1,6 +1,6 @@
 """Modulo `ui/shell/main_window.py` dedicato a principale finestra (della shell principale PyQt6)."""
 from PyQt6.QtCore import QEvent, QSize, Qt
-from PyQt6.QtGui import QCloseEvent, QIcon
+from PyQt6.QtGui import QCloseEvent, QIcon, QShowEvent
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -17,6 +17,7 @@ from core.paths import resource_path
 from features.quotes.ui.dashboard_tab import DashboardTab
 from features.quotes.ui.generator import GeneratorTab
 from ui.settings import SettingsTab
+from ui.shell.app_icon import apply_window_app_icon
 from ui.shell.home_registry import HomeTileSpec
 from ui.shell.home_tab import HomeTab
 from ui.shell.menu_bar import MenuBarController
@@ -57,7 +58,7 @@ class MainWindow(QMainWindow):
         """Inizializza una nuova istanza di `MainWindow` configurando lo stato interno e le dipendenze."""
         super().__init__()
         self.setWindowTitle(self._build_window_title())
-        self.setWindowIcon(QIcon(resource_path("assets/icon.jpg")))
+        apply_window_app_icon(self)
         self.resize(1200, 800)
 
         central_container = QWidget()
@@ -228,10 +229,8 @@ class MainWindow(QMainWindow):
         base = self.tr("PaoloSoft - Hotel Quotation & Confirmation System v6.0")
         try:
             from urllib.parse import urlparse
-            from api_sdk.client_config import get_active_server_profile, is_http_thin_client
+            from api_sdk.client_config import get_active_server_profile
 
-            if not is_http_thin_client():
-                return base
             profile = get_active_server_profile()
             prof_name = (getattr(profile, "name", "") or "").strip()
             srv_url = (getattr(profile, "server_url", "") or "").strip()
@@ -325,16 +324,20 @@ class MainWindow(QMainWindow):
 
     def open_server_connection_dialog(self) -> None:
         """Apre il dialogo di configurazione Server LAN e profili `.psconnect` (`open_server_connection_dialog`)."""
+        from api_sdk.client import reset_shared_api_client
         from api_sdk.remote_catalogs import CatalogHttpCache
+        from microservices.common.http_client import close_all_active_http_clients
         from ui.shell.server_connection_dialog import ServerConnectionDialog
         from ui.shell.status_monitor import reset_remote_session_identity
 
         dlg = ServerConnectionDialog(parent=self)
         if dlg.exec() == ServerConnectionDialog.DialogCode.Accepted:
             CatalogHttpCache.invalidate()
+            reset_shared_api_client()
+            close_all_active_http_clients()
             reset_remote_session_identity()
-            if hasattr(self, "status_monitor") and self.status_monitor is not None:
-                self.status_monitor.refresh_async()
+            if getattr(self, "_status_monitor", None) is not None:
+                self._status_monitor.refresh_async()
             if hasattr(self, "dashboard_tab") and self.dashboard_tab is not None:
                 try:
                     self.dashboard_tab.load_data()
@@ -427,6 +430,15 @@ class MainWindow(QMainWindow):
             if tab is not None and hasattr(tab, "retranslate_ui"):
                 tab.retranslate_ui()
 
+    def showEvent(self, event: QShowEvent) -> None:
+        """Applica l'icona nativa Win32 alla prima visualizzazione della finestra principale (`showEvent`).
+
+        Args:
+            event (QShowEvent): Evento PyQt6 di visualizzazione finestra.
+        """
+        super().showEvent(event)
+        apply_window_app_icon(self)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Gestisce l'evento di chiusura della finestra PyQt6 di `MainWindow` arrestando eventuali task attivi.
 
@@ -454,5 +466,11 @@ class MainWindow(QMainWindow):
         self._expiration_coordinator.stop()
         if hasattr(self, "settings_tab") and hasattr(self.settings_tab, "shutdown"):
             self.settings_tab.shutdown()
+        try:
+            from features.quotes.ui.generator.tab import FormWheelScrollFilter
+
+            FormWheelScrollFilter.cleanup_all()
+        except Exception:
+            pass
         self._status_monitor.shutdown()
         super().closeEvent(event)

@@ -5,17 +5,11 @@ import importlib
 from typing import Any
 
 _EXPORTS: dict[str, tuple[str, str]] = {
-    "create_service_app": ("microservices.common.app_factory", "create_service_app"),
     "ServiceApiError": ("microservices.common.http_client", "ServiceApiError"),
     "ServiceClientError": ("microservices.common.http_client", "ServiceClientError"),
     "ServiceHttpClient": ("microservices.common.http_client", "ServiceHttpClient"),
     "ServiceUnavailableError": ("microservices.common.http_client", "ServiceUnavailableError"),
-    "bootstrap_headless_service_runtime": ("microservices.common.runtime", "bootstrap_headless_service_runtime"),
-    "configure_service_logging": ("microservices.common.runtime", "configure_service_logging"),
-    "is_interactive_desktop_session": ("microservices.common.runtime", "is_interactive_desktop_session"),
-    "ActionResult": ("microservices.common.schemas", "ActionResult"),
-    "ErrorResponse": ("microservices.common.schemas", "ErrorResponse"),
-    "HealthResponse": ("microservices.common.schemas", "HealthResponse"),
+    "close_all_active_http_clients": ("microservices.common.http_client", "close_all_active_http_clients"),
 }
 
 

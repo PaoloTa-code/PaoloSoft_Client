@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QFrame,
 )
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 from features.quotes.domain.scraping import ScrapedAvailabilityResult, ScrapedRoomOffer
@@ -333,30 +332,16 @@ class WebAvailabilityDialog(QDialog):
 
         self._rate_plan_names_map: dict[int, str] = {}
         ui_lang = get_ui_lang_code()
-        if is_http_thin_client():
-            db_rate_plans = sorted(
-                CatalogHttpCache.get_items("rate_plans"),
-                key=lambda x: int(x.id or 0),
-            )
-            for rp in db_rate_plans:
-                if rp.id is None:
-                    continue
-                rp_title = rp.get_localized("name", ui_lang)
-                self._rate_plan_names_map[rp.id] = rp_title
-                self.mapped_plan_combo.addItem(rp_title, rp.id)
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import RatePlan
-
-            session = get_session()
-            try:
-                db_rate_plans = session.query(RatePlan).order_by(RatePlan.id.asc()).all()
-                for rp in db_rate_plans:
-                    rp_title = rp.get_localized("name", ui_lang)
-                    self._rate_plan_names_map[rp.id] = rp_title
-                    self.mapped_plan_combo.addItem(rp_title, rp.id)
-            finally:
-                session.close()
+        db_rate_plans = sorted(
+            CatalogHttpCache.get_items("rate_plans"),
+            key=lambda x: int(x.id or 0),
+        )
+        for rp in db_rate_plans:
+            if rp.id is None:
+                continue
+            rp_title = rp.get_localized("name", ui_lang)
+            self._rate_plan_names_map[rp.id] = rp_title
+            self.mapped_plan_combo.addItem(rp_title, rp.id)
 
         map_layout.addWidget(self.mapped_plan_combo)
 

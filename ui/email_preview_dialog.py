@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.paths import resource_path
+from ui.web_view_utils import create_sandboxed_html_view
 
 
 class EmailPreviewDialog(QDialog):
@@ -109,31 +110,12 @@ class EmailPreviewDialog(QDialog):
         layout.addLayout(btn_layout)
 
     def _create_web_view(self) -> QWidget:
-        """Costruisce e restituisce web vista (`_create_web_view`) di `EmailPreviewDialog`.
+        """Costruisce e restituisce il widget di anteprima HTML isolato (`_create_web_view`) di `EmailPreviewDialog`.
 
         Returns:
             QWidget: Istanza di `QWidget` risultante dall'esecuzione.
         """
-        if self._use_lightweight_preview:
-            view = QTextEdit()
-            view.setReadOnly(True)
-            return view
-        try:
-            from PyQt6.QtWebEngineCore import QWebEngineSettings
-            from PyQt6.QtWebEngineWidgets import QWebEngineView
-
-            view = QWebEngineView()
-            settings = view.settings()
-            if settings is not None:
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
-            return view
-        except Exception:
-            view = QTextEdit()
-            view.setReadOnly(True)
-            return view
+        return create_sandboxed_html_view(lightweight=self._use_lightweight_preview)
 
     def _on_tab_switched(self, index: int) -> None:
         """Gestisce l'evento o il callback relativo a scheda UI switched (`_on_tab_switched`) di `EmailPreviewDialog`.

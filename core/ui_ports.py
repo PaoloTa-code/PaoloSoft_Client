@@ -30,6 +30,9 @@ class _UiPortsRegistry:
     last_messaging_signature_id_getter: Optional[Callable[[], Optional[int]]] = None
     payment_link_dialog_factory: Optional[Callable[..., Any]] = None
     teya_auth_dialog_factory: Optional[Callable[..., Any]] = None
+    button_style_applier: Optional[Callable[..., Any]] = None
+    clipboard_plain_text_extractor: Optional[Callable[..., str]] = None
+    clipboard_paste_installer: Optional[Callable[..., Any]] = None
 
 
 _REGISTRY = _UiPortsRegistry()
@@ -46,6 +49,9 @@ def register_ui_ports(
     last_messaging_signature_id_getter: Optional[Callable[[], Optional[int]]] = None,
     payment_link_dialog_factory: Optional[Callable[..., Any]] = None,
     teya_auth_dialog_factory: Optional[Callable[..., Any]] = None,
+    button_style_applier: Optional[Callable[..., Any]] = None,
+    clipboard_plain_text_extractor: Optional[Callable[..., str]] = None,
+    clipboard_paste_installer: Optional[Callable[..., Any]] = None,
 ) -> None:
     """Avvia, configura o prepara interfaccia utente (UI) porte applicative (`register_ui_ports`) (del nucleo infrastrutturale di PaoloSoft).
 
@@ -78,6 +84,12 @@ def register_ui_ports(
         _REGISTRY.payment_link_dialog_factory = payment_link_dialog_factory
     if teya_auth_dialog_factory is not None:
         _REGISTRY.teya_auth_dialog_factory = teya_auth_dialog_factory
+    if button_style_applier is not None:
+        _REGISTRY.button_style_applier = button_style_applier
+    if clipboard_plain_text_extractor is not None:
+        _REGISTRY.clipboard_plain_text_extractor = clipboard_plain_text_extractor
+    if clipboard_paste_installer is not None:
+        _REGISTRY.clipboard_paste_installer = clipboard_paste_installer
 
 
 def _require(fn: Optional[Callable[..., Any]], port_name: str) -> Callable[..., Any]:
@@ -115,22 +127,26 @@ def create_background_task(task_fn: Callable[..., Any], *args: Any, **kwargs: An
     return factory(task_fn, *args, **kwargs)
 
 
-def stop_background_task(worker: Any, timeout_ms: int = 2500) -> Any:
-    """Chiude, arresta o rilascia in background task asincrono / schedulato (`stop_background_task`) (del nucleo infrastrutturale di PaoloSoft).
+def stop_background_task(worker: Any, timeout_ms: int = 2500, *, block: bool = False) -> Any:
+    """Chiude, arresta o rilascia un task in background tramite il port registrato (`stop_background_task`).
 
     Args:
-        worker (Any): Parametro relativo a thread worker (`worker`).
-        timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
+        worker (Any): Thread worker da arrestare.
+        timeout_ms (int): Tempo massimo di attesa espresso in millisecondi (usato solo con `block=True`).
+        block (bool): Se `True`, attende in modo sincrono la terminazione del thread.
 
     Returns:
-        Istanza di `Any` risultante dall'esecuzione.
+        Any: Risultato restituito dall'adattatore di arresto registrato.
     """
     if worker is None:
         return None
     stopper = _REGISTRY.stop_background_task_factory
     if stopper is None:
         return None
-    return stopper(worker, timeout_ms=timeout_ms)
+    try:
+        return stopper(worker, timeout_ms=timeout_ms, block=block)
+    except TypeError:
+        return stopper(worker, timeout_ms=timeout_ms)
 
 
 def create_task_manager(owner: Any = None) -> Any:
@@ -229,6 +245,54 @@ def create_teya_auth_dialog(*args: Any, **kwargs: Any) -> Any:
     """
     factory = _require(_REGISTRY.teya_auth_dialog_factory, "teya_auth_dialog_factory")
     return factory(*args, **kwargs)
+
+
+def apply_button_style(*args: Any, **kwargs: Any) -> Any:
+    """Applica lo stile standard di pulsante tramite port UI senza import diretto di `ui.*` (`apply_button_style`).
+
+    Args:
+        *args (Any): Argomenti posizionali inoltrati all'adattatore di stile pulsanti.
+        **kwargs (Any): Argomenti nominali inoltrati all'adattatore di stile pulsanti.
+
+    Returns:
+        Any: Valore restituito dall'adattatore se registrato, altrimenti `None`.
+    """
+    applier = _REGISTRY.button_style_applier
+    if applier is None:
+        return None
+    return applier(*args, **kwargs)
+
+
+def extract_clipboard_plain_text(*args: Any, **kwargs: Any) -> str:
+    """Estrae testo semplice dagli appunti tramite port UI (`extract_clipboard_plain_text`).
+
+    Args:
+        *args (Any): Argomenti posizionali inoltrati all'adattatore clipboard.
+        **kwargs (Any): Argomenti nominali inoltrati all'adattatore clipboard.
+
+    Returns:
+        str: Testo estratto dagli appunti (o stringa vuota se non registrato).
+    """
+    extractor = _REGISTRY.clipboard_plain_text_extractor
+    if extractor is None:
+        return ""
+    return str(extractor(*args, **kwargs) or "")
+
+
+def install_global_clipboard_paste_support(*args: Any, **kwargs: Any) -> Any:
+    """Installa il supporto globale di incolla testo pulito tramite port UI (`install_global_clipboard_paste_support`).
+
+    Args:
+        *args (Any): Argomenti posizionali inoltrati all'adattatore clipboard.
+        **kwargs (Any): Argomenti nominali inoltrati all'adattatore clipboard.
+
+    Returns:
+        Any: Valore restituito dall'adattatore se registrato, altrimenti `None`.
+    """
+    installer = _REGISTRY.clipboard_paste_installer
+    if installer is None:
+        return None
+    return installer(*args, **kwargs)
 
 
 def open_settings_section(source_widget: Any, section: str | int) -> bool:

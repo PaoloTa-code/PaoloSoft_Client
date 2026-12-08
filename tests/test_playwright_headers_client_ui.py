@@ -303,8 +303,7 @@ def test_pms_settings_mixin_loads_saves_and_previews_headers(
     import ui.settings.pms_mixin as pms_mod
     import ui.settings.pms_subpages as pms_sub_mod
 
-    monkeypatch.setattr(pms_mod, "is_http_thin_client", lambda: True)
-    monkeypatch.setattr(pms_mod, "PaoloSoftApiClient", _FakeSdk)
+    monkeypatch.setattr(pms_mod, "get_shared_api_client", _FakeSdk.from_active_config)
     monkeypatch.setattr(pms_mod, "PmsServiceClient", _FakePmsClient)
     monkeypatch.setattr(pms_mod.CatalogHttpCache, "load_all", lambda **_k: ({}, _FakeSettingsDto()))
     monkeypatch.setattr(pms_mod.CatalogHttpCache, "get_system_settings", lambda **_k: _FakeSettingsDto())

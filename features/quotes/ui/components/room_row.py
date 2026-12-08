@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 from core.paths import resource_path
@@ -362,50 +361,24 @@ class RoomRowComponent(GeneratorRowComponent):
             catalog_snapshot (Optional[CatalogSnapshot]): Parametro relativo a catalogo snapshot (`catalog_snapshot`).
         """
         ui_lang = catalog_snapshot.ui_lang if catalog_snapshot is not None else get_ui_lang_code()
-        if catalog_snapshot is None and (session is None or is_http_thin_client()):
+        if catalog_snapshot is None:
             catalog_snapshot = CatalogSnapshot.load_remote(ui_lang=ui_lang)
         self.room_combo.clear()
         self.room_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Seleziona Camera --"))
-        if catalog_snapshot is not None:
-            rt_items = catalog_snapshot.room_types
-        else:
-            from features.quotes.persistence.models import RoomType
-
-            rt_items = [
-                (rt.id, rt.get_localized("name", ui_lang))
-                for rt in session.query(RoomType)
-                .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
-                .all()
-            ]
-        for rt_id, rt_label in rt_items:
+        for rt_id, rt_label in catalog_snapshot.room_types:
             self.room_combo.addItem(rt_label, rt_id)
         self.room_combo.setCurrentIndex(-1)
 
         self.rate_plan_combo.clear()
         self.rate_plan_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Piano Tariffario (Predefinito) --"))
         self.rate_plan_combo.addItem(QApplication.translate("RoomRowComponent", "-- Come da Documento --"), None)
-        if catalog_snapshot is not None:
-            rp_items = catalog_snapshot.rate_plans
-        else:
-            from features.quotes.persistence.models import RatePlan
-
-            rp_items = [
-                (rp.id, rp.get_localized("name", ui_lang))
-                for rp in session.query(RatePlan).order_by(RatePlan.id.asc()).all()
-            ]
-        for rp_id, rp_label in rp_items:
+        for rp_id, rp_label in catalog_snapshot.rate_plans:
             self.rate_plan_combo.addItem(rp_label, rp_id)
         self.rate_plan_combo.setCurrentIndex(0)
 
         self.board_combo.clear()
         self.board_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Seleziona Trattamento --"))
-        if catalog_snapshot is not None:
-            bb_items = catalog_snapshot.board_bases
-        else:
-            from features.quotes.persistence.models import BoardBasis
-
-            bb_items = [(bb.id, bb.get_localized("name", ui_lang)) for bb in session.query(BoardBasis).all()]
-        for bb_id, bb_label in bb_items:
+        for bb_id, bb_label in catalog_snapshot.board_bases:
             self.board_combo.addItem(bb_label, bb_id)
         self.board_combo.setCurrentIndex(-1)
 
@@ -418,30 +391,20 @@ class RoomRowComponent(GeneratorRowComponent):
         """Aggiorna e sincronizza catalogo (`refresh_catalog`) di `RoomRowComponent`.
 
         Args:
-            session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-            settings (Any): Oggetto o dizionario contenente le impostazioni di sistema (`SystemSettings`).
-            catalog_snapshot (Optional[CatalogSnapshot]): Parametro relativo a catalogo snapshot (`catalog_snapshot`).
+            session (Any): Parametro ignorato nel Thin Client HTTP.
+            settings (Any): Oggetto contenente le impostazioni di sistema (`SystemSettings`).
+            catalog_snapshot (Optional[CatalogSnapshot]): Snapshot cataloghi opzionale già caricato.
         """
+        _ = session
         ui_lang = catalog_snapshot.ui_lang if catalog_snapshot is not None else get_ui_lang_code()
-        if catalog_snapshot is None and (session is None or is_http_thin_client()):
+        if catalog_snapshot is None:
             catalog_snapshot = CatalogSnapshot.load_remote(ui_lang=ui_lang)
         curr_rt_id = self.room_combo.currentData()
         prev_b = self.room_combo.blockSignals(True)
         try:
             self.room_combo.clear()
             self.room_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Seleziona Camera --"))
-            if catalog_snapshot is not None:
-                rt_items = catalog_snapshot.room_types
-            else:
-                from features.quotes.persistence.models import RoomType
-
-                rt_items = [
-                    (rt.id, rt.get_localized("name", ui_lang))
-                    for rt in session.query(RoomType)
-                    .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
-                    .all()
-                ]
-            for rt_id, rt_label in rt_items:
+            for rt_id, rt_label in catalog_snapshot.room_types:
                 self.room_combo.addItem(rt_label, rt_id)
             if curr_rt_id is not None:
                 rt_idx = self.room_combo.findData(curr_rt_id)
@@ -460,16 +423,7 @@ class RoomRowComponent(GeneratorRowComponent):
             self.rate_plan_combo.clear()
             self.rate_plan_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Piano Tariffario (Predefinito) --"))
             self.rate_plan_combo.addItem(QApplication.translate("RoomRowComponent", "-- Come da Documento --"), None)
-            if catalog_snapshot is not None:
-                rp_items = catalog_snapshot.rate_plans
-            else:
-                from features.quotes.persistence.models import RatePlan
-
-                rp_items = [
-                    (rp.id, rp.get_localized("name", ui_lang))
-                    for rp in session.query(RatePlan).order_by(RatePlan.id.asc()).all()
-                ]
-            for rp_id, rp_label in rp_items:
+            for rp_id, rp_label in catalog_snapshot.rate_plans:
                 self.rate_plan_combo.addItem(rp_label, rp_id)
             if curr_rp_id is not None:
                 rp_idx = self.rate_plan_combo.findData(curr_rp_id)
@@ -487,13 +441,7 @@ class RoomRowComponent(GeneratorRowComponent):
         try:
             self.board_combo.clear()
             self.board_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Seleziona Trattamento --"))
-            if catalog_snapshot is not None:
-                bb_items = catalog_snapshot.board_bases
-            else:
-                from features.quotes.persistence.models import BoardBasis
-
-                bb_items = [(bb.id, bb.get_localized("name", ui_lang)) for bb in session.query(BoardBasis).all()]
-            for bb_id, bb_label in bb_items:
+            for bb_id, bb_label in catalog_snapshot.board_bases:
                 self.board_combo.addItem(bb_label, bb_id)
             if curr_bb_id is not None:
                 bb_idx = self.board_combo.findData(curr_bb_id)
@@ -505,22 +453,6 @@ class RoomRowComponent(GeneratorRowComponent):
                 self.board_combo.setCurrentIndex(-1)
         finally:
             self.board_combo.blockSignals(prev_b)
-
-    def sync_parent_dates(self, check_in: QDate, check_out: QDate) -> None:
-        """Aggiorna e sincronizza genitore date (`sync_parent_dates`) di `RoomRowComponent`.
-
-        Args:
-            check_in (QDate): Data di arrivo (check-in) prevista per il soggiorno.
-            check_out (QDate): Data di partenza (check-out) prevista per il soggiorno.
-        """
-        if not self.custom_dates_check.isChecked():
-            prev_cin = self.check_in_edit.blockSignals(True)
-            self.check_in_edit.setDate(check_in)
-            self.check_in_edit.blockSignals(prev_cin)
-
-            prev_cout = self.check_out_edit.blockSignals(True)
-            self.check_out_edit.setDate(check_out)
-            self.check_out_edit.blockSignals(prev_cout)
 
     def apply_workflow_mode(self, mode: WorkflowMode) -> None:
         """Esegue la procedura di flusso di lavoro modalità (`apply_workflow_mode`) di `RoomRowComponent`.
@@ -635,19 +567,8 @@ class RoomRowComponent(GeneratorRowComponent):
                     matched_bb_id = catalog_snapshot.board_name_to_id.get(target_name)
                     if matched_bb_id is not None:
                         bb_idx = self.board_combo.findData(matched_bb_id)
-                elif session is None or is_http_thin_client():
-                    for bb in CatalogHttpCache.get_items("board_bases"):
-                        if any(
-                            v.strip().lower() == target_name
-                            for v in bb.get_translations_map("name").values()
-                            if v
-                        ):
-                            bb_idx = self.board_combo.findData(bb.id)
-                            break
                 else:
-                    from features.quotes.persistence.models import BoardBasis
-
-                    for bb in session.query(BoardBasis).all():
+                    for bb in CatalogHttpCache.get_items("board_bases"):
                         if any(
                             v.strip().lower() == target_name
                             for v in bb.get_translations_map("name").values()
@@ -778,16 +699,10 @@ class RoomRowComponent(GeneratorRowComponent):
         room_id = self.room_combo.currentData()
         if not room_id:
             return None
-        use_remote = session is None or is_http_thin_client()
-        if use_remote:
-            rt = next(
-                (i for i in CatalogHttpCache.get_items("room_types") if i.id == room_id),
-                None,
-            )
-        else:
-            from features.quotes.persistence.models import BoardBasis, RatePlan, RoomType
-
-            rt = session.get(RoomType, room_id)
+        rt = next(
+            (i for i in CatalogHttpCache.get_items("room_types") if i.id == room_id),
+            None,
+        )
         if not rt:
             return None
 
@@ -817,13 +732,9 @@ class RoomRowComponent(GeneratorRowComponent):
             board_name = board_snap["name"]
             board_desc = board_snap.get("description") or ""
         elif board_id:
-            bb = (
-                next(
-                    (i for i in CatalogHttpCache.get_items("board_bases") if i.id == board_id),
-                    None,
-                )
-                if use_remote
-                else session.get(BoardBasis, board_id)
+            bb = next(
+                (i for i in CatalogHttpCache.get_items("board_bases") if i.id == board_id),
+                None,
             )
             if bb:
                 board_name = bb.get_localized("name", lang)
@@ -840,13 +751,9 @@ class RoomRowComponent(GeneratorRowComponent):
         rate_plan_name = ""
         rate_plan_conditions = ""
         if rate_plan_id:
-            rp = (
-                next(
-                    (i for i in CatalogHttpCache.get_items("rate_plans") if i.id == rate_plan_id),
-                    None,
-                )
-                if use_remote
-                else session.get(RatePlan, rate_plan_id)
+            rp = next(
+                (i for i in CatalogHttpCache.get_items("rate_plans") if i.id == rate_plan_id),
+                None,
             )
             if rp:
                 rp_snap = self.loaded_rate_plan_snapshot

@@ -62,18 +62,12 @@ class MetaCloudApiConfig:
 
 
 def load_meta_cloud_config() -> MetaCloudApiConfig:
-    """Carica la configurazione centralizzata del trasporto WhatsApp dal database Firebird (`load_meta_cloud_config`).
+    """Carica la configurazione del trasporto WhatsApp da variabili d'ambiente nel Thin Client (`load_meta_cloud_config`).
 
     Returns:
         MetaCloudApiConfig: Configurazione corrente con fallback ai valori sicuri predefiniti.
     """
-    try:
-        from core.db.feature_settings import FeatureSettingsStore
-
-        raw = FeatureSettingsStore.get_setting(META_SETTINGS_NAMESPACE, META_SETTINGS_KEY, default={})
-    except ImportError:
-        raw = {}
-    data = raw if isinstance(raw, dict) else {}
+    data: dict[str, Any] = {}
     mode = str(
         data.get("transport_mode")
         or os.environ.get("PAOLOSOFT_WHATSAPP_TRANSPORT")
@@ -143,10 +137,18 @@ def save_meta_cloud_config(
         ).strip(),
         "base_url": current.base_url,
     }
-    from core.db.feature_settings import FeatureSettingsStore
+    from core.service_ports import get_messaging_service_client
 
-    FeatureSettingsStore.set_setting(META_SETTINGS_NAMESPACE, META_SETTINGS_KEY, payload)
-    return load_meta_cloud_config()
+    get_messaging_service_client().save_whatsapp_config(
+        transport_mode=payload["transport_mode"],
+        phone_number_id=payload["phone_number_id"],
+        access_token=payload["access_token"],
+        business_account_id=payload["business_account_id"],
+        api_version=payload["api_version"],
+        default_template_name=payload["default_template_name"],
+        default_template_language=payload["default_template_language"],
+    )
+    return MetaCloudApiConfig(**payload)
 
 
 class MetaCloudApiTransport:

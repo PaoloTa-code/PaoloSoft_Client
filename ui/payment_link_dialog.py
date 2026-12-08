@@ -5,7 +5,7 @@ import html
 import webbrowser
 from dataclasses import replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import Any, Optional
 from urllib.parse import urlparse
 
 from PyQt6.QtCore import Qt, QTimer
@@ -26,9 +26,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from microservices.clients.payments_client import PaymentsServiceClient
 from core.paths import resource_path
+from core.progress_utils import compute_clamped_step_progress
 from ui.shell.async_runner import BackgroundTask, stop_background_task
 from services.contracts.payments import (
     PaymentLinkQuery,
@@ -41,22 +41,8 @@ from services.contracts.payments import (
     validate_payment_reference_for_teya,
 )
 
-if TYPE_CHECKING:
-    from services.teya.service import PaymentGatewayApplicationService
-
 TOTAL_GENERATE_STEPS = 6
 TOTAL_VERIFY_STEPS = 4
-
-
-def get_session():
-    """Restituisce una sessione SQLAlchemy locale per la modalità stand-alone/Server (`get_session`).
-
-    Returns:
-        Any: Sessione database SQLAlchemy aperta tramite `core.db.engine.get_session`.
-    """
-    from core.db.engine import get_session as _real_get_session
-
-    return _real_get_session()
 
 
 class PaymentLinkDialog(QDialog):
@@ -84,7 +70,7 @@ class PaymentLinkDialog(QDialog):
         mode: str = "generate",  # "generate" or "verify"
         query: Optional[PaymentLinkQuery] = None,
         status_query: Optional[PaymentStatusQuery] = None,
-        gateway_service: Optional[PaymentGatewayApplicationService] = None,
+        gateway_service: Optional[Any] = None,
         gateway_name: str = "Teya",
         initial_headless: bool = True,
         parent=None,
@@ -106,13 +92,6 @@ class PaymentLinkDialog(QDialog):
         self.status_query = status_query
         self._custom_gateway_service = gateway_service is not None
         self.gateway_service = gateway_service
-        if self.gateway_service is None and not is_http_thin_client():
-            try:
-                from services.teya.service import PaymentGatewayApplicationService
-
-                self.gateway_service = PaymentGatewayApplicationService()
-            except Exception:
-                self.gateway_service = None
         self._payments_client = PaymentsServiceClient()
         self.gateway_name = gateway_name
         self.initial_headless = initial_headless
@@ -565,7 +544,7 @@ class PaymentLinkDialog(QDialog):
             self.current_step_lbl.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 12px;")
 
             if not self._custom_gateway_service:
-                use_unattended = is_http_thin_client()
+                use_unattended = True
                 if not self._run_async:
                     res = self._payments_client.create_payment_link(
                         amount=active_query.amount,
@@ -609,28 +588,24 @@ class PaymentLinkDialog(QDialog):
                 worker.start()
                 return
 
-            session = get_session()
-            try:
-                if not self._run_async:
-                    res = self.gateway_service.generate_link_sync(
-                        session=session,
-                        amount=active_query.amount,
-                        reference_text=active_query.reference_text,
-                        expires_at=active_query.expires_at,
-                        quote_ref=active_query.quote_ref,
-                        guest_name=active_query.guest_name,
-                        customer_email=active_query.customer_email,
-                        customer_phone=active_query.customer_phone,
-                        headless=headless_mode,
-                        progress_cb=self._on_step_progress,
-                    )
-                    self._on_generation_finished(res)
-                    return
+            if not self._run_async:
+                res = self.gateway_service.generate_link_sync(
+                    session=None,
+                    amount=active_query.amount,
+                    reference_text=active_query.reference_text,
+                    expires_at=active_query.expires_at,
+                    quote_ref=active_query.quote_ref,
+                    guest_name=active_query.guest_name,
+                    customer_email=active_query.customer_email,
+                    customer_phone=active_query.customer_phone,
+                    headless=headless_mode,
+                    progress_cb=self._on_step_progress,
+                )
+                self._on_generation_finished(res)
+                return
 
-                gw = self.gateway_service.get_gateway(session=session, headless=headless_mode)
-                provider_name = gw.provider_name
-            finally:
-                session.close()
+            gw = self.gateway_service.get_gateway(session=None, headless=headless_mode)
+            provider_name = gw.provider_name
 
             def _run_generate(progress_cb=None):
                 """Esegue la procedura di generazione (`_run_generate`) di `PaymentLinkDialog`.
@@ -641,22 +616,18 @@ class PaymentLinkDialog(QDialog):
                 Returns:
                     Istanza di `Any` risultante dall'esecuzione.
                 """
-                worker_session = get_session()
-                try:
-                    return self.gateway_service.generate_link_sync(
-                        session=worker_session,
-                        amount=active_query.amount,
-                        reference_text=active_query.reference_text,
-                        expires_at=active_query.expires_at,
-                        quote_ref=active_query.quote_ref,
-                        guest_name=active_query.guest_name,
-                        customer_email=active_query.customer_email,
-                        customer_phone=active_query.customer_phone,
-                        headless=headless_mode,
-                        progress_cb=progress_cb,
-                    )
-                finally:
-                    worker_session.close()
+                return self.gateway_service.generate_link_sync(
+                    session=None,
+                    amount=active_query.amount,
+                    reference_text=active_query.reference_text,
+                    expires_at=active_query.expires_at,
+                    quote_ref=active_query.quote_ref,
+                    guest_name=active_query.guest_name,
+                    customer_email=active_query.customer_email,
+                    customer_phone=active_query.customer_phone,
+                    headless=headless_mode,
+                    progress_cb=progress_cb,
+                )
 
             worker = BackgroundTask(
                 _run_generate,
@@ -691,7 +662,7 @@ class PaymentLinkDialog(QDialog):
 
             if not self._custom_gateway_service:
                 sq = self.status_query
-                use_unattended = is_http_thin_client()
+                use_unattended = True
                 if not self._run_async:
                     res = self._payments_client.check_payment_status(
                         payment_url=sq.payment_url,
@@ -733,27 +704,23 @@ class PaymentLinkDialog(QDialog):
                 worker.start()
                 return
 
-            session = get_session()
-            try:
-                if not self._run_async:
-                    res = self.gateway_service.check_payment_status_sync(
-                        session=session,
-                        payment_url=self.status_query.payment_url,
-                        reference_text=self.status_query.reference_text,
-                        amount=self.status_query.amount,
-                        guest_name=self.status_query.guest_name,
-                        quote_ref=self.status_query.quote_ref,
-                        headless=headless_mode,
-                        progress_cb=self._on_step_progress,
-                    )
-                    self._on_verification_finished(res)
-                    return
+            if not self._run_async:
+                res = self.gateway_service.check_payment_status_sync(
+                    session=None,
+                    payment_url=self.status_query.payment_url,
+                    reference_text=self.status_query.reference_text,
+                    amount=self.status_query.amount,
+                    guest_name=self.status_query.guest_name,
+                    quote_ref=self.status_query.quote_ref,
+                    headless=headless_mode,
+                    progress_cb=self._on_step_progress,
+                )
+                self._on_verification_finished(res)
+                return
 
-                gw = self.gateway_service.get_gateway(session=session, headless=headless_mode)
-                provider_name = gw.provider_name
-                sq = self.status_query
-            finally:
-                session.close()
+            gw = self.gateway_service.get_gateway(session=None, headless=headless_mode)
+            provider_name = gw.provider_name
+            sq = self.status_query
 
             def _run_verify(progress_cb=None):
                 """Esegue la procedura di verifica (`_run_verify`) di `PaymentLinkDialog`.
@@ -764,20 +731,16 @@ class PaymentLinkDialog(QDialog):
                 Returns:
                     Istanza di `Any` risultante dall'esecuzione.
                 """
-                worker_session = get_session()
-                try:
-                    return self.gateway_service.check_payment_status_sync(
-                        session=worker_session,
-                        payment_url=sq.payment_url,
-                        reference_text=sq.reference_text,
-                        amount=sq.amount,
-                        guest_name=sq.guest_name,
-                        quote_ref=sq.quote_ref,
-                        headless=headless_mode,
-                        progress_cb=progress_cb,
-                    )
-                finally:
-                    worker_session.close()
+                return self.gateway_service.check_payment_status_sync(
+                    session=None,
+                    payment_url=sq.payment_url,
+                    reference_text=sq.reference_text,
+                    amount=sq.amount,
+                    guest_name=sq.guest_name,
+                    quote_ref=sq.quote_ref,
+                    headless=headless_mode,
+                    progress_cb=progress_cb,
+                )
 
             worker = BackgroundTask(
                 _run_verify,
@@ -806,14 +769,11 @@ class PaymentLinkDialog(QDialog):
             total (int): Numero totale di passi previsti per l'operazione.
             message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.
         """
-        if total > 0 and self.progress_bar.maximum() != total:
-            self.progress_bar.setMaximum(total)
-        clamped_step = max(0, min(step, self.progress_bar.maximum()))
-        display_val = (
-            min(clamped_step, max(1, self.progress_bar.maximum() - 1))
-            if clamped_step >= self.progress_bar.maximum()
-            else clamped_step
+        effective_max, display_val = compute_clamped_step_progress(
+            step, total, self.progress_bar.maximum()
         )
+        if self.progress_bar.maximum() != effective_max:
+            self.progress_bar.setMaximum(effective_max)
         self.progress_bar.setValue(display_val)
         self.current_step_lbl.setText(
             self.tr("⏳ Fase {step}/{total}: {msg}").format(

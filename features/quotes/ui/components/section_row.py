@@ -1,7 +1,7 @@
 """Modulo `features/quotes/ui/components/section_row.py` dedicato a sezione documento riga (del modulo Preventivi e Conferme)."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import Any, Callable, Optional
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -20,14 +20,10 @@ from PyQt6.QtGui import (
     QDropEvent,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.line_items import SectionLineItem
 from features.quotes.domain.value_objects import Language
 from features.quotes.ui.components.base import GeneratorRowComponent
-
-if TYPE_CHECKING:
-    from features.quotes.persistence.models import TemplateSection
 
 
 class _DragHandleLabel(QLabel):
@@ -281,7 +277,7 @@ class SectionRowComponent(GeneratorRowComponent):
 
     def __init__(
         self,
-        sec: TemplateSection,
+        sec: Any,
         is_checked: bool,
         on_change: Optional[Callable[..., None]],
         on_move: Callable[["SectionRowComponent", int], None],
@@ -290,7 +286,7 @@ class SectionRowComponent(GeneratorRowComponent):
         """Inizializza una nuova istanza di `SectionRowComponent` configurando lo stato interno e le dipendenze.
 
         Args:
-            sec (TemplateSection): Parametro relativo a secondi / sezione (`sec`).
+            sec (Any): DTO remoto della sezione template (`RemoteCatalogItemDto`).
             is_checked (bool): Flag booleano di controllo per verifica checked (`is_checked`).
             on_change (Optional[Callable[..., None]]): Callback invocato al cambio di stato della spunta.
             on_move (Callable[['SectionRowComponent', int], None]): Parametro relativo a su spostamento (`on_move`).
@@ -454,15 +450,10 @@ class SectionRowComponent(GeneratorRowComponent):
         """
         if not self.checkbox.isChecked():
             return None
-        if session is None or is_http_thin_client():
-            sec = next(
-                (s for s in CatalogHttpCache.get_items("template_sections") if s.id == self.sec_id),
-                None,
-            )
-        else:
-            from features.quotes.persistence.models import TemplateSection
-
-            sec = session.get(TemplateSection, self.sec_id)
+        sec = next(
+            (s for s in CatalogHttpCache.get_items("template_sections") if s.id == self.sec_id),
+            None,
+        )
         if not sec:
             return None
 

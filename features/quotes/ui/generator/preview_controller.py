@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.paths import resource_path
 from core.service_ports import get_document_service_client
@@ -31,7 +30,7 @@ from features.quotes.ui.generator.html_override_parser import (
     upsert_city_tax_in_html,
     upsert_section_in_html,
 )
-from ui.clipboard_utils import extract_clipboard_plain_text
+from core.ui_ports import extract_clipboard_plain_text
 
 
 class _LightweightPreviewPage:
@@ -370,33 +369,14 @@ class GeneratorPreviewMixin:
         Returns:
             Any: Istanza `TemplateSection` (ORM o DTO remoto) oppure `None`.
         """
-        if is_http_thin_client():
-            items = CatalogHttpCache.get_items("template_sections")
-            if sec_id:
-                found = next((s for s in items if s.id == sec_id), None)
-                if found is not None:
-                    return found
-            if internal_name:
-                return next((s for s in items if s.internal_name == internal_name), None)
-            return None
-
-        from core.db.engine import get_session
-        from features.quotes.persistence.models import TemplateSection
-
-        session = get_session()
-        try:
-            sec = session.get(TemplateSection, sec_id) if sec_id else None
-            if sec is None and internal_name:
-                sec = (
-                    session.query(TemplateSection)
-                    .filter_by(internal_name=internal_name)
-                    .first()
-                )
-            if sec is not None:
-                session.expunge(sec)
-            return sec
-        finally:
-            session.close()
+        items = CatalogHttpCache.get_items("template_sections")
+        if sec_id:
+            found = next((s for s in items if s.id == sec_id), None)
+            if found is not None:
+                return found
+        if internal_name:
+            return next((s for s in items if s.internal_name == internal_name), None)
+        return None
 
     def _load_all_catalog_sections_by_id(self) -> dict[int, Any]:
         """Carica tutte le `TemplateSection` del catalogo indicizzate per ID (`_load_all_catalog_sections_by_id`).
@@ -404,26 +384,11 @@ class GeneratorPreviewMixin:
         Returns:
             dict[int, Any]: Mappa `{section_id: TemplateSection}` utilizzabile fuori sessione.
         """
-        if is_http_thin_client():
-            return {
-                int(s.id): s
-                for s in CatalogHttpCache.get_items("template_sections")
-                if getattr(s, "id", None) is not None
-            }
-
-        from core.db.engine import get_session
-        from features.quotes.persistence.models import TemplateSection
-
-        session = get_session()
-        try:
-            secs = session.query(TemplateSection).all()
-            out: dict[int, Any] = {}
-            for s in secs:
-                session.expunge(s)
-                out[int(s.id)] = s
-            return out
-        finally:
-            session.close()
+        return {
+            int(s.id): s
+            for s in CatalogHttpCache.get_items("template_sections")
+            if getattr(s, "id", None) is not None
+        }
 
     def _get_ordered_catalog_section_ids(self) -> list[int]:
         """Restituisce l'ordine corrente degli ID sezione nel pannello sinistro seguito da `Scadenza Offerta` (`_get_ordered_catalog_section_ids`).
@@ -812,35 +777,12 @@ class GeneratorPreviewMixin:
         self._force_regenerate_preview()
 
     def _force_regenerate_preview(self) -> None:
-        """Esegue l'operazione di forzatura regenerate anteprima (`_force_regenerate_preview`) di `GeneratorPreviewMixin`.
-        """
-        if is_http_thin_client():
-            try:
-                CatalogHttpCache.load_all()
-                doc = self.build_domain_document(None, for_preview=True)
-                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
-                html_out = get_document_service_client().render_html(ctx, template_name="live_preview.html")
-                self._current_preview_html = html_out
-                self.right_panel.setHtml(html_out)
-                self.right_panel._last_auto_html = html_out
-            except ValueError as e:
-                self.right_panel.setHtml(f"<h3>Validation Error: {html.escape(str(e))}</h3>")
-            except Exception as e:
-                self._current_preview_html = ""
-                self.right_panel.setHtml(f"<p>Error rendering preview: {html.escape(str(e))}</p>")
-            return
-
-        from core.db.engine import get_session
-        from features.quotes.persistence.repository import SQLAlchemyConfigurationRepository
-
-        session = get_session()
+        """Rigenera l'anteprima HTML tramite il microservizio `document` del Server (`_force_regenerate_preview`)."""
         try:
-            doc = self.build_domain_document(session, for_preview=True)
-            config = SQLAlchemyConfigurationRepository(session)
-            renderer = DocumentRenderingService(config)
-            html_out = renderer.render_html(
-                doc, resource_path("templates/live_preview.html")
-            )
+            CatalogHttpCache.load_all()
+            doc = self.build_domain_document(None, for_preview=True)
+            ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
+            html_out = get_document_service_client().render_html(ctx, template_name="live_preview.html")
             self._current_preview_html = html_out
             self.right_panel.setHtml(html_out)
             self.right_panel._last_auto_html = html_out
@@ -849,8 +791,6 @@ class GeneratorPreviewMixin:
         except Exception as e:
             self._current_preview_html = ""
             self.right_panel.setHtml(f"<p>Error rendering preview: {html.escape(str(e))}</p>")
-        finally:
-            session.close()
 
     def patch_preview_document_reference(self, new_ref: str) -> None:
         """Esegue l'operazione di aggiornamento parziale anteprima documento riferimento (`patch_preview_document_reference`) di `GeneratorPreviewMixin`.

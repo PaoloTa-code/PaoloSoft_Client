@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.service_ports import CheckinServicePort, get_checkin_service_client
+from core.ui_ports import create_task_manager
 from features.checkin.ui.pairing_dialog import SmartphonePairingDialog
 from features.checkin.ui.photo_viewer import CheckinPhotoViewerWidget
 from services.contracts.checkin import (
@@ -153,6 +154,8 @@ class _MunicipalityPickerWidget(QWidget):
         search_btn (QPushButton): Pulsante di ricerca immediata su catalogo TeamSystem.
     """
 
+    _run_async: bool = True
+
     def __init__(self, *, client: CheckinServicePort, parent: Optional[QWidget] = None) -> None:
         """Inizializza il selettore comune italiano (`__init__`).
 
@@ -164,6 +167,10 @@ class _MunicipalityPickerWidget(QWidget):
         self._client = client
         self._selected: dict[str, Any] = {}
         self._last_results: dict[str, dict[str, Any]] = {}
+        try:
+            self._tasks = create_task_manager(self)
+        except Exception:
+            self._tasks = None
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -244,50 +251,68 @@ class _MunicipalityPickerWidget(QWidget):
         }
 
     def _run_lookup(self) -> None:
-        """Interroga il catalogo Comuni del Server e applica un `QCompleter` o selezione automatica (`_run_lookup`)."""
+        """Interroga il catalogo Comuni del Server in background e applica un `QCompleter` o selezione automatica (`_run_lookup`)."""
         q = self.line_edit.text().split("(")[0].strip()
         if len(q) < 2:
             return
-        try:
-            items = self._client.lookup_municipalities(q, limit=25)
-        except Exception:
+
+        def _apply_items(items: list[dict[str, Any]]) -> None:
+            self.search_btn.setEnabled(True)
+            if self.line_edit.text().split("(")[0].strip() != q:
+                return
+            if not items:
+                return
+            self._last_results = {}
+            labels: list[str] = []
+            for m in items:
+                lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
+                self._last_results[lbl] = m
+                labels.append(lbl)
+
+            if len(items) == 1:
+                m = items[0]
+                self.set_value(
+                    municipality_id=m.get("id"),
+                    city=m.get("name"),
+                    province=m.get("province"),
+                    postal_code=m.get("postal_code"),
+                )
+                return
+
+            comp = QCompleter(labels, self.line_edit)
+            comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            comp.setFilterMode(Qt.MatchFlag.MatchContains)
+
+            def _on_picked(lbl: str) -> None:
+                """Memorizza il comune scelto dal menu di autocompletamento (`_on_picked`).
+
+                Args:
+                    lbl (str): Etichetta selezionata.
+                """
+                m = self._last_results.get(lbl)
+                if m:
+                    self._selected = dict(m)
+
+            comp.activated.connect(_on_picked)
+            self.line_edit.setCompleter(comp)
+            comp.complete()
+
+        if not self._run_async or self._tasks is None:
+            try:
+                items = self._client.lookup_municipalities(q, limit=25)
+            except Exception:
+                return
+            _apply_items(items)
             return
-        if not items:
-            return
-        self._last_results = {}
-        labels: list[str] = []
-        for m in items:
-            lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
-            self._last_results[lbl] = m
-            labels.append(lbl)
 
-        if len(items) == 1:
-            m = items[0]
-            self.set_value(
-                municipality_id=m.get("id"),
-                city=m.get("name"),
-                province=m.get("province"),
-                postal_code=m.get("postal_code"),
-            )
-            return
-
-        comp = QCompleter(labels, self.line_edit)
-        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        comp.setFilterMode(Qt.MatchFlag.MatchContains)
-
-        def _on_picked(lbl: str) -> None:
-            """Memorizza il comune scelto dal menu di autocompletamento (`_on_picked`).
-
-            Args:
-                lbl (str): Etichetta selezionata.
-            """
-            m = self._last_results.get(lbl)
-            if m:
-                self._selected = dict(m)
-
-        comp.activated.connect(_on_picked)
-        self.line_edit.setCompleter(comp)
-        comp.complete()
+        self.search_btn.setEnabled(False)
+        self._tasks.start(
+            "municipality_lookup",
+            lambda query=q: self._client.lookup_municipalities(query, limit=25),
+            on_result=_apply_items,
+            error_fallback=lambda _exc: [],
+            replace_existing=True,
+        )
 
 
 class GuestSlotEditorWidget(QWidget):
@@ -1108,6 +1133,8 @@ class ManualMediaPurgeDialog(QDialog):
         _current_room_label (str): Etichetta camera corrente.
     """
 
+    _run_async: bool = True
+
     def __init__(
         self,
         *,
@@ -1130,6 +1157,10 @@ class ManualMediaPurgeDialog(QDialog):
         self._client = client
         self._current_session_id = current_session_id
         self._current_room_label = current_room_label
+        try:
+            self._tasks = create_task_manager(self)
+        except Exception:
+            self._tasks = None
 
         self.setWindowTitle("Gestione & Pulizia Manuale Foto — Check-in Mobile")
         self.setMinimumWidth(480)
@@ -1184,12 +1215,23 @@ class ManualMediaPurgeDialog(QDialog):
         btn_exec = QPushButton("Elimina Foto Selezionate")
         btn_exec.setStyleSheet("background: #B91C1C; color: #FFFFFF; font-weight: 700; padding: 6px 14px;")
         btn_exec.clicked.connect(self._execute_purge)
+        self.btn_exec = btn_exec
         btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_exec)
         lay.addLayout(btn_row)
 
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Arresta i task di pulizia in corso prima di chiudere il dialogo (`closeEvent`).
+
+        Args:
+            event (Any): Evento Qt `QCloseEvent`.
+        """
+        if self._tasks is not None:
+            self._tasks.shutdown()
+        super().closeEvent(event)
+
     def _execute_purge(self) -> None:
-        """Chiede conferma esplicita ed esegue la pulizia manuale sul Server (`_execute_purge`)."""
+        """Chiede conferma esplicita ed esegue la pulizia manuale sul Server in background (`_execute_purge`)."""
         if self.rb_current.isChecked() and self._current_session_id:
             desc = f"tutte le foto della camera {self._current_room_label}"
             kwargs: dict[str, Any] = {"session_ids": [self._current_session_id]}
@@ -1211,8 +1253,13 @@ class ManualMediaPurgeDialog(QDialog):
         if ans != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            res = self._client.purge_media_manual(**kwargs)
+        def _on_done(outcome: tuple[bool, Any]) -> None:
+            self.btn_exec.setEnabled(True)
+            ok, payload = outcome
+            if not ok:
+                QMessageBox.critical(self, "Errore pulizia foto", str(payload))
+                return
+            res = payload or {}
             QMessageBox.information(
                 self,
                 "Pulizia completata",
@@ -1221,8 +1268,24 @@ class ManualMediaPurgeDialog(QDialog):
                 f"su {res.get('sessions_affected', 0)} camere.",
             )
             self.accept()
-        except Exception as exc:
-            QMessageBox.critical(self, "Errore pulizia foto", str(exc))
+
+        if not self._run_async or self._tasks is None:
+            try:
+                res = self._client.purge_media_manual(**kwargs)
+            except Exception as exc:
+                _on_done((False, exc))
+                return
+            _on_done((True, res))
+            return
+
+        self.btn_exec.setEnabled(False)
+        self._tasks.start(
+            "purge_media",
+            lambda kw=kwargs: (True, self._client.purge_media_manual(**kw)),
+            on_result=_on_done,
+            error_fallback=lambda exc: (False, exc),
+            replace_existing=True,
+        )
 
 
 class CheckinDesktopDialog(QDialog):
@@ -1253,6 +1316,8 @@ class CheckinDesktopDialog(QDialog):
         btn_purge_sessions (QPushButton): Pulsante per svuotare la coda di sessioni e ripartire da zero.
     """
 
+    _run_async: bool = True
+
     def __init__(
         self,
         *,
@@ -1271,6 +1336,7 @@ class CheckinDesktopDialog(QDialog):
         self._client = client or get_checkin_service_client()
         self._sessions: list[dict[str, Any]] = []
         self._current_session: Optional[dict[str, Any]] = None
+        self._pending_session_id: Optional[str] = None
         self._countries: list[dict[str, Any]] = []
         self._doc_types: list[dict[str, Any]] = list(_FALLBACK_DOC_TYPES)
         self._guest_editors: dict[int, GuestSlotEditorWidget] = {}
@@ -1284,6 +1350,10 @@ class CheckinDesktopDialog(QDialog):
         self._ai_model_ready: bool = False
         self._pulling_model: bool = False
         self._checkin_base_url: str = ""
+        try:
+            self._tasks = create_task_manager(self)
+        except Exception:
+            self._tasks = None
 
         self._ocr_poll_timer = QTimer(self)
         self._ocr_poll_timer.setInterval(1500)
@@ -1598,11 +1668,109 @@ class CheckinDesktopDialog(QDialog):
         photo_w = max(440, target_w - queue_w - form_w - 24)
         self.main_splitter.setSizes([queue_w, form_w, photo_w])
 
+    def _run_bg(
+        self,
+        key: str,
+        fn: Callable[[], Any],
+        on_ok: Callable[[Any], None],
+        *,
+        on_err: Optional[Callable[[Exception], None]] = None,
+        replace_existing: bool = True,
+        skip_if_running: bool = False,
+    ) -> None:
+        """Esegue un'operazione HTTP in background via `TaskManager` (o sincrona se `_run_async=False`) (`_run_bg`).
+
+        Args:
+            key (str): Chiave univoca del task nel `TaskManager`.
+            fn (Callable[[], Any]): Callable bloccante da eseguire nel worker thread.
+            on_ok (Callable[[Any], None]): Callback eseguita sul thread UI in caso di successo.
+            on_err (Optional[Callable[[Exception], None]]): Callback eseguita sul thread UI in caso di eccezione.
+            replace_existing (bool): Se `True`, sostituisce un task precedente con la stessa chiave.
+            skip_if_running (bool): Se `True`, ignora l'invocazione se `key` è già attivo.
+        """
+        if not self._run_async or self._tasks is None:
+            try:
+                res = fn()
+            except Exception as exc:
+                if on_err is not None:
+                    on_err(exc)
+                return
+            on_ok(res)
+            return
+
+        if skip_if_running and self._tasks.is_running(key):
+            return
+
+        def _dispatch(outcome: tuple[bool, Any]) -> None:
+            ok, payload = outcome
+            if ok:
+                on_ok(payload)
+            elif on_err is not None:
+                on_err(payload)
+
+        self._tasks.start(
+            key,
+            lambda: (True, fn()),
+            on_result=_dispatch,
+            error_fallback=lambda exc: (False, exc),
+            replace_existing=replace_existing,
+        )
+
     def refresh_all(self) -> None:
-        """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni (`refresh_all`)."""
-        self._load_status()
-        self._load_lookups()
-        self.refresh_sessions()
+        """Aggiorna stato AI GPU, cataloghi lookup TeamSystem e coda sessioni senza bloccare il thread UI (`refresh_all`)."""
+        if not self._run_async or self._tasks is None:
+            self._load_status()
+            self._load_lookups()
+            self.refresh_sessions()
+            return
+
+        selected_id = self._current_session.get("id") if self._current_session else None
+        status_filter = str(self.filter_status_cb.currentData() or "") or None
+        only_media = self.only_media_cb.isChecked()
+
+        def _fetch_all() -> dict[str, Any]:
+            bundle: dict[str, Any] = {
+                "status": None,
+                "status_err": None,
+                "docs": None,
+                "countries": None,
+                "sessions": None,
+                "sessions_err": None,
+            }
+            try:
+                bundle["status"] = self._client.get_status()
+            except Exception as exc:
+                bundle["status_err"] = exc
+            try:
+                bundle["docs"] = self._client.lookup_documents()
+            except Exception:
+                bundle["docs"] = None
+            try:
+                bundle["countries"] = self._client.lookup_countries(limit=300)
+            except Exception:
+                bundle["countries"] = None
+            try:
+                bundle["sessions"] = self._client.list_sessions(
+                    status=status_filter,
+                    only_with_media=only_media,
+                    limit=200,
+                )
+            except Exception as exc:
+                bundle["sessions_err"] = exc
+            return bundle
+
+        def _apply_all(bundle: dict[str, Any]) -> None:
+            if bundle.get("status_err") is not None:
+                self._apply_status_error(bundle["status_err"])
+            elif isinstance(bundle.get("status"), dict):
+                self._apply_status_payload(bundle["status"])
+            self._apply_lookups_payload(bundle.get("docs"), bundle.get("countries"))
+            if bundle.get("sessions_err") is not None:
+                self._apply_sessions_error(bundle["sessions_err"])
+            elif bundle.get("sessions") is not None:
+                self._apply_sessions_list(list(bundle["sessions"]), selected_id=selected_id)
+
+        self._run_bg("refresh_all", _fetch_all, _apply_all, replace_existing=True)
 
     @staticmethod
     def _is_missing_checkin_endpoint_error(exc: Exception) -> bool:
@@ -1617,121 +1785,143 @@ class CheckinDesktopDialog(QDialog):
         return getattr(exc, "status_code", None) == 404
 
     def closeEvent(self, event: Any) -> None:
-        """Arresta i timer di polling live prima di chiudere la finestra Desktop (`closeEvent`).
+        """Arresta i timer di polling live e i worker HTTP prima di chiudere la finestra Desktop (`closeEvent`).
 
         Args:
             event (Any): Evento Qt `QCloseEvent`.
         """
         self._ocr_poll_timer.stop()
         self._pull_poll_timer.stop()
+        if self._tasks is not None:
+            self._tasks.shutdown()
+        if hasattr(self, "photo_viewer") and hasattr(self.photo_viewer, "shutdown_tasks"):
+            self.photo_viewer.shutdown_tasks()
         super().closeEvent(event)
 
     def _load_status(self) -> None:
-        """Aggiorna il badge di stato del motore Ollama GPU e il selettore live dei modelli AI sul Server (`_load_status`)."""
-        try:
-            st = self._client.get_status()
-            self._checkin_base_url = str(st.get("checkin_url") or "").strip().rstrip("/")
-            self.allow_mobile_pms_cb.blockSignals(True)
-            self.allow_mobile_pms_cb.setChecked(bool(st.get("allow_mobile_direct_pms_submit", False)))
-            self.allow_mobile_pms_cb.blockSignals(False)
-            self._ollama_reachable = bool(st.get("ollama_reachable"))
-            self._ai_model_ready = bool(self._ollama_reachable and st.get("vlm_model_available"))
-            for ed in self._guest_editors.values():
-                ed._ai_available = self._ai_model_ready
-                if ed.btn_extract_ai is not None and not ed.is_processing():
-                    ed.btn_extract_ai.setEnabled(self._ai_model_ready)
-            self._active_model = str(st.get("vlm_model") or "").strip()
-            classic_ok = st.get("classic_ocr_available", True)
-            classic_eng = str(st.get("classic_ocr_engine") or "classic:rapidocr").replace("classic:", "")
-            if classic_ok:
-                self.classic_ocr_label.setText(f"OCR Classico OK ({classic_eng})")
-                self.classic_ocr_label.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
-                )
-            else:
-                self.classic_ocr_label.setText("OCR Classico: Non disponibile")
-                self.classic_ocr_label.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
-                )
-            if st.get("timeout_seconds") is not None:
-                try:
-                    self._active_timeout_seconds = max(15, min(300, int(round(float(st["timeout_seconds"])))))
-                except (TypeError, ValueError):
-                    pass
-            if st.get("num_ctx") is not None:
-                try:
-                    self._active_num_ctx = max(1024, min(65536, int(st["num_ctx"])))
-                except (TypeError, ValueError):
-                    pass
-            raw_ctx_map = st.get("vlm_model_num_ctx")
-            if isinstance(raw_ctx_map, dict):
-                self._model_num_ctx_map = {
-                    str(k).strip(): max(1024, min(65536, int(v)))
-                    for k, v in raw_ctx_map.items()
-                    if str(k or "").strip()
-                }
-            if st.get("keep_alive") is not None:
-                self._active_keep_alive = st["keep_alive"]
-            self.ctx_spin.blockSignals(True)
-            self.ctx_spin.setValue(self._active_num_ctx)
-            self.ctx_spin.setEnabled(not self._pulling_model)
-            self.ctx_spin.blockSignals(False)
-            self.timeout_spin.blockSignals(True)
-            self.timeout_spin.setValue(self._active_timeout_seconds)
-            self.timeout_spin.setEnabled(not self._pulling_model)
-            self.timeout_spin.blockSignals(False)
-            avail_raw = st.get("available_models")
-            installed = [str(m).strip() for m in avail_raw if str(m).strip()] if isinstance(avail_raw, list) else []
-            if st.get("vlm_model_available") and self._active_model and self._active_model not in installed:
-                installed.append(self._active_model)
-            self._installed_models = installed
+        """Aggiorna in background il badge di stato del motore Ollama GPU e il selettore live dei modelli AI sul Server (`_load_status`)."""
+        self._run_bg(
+            "status",
+            self._client.get_status,
+            self._apply_status_payload,
+            on_err=self._apply_status_error,
+            replace_existing=True,
+        )
 
-            fa_flag = "1" if st.get("ollama_flash_attention", True) else "0"
-            kv_type = str(st.get("ollama_kv_cache_type") or "q8_0")
-            self.gpu_status_label.setToolTip(
-                f"Context window: {self._active_num_ctx} tok (azzerata ad ogni documento) · "
-                f"keep_alive={self._active_keep_alive} · Flash Attention={fa_flag} · KV Cache={kv_type}"
+    def _apply_status_payload(self, st: dict[str, Any]) -> None:
+        """Applica sul thread UI lo stato AI/OCR restituito dal Server (`_apply_status_payload`).
+
+        Args:
+            st (dict[str, Any]): Dizionario restituito da `GET /api/v1/checkin/status`.
+        """
+        self._checkin_base_url = str(st.get("checkin_url") or "").strip().rstrip("/")
+        self.allow_mobile_pms_cb.blockSignals(True)
+        self.allow_mobile_pms_cb.setChecked(bool(st.get("allow_mobile_direct_pms_submit", False)))
+        self.allow_mobile_pms_cb.blockSignals(False)
+        self._ollama_reachable = bool(st.get("ollama_reachable"))
+        self._ai_model_ready = bool(self._ollama_reachable and st.get("vlm_model_available"))
+        for ed in self._guest_editors.values():
+            ed._ai_available = self._ai_model_ready
+            if ed.btn_extract_ai is not None and not ed.is_processing():
+                ed.btn_extract_ai.setEnabled(self._ai_model_ready)
+        self._active_model = str(st.get("vlm_model") or "").strip()
+        classic_ok = st.get("classic_ocr_available", True)
+        classic_eng = str(st.get("classic_ocr_engine") or "classic:rapidocr").replace("classic:", "")
+        if classic_ok:
+            self.classic_ocr_label.setText(f"OCR Classico OK ({classic_eng})")
+            self.classic_ocr_label.setStyleSheet(
+                "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
             )
-            if self._ollama_reachable and st.get("vlm_model_available"):
-                self.gpu_status_label.setText(f"AI GPU OK ({self._active_model})")
-                self.gpu_status_label.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
-                )
-            elif self._ollama_reachable:
-                self.gpu_status_label.setText(f"Modello mancante ({self._active_model or '-'})")
-                self.gpu_status_label.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
-                )
-            else:
-                self.gpu_status_label.setText("AI GPU Offline")
-                self.gpu_status_label.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
-                )
-
-            rec = st.get("recommended_models")
-            self._populate_model_selector(
-                recommended=rec if isinstance(rec, list) and rec else _DEFAULT_RECOMMENDED_VLM_MODELS,
-                installed=self._installed_models,
-                active=self._active_model,
+        else:
+            self.classic_ocr_label.setText("OCR Classico: Non disponibile")
+            self.classic_ocr_label.setStyleSheet(
+                "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
             )
+        if st.get("timeout_seconds") is not None:
+            try:
+                self._active_timeout_seconds = max(15, min(300, int(round(float(st["timeout_seconds"])))))
+            except (TypeError, ValueError):
+                pass
+        if st.get("num_ctx") is not None:
+            try:
+                self._active_num_ctx = max(1024, min(65536, int(st["num_ctx"])))
+            except (TypeError, ValueError):
+                pass
+        raw_ctx_map = st.get("vlm_model_num_ctx")
+        if isinstance(raw_ctx_map, dict):
+            self._model_num_ctx_map = {
+                str(k).strip(): max(1024, min(65536, int(v)))
+                for k, v in raw_ctx_map.items()
+                if str(k or "").strip()
+            }
+        if st.get("keep_alive") is not None:
+            self._active_keep_alive = st["keep_alive"]
+        self.ctx_spin.blockSignals(True)
+        self.ctx_spin.setValue(self._active_num_ctx)
+        self.ctx_spin.setEnabled(not self._pulling_model)
+        self.ctx_spin.blockSignals(False)
+        self.timeout_spin.blockSignals(True)
+        self.timeout_spin.setValue(self._active_timeout_seconds)
+        self.timeout_spin.setEnabled(not self._pulling_model)
+        self.timeout_spin.blockSignals(False)
+        avail_raw = st.get("available_models")
+        installed = [str(m).strip() for m in avail_raw if str(m).strip()] if isinstance(avail_raw, list) else []
+        if st.get("vlm_model_available") and self._active_model and self._active_model not in installed:
+            installed.append(self._active_model)
+        self._installed_models = installed
 
-            pull_st = st.get("pull_status") if isinstance(st.get("pull_status"), dict) else {}
-            if pull_st.get("active") or pull_st.get("running"):
-                self._apply_pull_status_ui(pull_st)
-                if not self._pull_poll_timer.isActive():
-                    self._pull_poll_timer.start()
-        except Exception as exc:
-            self._ollama_reachable = False
-            self._ai_model_ready = False
-            self.model_combo.setEnabled(False)
-            self.btn_apply_model.setEnabled(False)
-            if self._is_missing_checkin_endpoint_error(exc):
-                self.gpu_status_label.setText("Server da riavviare (modulo Check-in non attivo)")
-            else:
-                self.gpu_status_label.setText("Server non raggiungibile")
+        fa_flag = "1" if st.get("ollama_flash_attention", True) else "0"
+        kv_type = str(st.get("ollama_kv_cache_type") or "q8_0")
+        self.gpu_status_label.setToolTip(
+            f"Context window: {self._active_num_ctx} tok (azzerata ad ogni documento) · "
+            f"keep_alive={self._active_keep_alive} · Flash Attention={fa_flag} · KV Cache={kv_type}"
+        )
+        if self._ollama_reachable and st.get("vlm_model_available"):
+            self.gpu_status_label.setText(f"AI GPU OK ({self._active_model})")
             self.gpu_status_label.setStyleSheet(
-                "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700;"
+                "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700;"
             )
+        elif self._ollama_reachable:
+            self.gpu_status_label.setText(f"Modello mancante ({self._active_model or '-'})")
+            self.gpu_status_label.setStyleSheet(
+                "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
+            )
+        else:
+            self.gpu_status_label.setText("AI GPU Offline")
+            self.gpu_status_label.setStyleSheet(
+                "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700;"
+            )
+
+        rec = st.get("recommended_models")
+        self._populate_model_selector(
+            recommended=rec if isinstance(rec, list) and rec else _DEFAULT_RECOMMENDED_VLM_MODELS,
+            installed=self._installed_models,
+            active=self._active_model,
+        )
+
+        pull_st = st.get("pull_status") if isinstance(st.get("pull_status"), dict) else {}
+        if pull_st.get("active") or pull_st.get("running"):
+            self._apply_pull_status_ui(pull_st)
+            if not self._pull_poll_timer.isActive():
+                self._pull_poll_timer.start()
+
+    def _apply_status_error(self, exc: Exception) -> None:
+        """Aggiorna i badge della toolbar AI in caso di errore nel recupero stato (`_apply_status_error`).
+
+        Args:
+            exc (Exception): Eccezione HTTP o di rete ricevuta.
+        """
+        self._ollama_reachable = False
+        self._ai_model_ready = False
+        self.model_combo.setEnabled(False)
+        self.btn_apply_model.setEnabled(False)
+        if self._is_missing_checkin_endpoint_error(exc):
+            self.gpu_status_label.setText("Server da riavviare (modulo Check-in non attivo)")
+        else:
+            self.gpu_status_label.setText("Server non raggiungibile")
+        self.gpu_status_label.setStyleSheet(
+            "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700;"
+        )
 
     @staticmethod
     def _is_model_installed(model_id: str, installed: list[str]) -> bool:
@@ -1849,19 +2039,14 @@ class CheckinDesktopDialog(QDialog):
             self.btn_apply_model.setEnabled(self._ollama_reachable)
 
     def _apply_or_pull_selected_model(self) -> None:
-        """Attiva subito il modello AI selezionato (con `num_ctx` e timeout) se già installato oppure avvia il download streaming su Ollama (`_apply_or_pull_selected_model`)."""
+        """Attiva subito il modello AI selezionato (con `num_ctx` e timeout) se già installato oppure avvia il download streaming su Ollama in background (`_apply_or_pull_selected_model`)."""
         chosen = str(self.model_combo.currentData() or "").strip()
         if not chosen or self._pulling_model:
             return
         new_timeout = float(self.timeout_spin.value())
         new_ctx = int(self.ctx_spin.value())
         if self._is_model_installed(chosen, self._installed_models):
-            try:
-                self._client.update_config(
-                    vlm_model=chosen,
-                    timeout_seconds=new_timeout,
-                    num_ctx=new_ctx,
-                )
+            def _on_switched(_res: Any) -> None:
                 self._active_timeout_seconds = int(new_timeout)
                 self._active_num_ctx = new_ctx
                 self._model_num_ctx_map[chosen] = new_ctx
@@ -1871,27 +2056,49 @@ class CheckinDesktopDialog(QDialog):
                 self.model_pull_lbl.setStyleSheet("border: none; color: #166534; font-size: 12px; font-weight: 700;")
                 self.model_pull_lbl.setVisible(True)
                 self._load_status()
-            except Exception as exc:
-                self._show_checkin_api_warning("Errore cambio modello AI", exc)
+
+            self._run_bg(
+                "model_apply",
+                lambda: self._client.update_config(
+                    vlm_model=chosen,
+                    timeout_seconds=new_timeout,
+                    num_ctx=new_ctx,
+                ),
+                _on_switched,
+                on_err=lambda exc: self._show_checkin_api_warning("Errore cambio modello AI", exc),
+            )
             return
 
         # Modello non ancora installato: salva eventuale nuovo timeout/num_ctx e avvia pull asincrono su Ollama
-        try:
-            if int(new_timeout) != int(self._active_timeout_seconds) or new_ctx != int(self._active_num_ctx):
+        need_cfg_update = (
+            int(new_timeout) != int(self._active_timeout_seconds)
+            or new_ctx != int(self._active_num_ctx)
+        )
+
+        def _do_pull() -> dict[str, Any]:
+            if need_cfg_update:
                 self._client.update_config(
                     timeout_seconds=new_timeout,
                     vlm_model_num_ctx={chosen: new_ctx},
                 )
+            return self._client.pull_model(chosen, set_active=True)
+
+        def _on_pull_started(st: dict[str, Any]) -> None:
+            if need_cfg_update:
                 self._active_timeout_seconds = int(new_timeout)
                 self._model_num_ctx_map[chosen] = new_ctx
-            st = self._client.pull_model(chosen, set_active=True)
             self._apply_pull_status_ui(st)
             if st.get("active") or st.get("running"):
                 self._pull_poll_timer.start()
             elif st.get("done"):
                 self._load_status()
-        except Exception as exc:
-            self._show_checkin_api_warning("Errore download modello AI", exc)
+
+        self._run_bg(
+            "model_apply",
+            _do_pull,
+            _on_pull_started,
+            on_err=lambda exc: self._show_checkin_api_warning("Errore download modello AI", exc),
+        )
 
     def _show_checkin_api_warning(self, title: str, exc: Exception) -> None:
         """Mostra un avviso diagnostico chiaro distinguendo il caso `HTTP 404` (Server da riavviare) dagli altri errori (`_show_checkin_api_warning`).
@@ -1947,32 +2154,57 @@ class CheckinDesktopDialog(QDialog):
                 self.model_pull_lbl.setVisible(True)
 
     def _poll_model_pull_status(self) -> None:
-        """Interroga periodicamente lo stato del download modello AI su Ollama finché non termina (`_poll_model_pull_status`)."""
-        try:
-            st = self._client.get_pull_status()
-        except Exception:
-            return
-        self._apply_pull_status_ui(st)
-        if not (st.get("active") or st.get("running")):
-            self._pull_poll_timer.stop()
-            if st.get("error"):
-                QMessageBox.warning(self, "Errore download modello AI", str(st["error"]))
-            self._load_status()
+        """Interroga periodicamente in background lo stato del download modello AI su Ollama finché non termina (`_poll_model_pull_status`)."""
+        def _apply_pull(st: dict[str, Any]) -> None:
+            self._apply_pull_status_ui(st)
+            if not (st.get("active") or st.get("running")):
+                self._pull_poll_timer.stop()
+                if st.get("error"):
+                    QMessageBox.warning(self, "Errore download modello AI", str(st["error"]))
+                self._load_status()
+
+        self._run_bg(
+            "pull_poll",
+            self._client.get_pull_status,
+            _apply_pull,
+            skip_if_running=True,
+            replace_existing=False,
+        )
+
+    def _apply_lookups_payload(self, docs: Any, countries: Any) -> None:
+        """Aggiorna le cache locali di tipi documento e paesi TeamSystem (`_apply_lookups_payload`).
+
+        Args:
+            docs (Any): Elenco tipi documento o `None`.
+            countries (Any): Elenco stati o `None`.
+        """
+        if docs:
+            self._doc_types = list(docs)
+        if countries:
+            self._countries = list(countries)
 
     def _load_lookups(self) -> None:
-        """Carica in cache i cataloghi Paesi e Tipi Documento TeamSystem dal Server (`_load_lookups`)."""
-        try:
-            docs = self._client.lookup_documents()
-            if docs:
-                self._doc_types = docs
-        except Exception:
-            pass
-        try:
-            countries = self._client.lookup_countries(limit=300)
-            if countries:
-                self._countries = countries
-        except Exception:
-            pass
+        """Carica in background i cataloghi Paesi e Tipi Documento TeamSystem dal Server (`_load_lookups`)."""
+        def _fetch() -> tuple[Any, Any]:
+            docs = None
+            countries = None
+            try:
+                docs = self._client.lookup_documents()
+            except Exception:
+                pass
+            try:
+                countries = self._client.lookup_countries(limit=300)
+            except Exception:
+                pass
+            return docs, countries
+
+        self._run_bg(
+            "lookups",
+            _fetch,
+            lambda pair: self._apply_lookups_payload(pair[0], pair[1]),
+            skip_if_running=True,
+            replace_existing=False,
+        )
 
     @staticmethod
     def _build_queue_pms_status_item(sess: dict[str, Any]) -> QTableWidgetItem:
@@ -2020,31 +2252,49 @@ class CheckinDesktopDialog(QDialog):
         return item
 
     def refresh_sessions(self) -> None:
-        """Ricarica la tabella Coda Check-in Mobile applicando i filtri correnti (`refresh_sessions`)."""
+        """Ricarica in background la tabella Coda Check-in Mobile applicando i filtri correnti (`refresh_sessions`)."""
         selected_id = self._current_session.get("id") if self._current_session else None
         status_filter = str(self.filter_status_cb.currentData() or "") or None
         only_media = self.only_media_cb.isChecked()
-        try:
-            self._sessions = self._client.list_sessions(
+        self._run_bg(
+            "sessions",
+            lambda: self._client.list_sessions(
                 status=status_filter,
                 only_with_media=only_media,
                 limit=200,
-            )
-        except Exception as exc:
-            if self._is_missing_checkin_endpoint_error(exc):
-                QMessageBox.warning(
-                    self,
-                    "Modulo Check-in non attivo sul Server",
-                    "Il Server PaoloSoft attualmente in esecuzione non ha ancora caricato gli endpoint "
-                    "del Check-in da Smartphone (HTTP 404).\n\n"
-                    "Aggiorna o riavvia il Server (es. 'Ferma-Server.bat' + 'Avvia-Server.bat' oppure "
-                    "'Aggiorna-Server.bat') e riprova.\n\n"
-                    f"Dettaglio tecnico:\n{exc}",
-                )
-            else:
-                QMessageBox.warning(self, "Errore caricamento coda", f"Impossibile caricare le sessioni:\n{exc}")
-            return
+            ),
+            lambda sessions: self._apply_sessions_list(list(sessions), selected_id=selected_id),
+            on_err=self._apply_sessions_error,
+            replace_existing=True,
+        )
 
+    def _apply_sessions_error(self, exc: Exception) -> None:
+        """Mostra il messaggio di errore sul caricamento della coda sessioni (`_apply_sessions_error`).
+
+        Args:
+            exc (Exception): Eccezione HTTP o di rete catturata.
+        """
+        if self._is_missing_checkin_endpoint_error(exc):
+            QMessageBox.warning(
+                self,
+                "Modulo Check-in non attivo sul Server",
+                "Il Server PaoloSoft attualmente in esecuzione non ha ancora caricato gli endpoint "
+                "del Check-in da Smartphone (HTTP 404).\n\n"
+                "Aggiorna o riavvia il Server (es. 'Ferma-Server.bat' + 'Avvia-Server.bat' oppure "
+                "'Aggiorna-Server.bat') e riprova.\n\n"
+                f"Dettaglio tecnico:\n{exc}",
+            )
+        else:
+            QMessageBox.warning(self, "Errore caricamento coda", f"Impossibile caricare le sessioni:\n{exc}")
+
+    def _apply_sessions_list(self, sessions: list[dict[str, Any]], *, selected_id: Optional[str]) -> None:
+        """Popola la tabella coda sinistra con le sessioni ricevute dal Server (`_apply_sessions_list`).
+
+        Args:
+            sessions (list[dict[str, Any]]): Elenco sessioni check-in dal Server.
+            selected_id (Optional[str]): Eventuale sessione da mantenere selezionata.
+        """
+        self._sessions = list(sessions)
         self.queue_table.blockSignals(True)
         self.queue_table.setRowCount(len(self._sessions))
         row_to_select = -1
@@ -2073,18 +2323,37 @@ class CheckinDesktopDialog(QDialog):
             self._clear_editor()
 
     def _on_queue_selection_changed(self) -> None:
-        """Carica la sessione selezionata nella tabella di sinistra dentro l'editor centrale (`_on_queue_selection_changed`)."""
+        """Carica in background la sessione selezionata nella tabella di sinistra dentro l'editor centrale (`_on_queue_selection_changed`)."""
         row = self.queue_table.currentRow()
         if row < 0 or row >= len(self._sessions):
+            self._pending_session_id = None
             self._clear_editor()
             return
-        sid = self._sessions[row].get("id")
-        try:
-            fresh = self._client.get_session(str(sid))
-            self._sessions[row] = fresh
+        cached_sess = self._sessions[row]
+        sid = str(cached_sess.get("id") or "")
+        self._pending_session_id = sid
+
+        def _on_loaded(fresh: dict[str, Any]) -> None:
+            if self._pending_session_id != sid:
+                return
+            for idx, s in enumerate(self._sessions):
+                if str(s.get("id") or "") == sid:
+                    self._sessions[idx] = fresh
+                    break
             self._load_session_into_editor(fresh)
-        except Exception:
-            self._load_session_into_editor(self._sessions[row])
+
+        def _on_failed(_exc: Exception) -> None:
+            if self._pending_session_id != sid:
+                return
+            self._load_session_into_editor(cached_sess)
+
+        self._run_bg(
+            "load_session",
+            lambda session_id=sid: self._client.get_session(session_id),
+            _on_loaded,
+            on_err=_on_failed,
+            replace_existing=True,
+        )
 
     def _clear_editor(self) -> None:
         """Ripulisce l'editor centrale e il visualizzatore quando non vi è alcuna sessione selezionata (`_clear_editor`)."""
@@ -2232,7 +2501,7 @@ class CheckinDesktopDialog(QDialog):
             self._ocr_poll_timer.stop()
 
     def _poll_active_session_ocr(self) -> None:
-        """Interroga il Server per aggiornare la barra di avanzamento OCR e sbloccare automaticamente il form al termine (`_poll_active_session_ocr`)."""
+        """Interroga il Server in background per aggiornare la barra di avanzamento OCR e sbloccare automaticamente il form al termine (`_poll_active_session_ocr`)."""
         if not self._current_session:
             self._ocr_poll_timer.stop()
             return
@@ -2245,40 +2514,44 @@ class CheckinDesktopDialog(QDialog):
             int(g.get("slot_index") or 0): str(g.get("ocr_status") or "").upper()
             for g in (self._current_session.get("guests") or [])
         }
-        try:
-            fresh = self._client.get_session(sid)
-        except Exception:
-            return
 
-        # Aggiorna copia in cache nella lista sinistra e la cella stato inserimento PMS
-        for idx, s in enumerate(self._sessions):
-            if s.get("id") == sid:
-                self._sessions[idx] = fresh
-                if idx < self.queue_table.rowCount():
-                    self.queue_table.setItem(idx, 1, self._build_queue_pms_status_item(fresh))
-                break
+        def _apply_fresh(fresh: dict[str, Any]) -> None:
+            if not self._current_session or str(self._current_session.get("id") or "") != sid:
+                return
+            for idx, s in enumerate(self._sessions):
+                if s.get("id") == sid:
+                    self._sessions[idx] = fresh
+                    if idx < self.queue_table.rowCount():
+                        self.queue_table.setItem(idx, 1, self._build_queue_pms_status_item(fresh))
+                    break
 
-        fresh_statuses = {
-            int(g.get("slot_index") or 0): str(g.get("ocr_status") or "").upper()
-            for g in (fresh.get("guests") or [])
-        }
-        if fresh_statuses == prev_statuses:
-            # Nessun cambio di stato: aggiorna solo barre di avanzamento senza ricostruire le tab
-            self._current_session = fresh
-            for g in fresh.get("guests") or []:
-                sidx = int(g.get("slot_index") or 0)
-                ed = self._guest_editors.get(sidx)
-                if ed is not None:
-                    ed.update_ocr_progress(g)
-            self._update_action_buttons_for_ocr_state()
-            self._ensure_ocr_polling()
-            return
+            fresh_statuses = {
+                int(g.get("slot_index") or 0): str(g.get("ocr_status") or "").upper()
+                for g in (fresh.get("guests") or [])
+            }
+            if fresh_statuses == prev_statuses:
+                self._current_session = fresh
+                for g in fresh.get("guests") or []:
+                    sidx = int(g.get("slot_index") or 0)
+                    ed = self._guest_editors.get(sidx)
+                    if ed is not None:
+                        ed.update_ocr_progress(g)
+                self._update_action_buttons_for_ocr_state()
+                self._ensure_ocr_polling()
+                return
 
-        # Almeno uno slot è cambiato (es. PROCESSING -> READY/NEEDS_REVIEW/FAILED): ricarica e sblocca!
-        self._load_session_into_editor(fresh)
+            self._load_session_into_editor(fresh)
+
+        self._run_bg(
+            "ocr_poll",
+            lambda session_id=sid: self._client.get_session(session_id),
+            _apply_fresh,
+            skip_if_running=True,
+            replace_existing=False,
+        )
 
     def _retry_slot_ocr(self, slot_index: int, ocr_mode: str = "classic") -> None:
-        """Riavvia l'estrazione OCR (`classic` senza LLM oppure `ai` via Ollama) sulle foto già caricate per lo slot indicato (`_retry_slot_ocr`).
+        """Riavvia in background l'estrazione OCR (`classic` senza LLM oppure `ai` via Ollama) sulle foto già caricate per lo slot indicato (`_retry_slot_ocr`).
 
         Args:
             slot_index (int): Indice 1-based dello slot ospite.
@@ -2286,15 +2559,13 @@ class CheckinDesktopDialog(QDialog):
         """
         if not self._current_session:
             return
-        try:
-            updated = self._client.retry_guest_ocr(
-                str(self._current_session["id"]),
-                slot_index,
-                ocr_mode=ocr_mode,
-            )
-            self._load_session_into_editor(updated)
-        except Exception as exc:
-            self._show_checkin_api_warning("Errore riavvio OCR", exc)
+        sid = str(self._current_session["id"])
+        self._run_bg(
+            "retry_ocr",
+            lambda: self._client.retry_guest_ocr(sid, slot_index, ocr_mode=ocr_mode),
+            self._load_session_into_editor,
+            on_err=lambda exc: self._show_checkin_api_warning("Errore riavvio OCR", exc),
+        )
 
     def _sync_viewer_for_current_tab(self) -> None:
         """Aggiorna le foto visibili nel pannello destro dando priorità allo slot ospite attivo + garanzia camera (`_sync_viewer_for_current_tab`)."""
@@ -2349,7 +2620,7 @@ class CheckinDesktopDialog(QDialog):
         self._update_action_buttons_for_ocr_state()
 
     def _on_minor_toggle_changed(self, slot_index: int, is_minor: bool) -> None:
-        """Applica sul Server il toggle `Familiare / Membro gruppo senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
+        """Applica sul Server in background il toggle `Familiare / Membro gruppo senza documento` aggiornando automaticamente `Ospite 1` (`_on_minor_toggle_changed`).
 
         Args:
             slot_index (int): Indice 1-based dello slot ospite.
@@ -2357,100 +2628,108 @@ class CheckinDesktopDialog(QDialog):
         """
         if not self._current_session:
             return
+        sid = self._current_session["id"]
         is_group = bool(self._current_session.get("is_group_reservation"))
         member_type = GUEST_TYPE_GROUP_MEMBER if is_group else GUEST_TYPE_FAMILY
-        try:
-            updated = self._client.patch_guest_slot(
-                self._current_session["id"],
+        self._run_bg(
+            "patch_guest",
+            lambda: self._client.patch_guest_slot(
+                sid,
                 slot_index,
                 is_minor_without_document=is_minor,
                 without_document=is_minor,
                 without_document_member_type=member_type,
                 copy_from_guarantor=is_minor,
-            )
-            self._load_session_into_editor(updated)
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore cambio tipo ospite", str(exc))
+            ),
+            self._load_session_into_editor,
+            on_err=lambda exc: QMessageBox.warning(self, "Errore cambio tipo ospite", str(exc)),
+        )
 
     def _on_copy_from_guarantor_clicked(self, slot_index: int) -> None:
-        """Copia sul Server Cognome, Cittadinanza e Residenza da Ospite 1 nello slot corrente (`_on_copy_from_guarantor_clicked`).
+        """Copia sul Server in background Cognome, Cittadinanza e Residenza da Ospite 1 nello slot corrente (`_on_copy_from_guarantor_clicked`).
 
         Args:
             slot_index (int): Indice 1-based dello slot destinatario.
         """
         if not self._current_session:
             return
-        try:
-            updated = self._client.patch_guest_slot(
-                self._current_session["id"],
+        sid = self._current_session["id"]
+        self._run_bg(
+            "patch_guest",
+            lambda: self._client.patch_guest_slot(
+                sid,
                 slot_index,
                 copy_from_guarantor=True,
-            )
-            self._load_session_into_editor(updated)
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore copia da Ospite 1", str(exc))
+            ),
+            self._load_session_into_editor,
+            on_err=lambda exc: QMessageBox.warning(self, "Errore copia da Ospite 1", str(exc)),
+        )
 
     def _save_current_guest_slot(self) -> bool:
-        """Salva sul Server le modifiche correnti della tab ospite attiva (`_save_current_guest_slot`).
+        """Salva sul Server (in background se `_run_async=True`) le modifiche correnti della tab ospite attiva (`_save_current_guest_slot`).
 
         Returns:
-            bool: `True` se il salvataggio è riuscito, `False` in caso di errore o slot bloccato in OCR.
+            bool: `True` se il salvataggio è riuscito (o avviato in background), `False` se bloccato/fallito.
         """
         if not self._current_session:
             return False
         widget = self.guest_tabs.currentWidget()
         if not isinstance(widget, GuestSlotEditorWidget) or widget.is_processing():
             return False
-        gt, data = widget.collect_payload()
-        try:
-            updated = self._client.patch_guest_slot(
-                self._current_session["id"],
-                widget.slot_index,
-                guest_type=gt,
-                data=data,
-            )
-            self._load_session_into_editor(updated)
-            return True
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore salvataggio ospite", str(exc))
-            return False
-
-    def _save_all_guest_slots(self) -> bool:
-        """Salva in sequenza sul Server tutti gli slot ospiti non in OCR prima di inviare a TeamSystem (`_save_all_guest_slots`).
-
-        Returns:
-            bool: `True` se tutti gli slot salvabili sono stati aggiornati correttamente.
-        """
-        if not self._current_session:
-            return False
         sid = self._current_session["id"]
-        latest = self._current_session
-        for slot_idx in sorted(self._guest_editors.keys()):
-            editor = self._guest_editors[slot_idx]
-            if editor.is_processing():
-                continue
-            gt, data = editor.collect_payload()
+        slot_index = widget.slot_index
+        gt, data = widget.collect_payload()
+
+        if not self._run_async or self._tasks is None:
             try:
-                latest = self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
+                updated = self._client.patch_guest_slot(
+                    sid,
+                    slot_index,
+                    guest_type=gt,
+                    data=data,
+                )
+                self._load_session_into_editor(updated)
+                return True
             except Exception as exc:
-                QMessageBox.warning(self, f"Errore salvataggio Ospite {slot_idx}", str(exc))
+                QMessageBox.warning(self, "Errore salvataggio ospite", str(exc))
                 return False
-        self._current_session = latest
+
+        self.btn_save_slot.setEnabled(False)
+
+        def _on_saved(updated: dict[str, Any]) -> None:
+            self._load_session_into_editor(updated)
+
+        def _on_save_err(exc: Exception) -> None:
+            self._update_action_buttons_for_ocr_state()
+            QMessageBox.warning(self, "Errore salvataggio ospite", str(exc))
+
+        self._run_bg(
+            "save_slot",
+            lambda: self._client.patch_guest_slot(sid, slot_index, guest_type=gt, data=data),
+            _on_saved,
+            on_err=_on_save_err,
+        )
         return True
 
     def _add_guest_slot(self) -> None:
-        """Aggiunge uno slot ospite alla camera corrente (`_add_guest_slot`)."""
+        """Aggiunge uno slot ospite alla camera corrente in background (`_add_guest_slot`)."""
         if not self._current_session:
             return
-        try:
-            updated = self._client.add_guest_slot(self._current_session["id"])
+        sid = self._current_session["id"]
+
+        def _on_added(updated: dict[str, Any]) -> None:
             self._load_session_into_editor(updated)
             self.guest_tabs.setCurrentIndex(self.guest_tabs.count() - 1)
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore aggiunta ospite", str(exc))
+
+        self._run_bg(
+            "guest_slot_mutation",
+            lambda: self._client.add_guest_slot(sid),
+            _on_added,
+            on_err=lambda exc: QMessageBox.warning(self, "Errore aggiunta ospite", str(exc)),
+        )
 
     def _remove_current_guest_slot(self) -> None:
-        """Rimuove lo slot ospite correntemente visualizzato previa conferma (`_remove_current_guest_slot`)."""
+        """Rimuove lo slot ospite correntemente visualizzato previa conferma in background (`_remove_current_guest_slot`)."""
         if not self._current_session:
             return
         widget = self.guest_tabs.currentWidget()
@@ -2465,14 +2744,17 @@ class CheckinDesktopDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        try:
-            updated = self._client.delete_guest_slot(self._current_session["id"], widget.slot_index)
-            self._load_session_into_editor(updated)
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore rimozione ospite", str(exc))
+        sid = self._current_session["id"]
+        slot_index = widget.slot_index
+        self._run_bg(
+            "guest_slot_mutation",
+            lambda: self._client.delete_guest_slot(sid, slot_index),
+            self._load_session_into_editor,
+            on_err=lambda exc: QMessageBox.warning(self, "Errore rimozione ospite", str(exc)),
+        )
 
     def _submit_current_session_to_pms(self) -> None:
-        """Salva tutti gli slot pronti e invia ospiti + foto (documenti e garanzia) a TeamSystem senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
+        """Salva tutti gli slot pronti e invia ospiti + foto (documenti e garanzia) a TeamSystem in background senza effettuare check-in finale (`_submit_current_session_to_pms`)."""
         if not self._current_session:
             return
         processing_slots = [idx for idx, ed in sorted(self._guest_editors.items()) if ed.is_processing()]
@@ -2489,8 +2771,7 @@ class CheckinDesktopDialog(QDialog):
             )
             if ans_proc != QMessageBox.StandardButton.Yes:
                 return
-        if not self._save_all_guest_slots():
-            return
+
         total_slots = len(self._guest_editors)
         compiled_slots = sum(
             1
@@ -2512,29 +2793,67 @@ class CheckinDesktopDialog(QDialog):
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
+
         sid = self._current_session["id"]
+        slot_snapshots: list[tuple[int, str, dict[str, Any]]] = []
+        for slot_idx in sorted(self._guest_editors.keys()):
+            editor = self._guest_editors[slot_idx]
+            if editor.is_processing():
+                continue
+            gt, data = editor.collect_payload()
+            slot_snapshots.append((slot_idx, gt, data))
+
         self.btn_submit_pms.setEnabled(False)
         self.btn_submit_pms.setText("Invio a TeamSystem in corso...")
         upload_photos = self.upload_guarantee_cb.isChecked()
-        try:
-            res = self._client.submit_to_pms(
-                sid,
-                upload_guarantee=upload_photos,
-                upload_documents=upload_photos,
-                upload_auth_form=upload_photos,
-            )
-            updated = res.get("session") or self._client.get_session(sid)
-            self._load_session_into_editor(updated)
-            self.refresh_sessions()
-            att = res.get("attachments") or {}
-            QMessageBox.information(
-                self,
-                "Inviato a TeamSystem",
-                f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
-                f"Allegati caricati (Documenti + Carta + Modulo): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
-                "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
-            )
-        except Exception as exc:
+
+        def _do_save_and_submit() -> dict[str, Any]:
+            for slot_idx, gt, data in slot_snapshots:
+                try:
+                    self._client.patch_guest_slot(sid, slot_idx, guest_type=gt, data=data)
+                except Exception as exc:
+                    return {"stage": "save", "slot_idx": slot_idx, "error": exc}
+            try:
+                res = self._client.submit_to_pms(
+                    sid,
+                    upload_guarantee=upload_photos,
+                    upload_documents=upload_photos,
+                    upload_auth_form=upload_photos,
+                )
+                updated = res.get("session") or self._client.get_session(sid)
+                return {"stage": "ok", "res": res, "updated": updated}
+            except Exception as exc:
+                return {"stage": "submit", "error": exc}
+
+        def _on_submit_done(outcome: dict[str, Any]) -> None:
+            self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
+            stage = outcome.get("stage")
+            if stage == "save":
+                self._update_action_buttons_for_ocr_state()
+                QMessageBox.warning(
+                    self,
+                    f"Errore salvataggio Ospite {outcome.get('slot_idx')}",
+                    str(outcome.get("error")),
+                )
+                return
+            if stage == "ok":
+                res = outcome.get("res") or {}
+                updated = outcome.get("updated")
+                if updated is not None:
+                    self._load_session_into_editor(updated)
+                self.refresh_sessions()
+                att = res.get("attachments") or {}
+                QMessageBox.information(
+                    self,
+                    "Inviato a TeamSystem",
+                    f"{res.get('message') or 'Ospiti registrati nel tab Alloggi.'}\n"
+                    f"Allegati caricati (Documenti + Carta + Modulo): {att.get('uploaded', 0)} (già presenti: {att.get('skipped', 0)}).\n\n"
+                    "Promemoria: il check-in finale su TeamSystem resta manuale in reception.",
+                )
+                self._update_action_buttons_for_ocr_state()
+                return
+
+            exc = outcome.get("error")
             err_text = str(exc)
             exc_details = getattr(exc, "details", None)
             extra_errors = exc_details.get("errors") if isinstance(exc_details, dict) else None
@@ -2544,12 +2863,17 @@ class CheckinDesktopDialog(QDialog):
                     err_text = f"{err_text}\n\nDettaglio campi:\n" + "\n".join(f"• {line}" for line in missing_lines)
             QMessageBox.critical(self, "Errore invio a TeamSystem", err_text)
             self.refresh_sessions()
-        finally:
-            self.btn_submit_pms.setText("Invia a TeamSystem (Alloggi + Allegati)")
             self._update_action_buttons_for_ocr_state()
 
+        self._run_bg(
+            "submit_pms",
+            _do_save_and_submit,
+            _on_submit_done,
+            on_err=lambda exc: _on_submit_done({"stage": "submit", "error": exc}),
+        )
+
     def _delete_single_media_manual(self, media_id: str) -> None:
-        """Elimina manualmente dal Server una singola foto previa conferma dell'operatore (`_delete_single_media_manual`).
+        """Elimina manualmente dal Server in background una singola foto previa conferma dell'operatore (`_delete_single_media_manual`).
 
         Args:
             media_id (str): UUID del file immagine da eliminare.
@@ -2563,26 +2887,38 @@ class CheckinDesktopDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._client.delete_media_manual(media_id)
+
+        def _on_deleted(_res: Any) -> None:
             self.photo_viewer.clear_cache(media_id)
             self.refresh_sessions()
-        except Exception as exc:
-            QMessageBox.warning(self, "Errore eliminazione foto", str(exc))
+
+        self._run_bg(
+            "delete_media",
+            lambda: self._client.delete_media_manual(media_id),
+            _on_deleted,
+            on_err=lambda exc: QMessageBox.warning(self, "Errore eliminazione foto", str(exc)),
+        )
 
     def _on_allow_mobile_pms_toggled(self, checked: bool) -> None:
-        """Abilita o disabilita sul Server l'invio diretto a TeamSystem da iPad/Smartphone (`_on_allow_mobile_pms_toggled`).
+        """Abilita o disabilita sul Server in background l'invio diretto a TeamSystem da iPad/Smartphone (`_on_allow_mobile_pms_toggled`).
 
         Args:
             checked (bool): Nuovo stato della checkbox.
         """
-        try:
-            self._client.update_config(allow_mobile_direct_pms_submit=bool(checked))
-        except Exception as exc:
+        val = bool(checked)
+
+        def _on_err(exc: Exception) -> None:
             self.allow_mobile_pms_cb.blockSignals(True)
-            self.allow_mobile_pms_cb.setChecked(not bool(checked))
+            self.allow_mobile_pms_cb.setChecked(not val)
             self.allow_mobile_pms_cb.blockSignals(False)
             self._show_checkin_api_warning("Errore aggiornamento impostazione iPad", exc)
+
+        self._run_bg(
+            "toggle_mobile_pms",
+            lambda: self._client.update_config(allow_mobile_direct_pms_submit=val),
+            lambda _res: None,
+            on_err=_on_err,
+        )
 
     def _open_auth_form_in_browser(self) -> None:
         """Apre il Modulo Autorizzazione precompilato della sessione corrente nel browser predefinito (`_open_auth_form_in_browser`)."""
@@ -2657,17 +2993,22 @@ class CheckinDesktopDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._ocr_poll_timer.stop()
-            self._client.delete_session(sid)
+        self._ocr_poll_timer.stop()
+
+        def _on_deleted(_res: Any) -> None:
             self.photo_viewer.clear_cache()
             self._current_session = None
             self.refresh_sessions()
-        except Exception as exc:
-            self._show_checkin_api_warning("Errore eliminazione sessione", exc)
+
+        self._run_bg(
+            "delete_session",
+            lambda: self._client.delete_session(sid),
+            _on_deleted,
+            on_err=lambda exc: self._show_checkin_api_warning("Errore eliminazione sessione", exc),
+        )
 
     def _purge_visible_or_all_sessions(self) -> None:
-        """Elimina tutte le sessioni visualizzate (o l'intera coda) e le relative foto per ripartire da zero (`_purge_visible_or_all_sessions`)."""
+        """Elimina tutte le sessioni visualizzate (o l'intera coda) e le relative foto in background per ripartire da zero (`_purge_visible_or_all_sessions`)."""
         if not self._sessions:
             return
         is_filtered = bool(str(self.filter_status_cb.currentData() or "")) or self.only_media_cb.isChecked()
@@ -2688,12 +3029,15 @@ class CheckinDesktopDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._ocr_poll_timer.stop()
+        self._ocr_poll_timer.stop()
+        filtered_ids = [str(s["id"]) for s in self._sessions if s.get("id")]
+
+        def _do_purge() -> dict[str, Any]:
             if is_filtered:
-                res = self._client.purge_sessions(session_ids=[str(s["id"]) for s in self._sessions if s.get("id")])
-            else:
-                res = self._client.purge_sessions(delete_all=True)
+                return self._client.purge_sessions(session_ids=filtered_ids)
+            return self._client.purge_sessions(delete_all=True)
+
+        def _on_purged(res: dict[str, Any]) -> None:
             self.photo_viewer.clear_cache()
             self._current_session = None
             self.refresh_sessions()
@@ -2704,5 +3048,10 @@ class CheckinDesktopDialog(QDialog):
                 f"{res.get('deleted_files', 0)} foto "
                 f"({_format_bytes_mb(int(res.get('freed_bytes') or 0))}).",
             )
-        except Exception as exc:
-            self._show_checkin_api_warning("Errore svuotamento coda", exc)
+
+        self._run_bg(
+            "purge_sessions",
+            _do_purge,
+            _on_purged,
+            on_err=lambda exc: self._show_checkin_api_warning("Errore svuotamento coda", exc),
+        )

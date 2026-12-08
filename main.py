@@ -84,6 +84,11 @@ __all__ = ["MainWindow", "launch_application"]
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PaoloSoft.Hospitality.Client")
+        except Exception:
+            pass
     raw_args = sys.argv[1:]
     try:
         if _should_launch_tray_only(raw_args):

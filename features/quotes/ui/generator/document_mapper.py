@@ -1,8 +1,7 @@
 """Modulo `features/quotes/ui/generator/document_mapper.py` dedicato a documento mapper (del modulo Preventivi e Conferme)."""
 import datetime
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.document import Document
 from features.quotes.domain.enums import DocumentKind, DiscountType
@@ -134,55 +133,29 @@ class GeneratorDocumentMapperMixin:
         source_quote = (
             self.source_quote_hash if kind == DocumentKind.CONFIRMATION else None
         )
-        use_remote = session is None or is_http_thin_client()
         if self.loaded_document_id is not None:
-            if use_remote:
-                existing_meta = getattr(self, "_loaded_quote_meta", None) or {}
-                if int(existing_meta.get("id") or 0) != int(self.loaded_document_id):
-                    sdk = PaoloSoftApiClient.from_active_config()
-                    try:
-                        existing_meta = sdk.core.get_quote(int(self.loaded_document_id)) or {}
-                    except Exception:
-                        existing_meta = {}
-                    finally:
-                        sdk.close()
-                if existing_meta:
-                    ex_kind = str(existing_meta.get("kind") or "").strip().upper()
-                    if ex_kind == kind.value:
-                        prog_num = int(existing_meta.get("progressive_number") or 1)
-                        ref_id = str(existing_meta.get("hash_id") or "")
-                        source_quote = existing_meta.get("source_quote_hash")
-                        existing_status_id = existing_meta.get("status_id")
-                    elif ex_kind == "Q" and kind == DocumentKind.CONFIRMATION:
-                        source_quote = existing_meta.get("hash_id")
-            else:
-                from features.quotes.persistence.models import DocumentModel
-
-                existing_doc = session.get(DocumentModel, self.loaded_document_id)
-                if existing_doc is not None:
-                    if existing_doc.document_type == kind.value:
-                        prog_num = existing_doc.progressive_number or 1
-                        ref_id = existing_doc.document_hash_id or ""
-                        source_quote = existing_doc.source_quote_hash
-                        existing_status_id = existing_doc.status_id
-                    elif (
-                        existing_doc.document_type == "Q"
-                        and kind == DocumentKind.CONFIRMATION
-                    ):
-                        source_quote = existing_doc.document_hash_id
+            existing_meta = getattr(self, "_loaded_quote_meta", None) or {}
+            if int(existing_meta.get("id") or 0) != int(self.loaded_document_id):
+                try:
+                    existing_meta = get_shared_api_client().core.get_quote(int(self.loaded_document_id)) or {}
+                except Exception:
+                    existing_meta = {}
+            if existing_meta:
+                ex_kind = str(existing_meta.get("kind") or "").strip().upper()
+                if ex_kind == kind.value:
+                    prog_num = int(existing_meta.get("progressive_number") or 1)
+                    ref_id = str(existing_meta.get("hash_id") or "")
+                    source_quote = existing_meta.get("source_quote_hash")
+                    existing_status_id = existing_meta.get("status_id")
+                elif ex_kind == "Q" and kind == DocumentKind.CONFIRMATION:
+                    source_quote = existing_meta.get("hash_id")
 
         rp_id = self.rate_plan_combo.currentData()
         rp_name = ""
         rp_conditions = ""
-        rate_plans_remote = CatalogHttpCache.get_items("rate_plans") if use_remote else ()
-        if not use_remote:
-            from features.quotes.persistence.models import RatePlan
+        rate_plans_remote = CatalogHttpCache.get_items("rate_plans")
         if rp_id:
-            rp = (
-                next((r for r in rate_plans_remote if r.id == rp_id), None)
-                if use_remote
-                else session.get(RatePlan, rp_id)
-            )
+            rp = next((r for r in rate_plans_remote if r.id == rp_id), None)
             if rp:
                 rp_snap = self.loaded_rate_plan_snapshot
                 if (
@@ -202,11 +175,7 @@ class GeneratorDocumentMapperMixin:
                 None
             )
             if first_room_rp_id:
-                first_rp = (
-                    next((r for r in rate_plans_remote if r.id == first_room_rp_id), None)
-                    if use_remote
-                    else session.get(RatePlan, first_room_rp_id)
-                )
+                first_rp = next((r for r in rate_plans_remote if r.id == first_room_rp_id), None)
                 if first_rp:
                     rp_id = first_rp.id
                     rp_name = first_rp.get_localized("name", lang)
@@ -305,23 +274,14 @@ class GeneratorDocumentMapperMixin:
                 order += 1
 
         if self.exp_group.isChecked() and validity:
-            if use_remote:
-                exp_sec = next(
-                    (
-                        s
-                        for s in CatalogHttpCache.get_items("template_sections")
-                        if s.internal_name == "Scadenza Offerta"
-                    ),
-                    None,
-                )
-            else:
-                from features.quotes.persistence.models import TemplateSection
-
-                exp_sec = (
-                    session.query(TemplateSection)
-                    .filter_by(internal_name="Scadenza Offerta")
-                    .first()
-                )
+            exp_sec = next(
+                (
+                    s
+                    for s in CatalogHttpCache.get_items("template_sections")
+                    if s.internal_name == "Scadenza Offerta"
+                ),
+                None,
+            )
             if exp_sec:
                 sec_snap = (getattr(self, "loaded_sec_snapshots", None) or {}).get(exp_sec.id)
                 if sec_snap and sec_snap.get("lang") == lang.code and sec_snap.get("title"):

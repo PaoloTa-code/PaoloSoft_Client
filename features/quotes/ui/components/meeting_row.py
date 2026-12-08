@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import (
     QSpinBox,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 from core.paths import resource_path
@@ -74,26 +73,11 @@ class MeetingRowComponent(GeneratorRowComponent):
         )
 
         self.meeting_combo = QComboBox()
-        if catalog_snapshot is None and is_http_thin_client():
+        if catalog_snapshot is None:
             catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code())
             self._catalog_snapshot = catalog_snapshot
-        if catalog_snapshot is not None:
-            for mr_id, mr_label in catalog_snapshot.meeting_rooms:
-                self.meeting_combo.addItem(mr_label, mr_id)
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import MeetingRoom
-
-            session = get_session()
-            try:
-                for mr in (
-                    session.query(MeetingRoom)
-                    .order_by(MeetingRoom.sort_order.asc(), MeetingRoom.id.asc())
-                    .all()
-                ):
-                    self.meeting_combo.addItem(mr.get_localized("name", get_ui_lang_code()), mr.id)
-            finally:
-                session.close()
+        for mr_id, mr_label in catalog_snapshot.meeting_rooms:
+            self.meeting_combo.addItem(mr_label, mr_id)
 
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
@@ -154,24 +138,12 @@ class MeetingRowComponent(GeneratorRowComponent):
         """
         mr_id = self.meeting_combo.currentData()
         if mr_id:
-            if is_http_thin_client():
-                mr_obj = next(
-                    (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
-                    None,
-                )
-                if mr_obj and mr_obj.default_net_rate is not None:
-                    self.net_rate_spin.setValue(mr_obj.default_net_rate)
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import MeetingRoom
-
-                s = get_session()
-                try:
-                    mr_obj = s.get(MeetingRoom, mr_id)
-                    if mr_obj and mr_obj.default_net_rate is not None:
-                        self.net_rate_spin.setValue(mr_obj.default_net_rate)
-                finally:
-                    s.close()
+            mr_obj = next(
+                (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
+                None,
+            )
+            if mr_obj and mr_obj.default_net_rate is not None:
+                self.net_rate_spin.setValue(mr_obj.default_net_rate)
         self.populate_layouts(preserve_custom=False)
         item_data = self.layout_combo.currentData()
         if isinstance(item_data, dict) and item_data.get("max_occupancy"):
@@ -208,44 +180,11 @@ class MeetingRowComponent(GeneratorRowComponent):
         layouts = []
         default_layout_name = ""
         eff_snap = catalog_snapshot or self._catalog_snapshot
-        if eff_snap is None and is_http_thin_client():
+        if eff_snap is None:
             eff_snap = CatalogSnapshot.load_remote(lang)
 
-        if mr_id:
-            if eff_snap is not None:
-                layouts, default_layout_name = eff_snap.get_meeting_layouts(mr_id, lang)
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import MeetingRoomLayout
-
-                s = get_session()
-                try:
-                    db_layouts = (
-                        s.query(MeetingRoomLayout)
-                        .filter_by(meeting_room_id=mr_id)
-                        .order_by(
-                            MeetingRoomLayout.sort_order.asc(),
-                            MeetingRoomLayout.id.asc(),
-                        )
-                        .all()
-                    )
-                    for lay in db_layouts:
-                        display_name = lay.get_localized("name", lang)
-                        name_it = lay.get_raw_localized("name", "IT") or display_name
-                        name_en = lay.get_raw_localized("name", "EN") or display_name
-                        l_dict = {
-                            "id": lay.id,
-                            "name": display_name,
-                            "name_it": name_it,
-                            "name_en": name_en,
-                            "max_occupancy": lay.max_occupancy or 30,
-                            "is_default": lay.is_default,
-                        }
-                        layouts.append(l_dict)
-                        if lay.is_default:
-                            default_layout_name = display_name
-                finally:
-                    s.close()
+        if mr_id and eff_snap is not None:
+            layouts, default_layout_name = eff_snap.get_meeting_layouts(mr_id, lang)
 
         if not layouts:
             fallback_names = [
@@ -323,25 +262,14 @@ class MeetingRowComponent(GeneratorRowComponent):
             preserve_custom (bool): Parametro relativo a conservazione personalizzato (`preserve_custom`).
             catalog_snapshot (Optional[CatalogSnapshot]): Parametro relativo a catalogo snapshot (`catalog_snapshot`).
         """
-        if catalog_snapshot is None and (session is None or is_http_thin_client()):
+        if catalog_snapshot is None:
             catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code())
-        if catalog_snapshot is not None:
-            self._catalog_snapshot = catalog_snapshot
+        self._catalog_snapshot = catalog_snapshot
         curr_mr_id = self.meeting_combo.currentData()
         prev_b = self.meeting_combo.blockSignals(True)
         try:
             self.meeting_combo.clear()
-            if catalog_snapshot is not None:
-                mr_items = catalog_snapshot.meeting_rooms
-            else:
-                from features.quotes.persistence.models import MeetingRoom
-
-                mr_items = [
-                    (mr.id, mr.get_localized("name", get_ui_lang_code()))
-                    for mr in session.query(MeetingRoom)
-                    .order_by(MeetingRoom.sort_order.asc(), MeetingRoom.id.asc())
-                    .all()
-                ]
+            mr_items = catalog_snapshot.meeting_rooms
             for mr_id, mr_label in mr_items:
                 self.meeting_combo.addItem(mr_label, mr_id)
             if curr_mr_id is not None:
@@ -477,15 +405,10 @@ class MeetingRowComponent(GeneratorRowComponent):
             mr_name = meeting_snap["name"]
             mr_desc = meeting_snap.get("description") or ""
         elif mr_id:
-            if session is None or is_http_thin_client():
-                mr_obj = next(
-                    (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
-                    None,
-                )
-            else:
-                from features.quotes.persistence.models import MeetingRoom
-
-                mr_obj = session.get(MeetingRoom, mr_id)
+            mr_obj = next(
+                (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
+                None,
+            )
             if mr_obj:
                 mr_name = mr_obj.get_localized("name", lang) or mr_name
                 mr_desc = mr_obj.get_localized("description", lang)

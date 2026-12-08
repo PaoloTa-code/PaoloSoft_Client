@@ -5,7 +5,7 @@ import os
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -501,6 +501,23 @@ class HomeTab(QWidget):
         header_layout = QHBoxLayout(header_card)
         header_layout.setContentsMargins(22, 18, 22, 18)
         header_layout.setSpacing(16)
+
+        from ui.shell.app_icon import get_app_icon_png_path
+
+        brand_icon_path = get_app_icon_png_path()
+        if brand_icon_path and os.path.isfile(brand_icon_path):
+            brand_lbl = QLabel()
+            brand_lbl.setFixedSize(46, 46)
+            brand_lbl.setStyleSheet("background: transparent; border: none;")
+            brand_lbl.setPixmap(
+                QPixmap(brand_icon_path).scaled(
+                    46,
+                    46,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            header_layout.addWidget(brand_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
 
         title_col = QVBoxLayout()
         title_col.setContentsMargins(0, 0, 0, 0)

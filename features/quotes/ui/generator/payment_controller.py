@@ -5,7 +5,6 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 logger = logging.getLogger(__name__)
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.service_ports import get_payments_service_client
 from core.ui_ports import create_payment_link_dialog
@@ -46,21 +45,12 @@ class GeneratorPaymentMixin:
                     self.payment_link_container.setVisible(False)
 
     def _load_system_settings_for_payments(self):
-        """Recupera le impostazioni di sistema da cache HTTP o DB locale (`_load_system_settings_for_payments`).
+        """Recupera le impostazioni di sistema dalla cache HTTP (`_load_system_settings_for_payments`).
 
         Returns:
-            Any: Oggetto o DTO `SystemSettings` corrente, oppure `None`.
+            Any: DTO `SystemSettings` corrente, oppure `None`.
         """
-        if is_http_thin_client():
-            return CatalogHttpCache.get_system_settings()
-        from core.db.engine import get_session
-        from features.quotes.persistence.models import SystemSettings
-
-        session = get_session()
-        try:
-            return session.query(SystemSettings).first()
-        finally:
-            session.close()
+        return CatalogHttpCache.get_system_settings()
 
     def _init_payment_link_defaults(self) -> None:
         """Avvia, configura o prepara pagamento link valori predefiniti (`_init_payment_link_defaults`) di `GeneratorPaymentMixin`.
@@ -119,28 +109,16 @@ class GeneratorPaymentMixin:
         self._update_payment_link_amount_from_target()
 
     def _calculate_current_grand_total(self) -> float:
-        """Calcola corrente grand totale (`_calculate_current_grand_total`) di `GeneratorPaymentMixin`.
+        """Calcola il totale generale corrente del documento (`_calculate_current_grand_total`) di `GeneratorPaymentMixin`.
 
         Returns:
-            float: Valore numerico o monetario calcolato.
+            float: Importo totale calcolato o `0.0` in caso di errore.
         """
-        if is_http_thin_client():
-            try:
-                doc = self.build_domain_document(None, for_preview=True)
-                return getattr(doc, "grand_total", 0.0) or 0.0
-            except Exception:
-                return 0.0
-
-        from core.db.engine import get_session
-
-        session = get_session()
         try:
-            doc = self.build_domain_document(session, for_preview=True)
+            doc = self.build_domain_document(None, for_preview=True)
             return getattr(doc, "grand_total", 0.0) or 0.0
         except Exception:
             return 0.0
-        finally:
-            session.close()
 
     def _update_payment_link_amount_from_target(self) -> None:
         """Aggiorna e sincronizza pagamento link importo da destinazione / target (`_update_payment_link_amount_from_target`) di `GeneratorPaymentMixin`.
@@ -169,21 +147,11 @@ class GeneratorPaymentMixin:
         if not room_type_id:
             return ""
         try:
-            if is_http_thin_client():
-                rt = next(
-                    (i for i in CatalogHttpCache.get_items("room_types") if i.id == room_type_id),
-                    None,
-                )
-                return str(getattr(rt, "pms_room_code", "") or "").strip() if rt else ""
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import RoomType
-
-            session = get_session()
-            try:
-                rt = session.get(RoomType, room_type_id)
-                return str(getattr(rt, "pms_room_code", "") or "").strip() if rt else ""
-            finally:
-                session.close()
+            rt = next(
+                (i for i in CatalogHttpCache.get_items("room_types") if i.id == room_type_id),
+                None,
+            )
+            return str(getattr(rt, "pms_room_code", "") or "").strip() if rt else ""
         except Exception:
             return ""
 

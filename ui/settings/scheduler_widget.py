@@ -1,9 +1,7 @@
 """Modulo `ui/settings/scheduler_widget.py` dedicato a scheduler widget grafico (del pannello Impostazioni dell'interfaccia PyQt6)."""
 from __future__ import annotations
 
-import importlib.util
 import logging
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -12,20 +10,16 @@ from PyQt6.QtCore import Qt, QTime
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QMessageBox,
     QTableWidgetItem,
     QWidget,
 )
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import get_active_server_profile, is_http_thin_client
+from api_sdk.client import get_shared_api_client
+from api_sdk.client_config import get_active_server_profile
 from core.config import get_service_endpoint
-from core.paths import app_dir
-from core.win32_session import get_desktop_session_state
 from microservices.clients import (
     CoreApiClient,
-    MessagingServiceClient,
     PmsServiceClient,
 )
 from ui.shell.async_runner import BackgroundTask, TaskManager, stop_background_task
@@ -33,23 +27,6 @@ from .scheduler_editor_panel import build_scheduler_widget_ui
 
 logger = logging.getLogger(__name__)
 
-def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di `services.scheduler` escludendo cartelle vuote/namespace (`_has_module_spec`).
-
-    Args:
-        module_name (str): Nome del modulo da verificare.
-
-    Returns:
-        bool: `True` se disponibile come modulo reale (non namespace package residuo) nel runtime corrente.
-    """
-    try:
-        spec = importlib.util.find_spec(module_name)
-        return spec is not None and bool(getattr(spec, "origin", None))
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
-
-
-_HAS_SCHEDULER = _has_module_spec("services.scheduler")
 SYSTEM_REPORT_JOB_KEYS: frozenset[str] = frozenset({"options.check_expired", "db.backup"})
 
 
@@ -138,26 +115,8 @@ class WindowsTaskStatus:
     last_result: str = "-"
 
 
-def _get_scheduler_pkg() -> Any:
-    """Carica in modo lazy `services.scheduler` quando disponibile sulla workstation Server (`_get_scheduler_pkg`).
-
-    Returns:
-        Any: Modulo `services.scheduler` completo se presente, altrimenti `None`.
-    """
-    if not _HAS_SCHEDULER:
-        return None
-    try:
-        import services.scheduler as _pkg
-
-        if not hasattr(_pkg, "normalize_delivery_channel") or not hasattr(_pkg, "load_saved_task_specs"):
-            return None
-        return _pkg
-    except ImportError:
-        return None
-
-
 def _normalize_channel(value: Any, *, allow_none: bool = False, allow_empty: bool = False) -> str:
-    """Normalizza canale di recapito senza richiedere `services.scheduler` (`_normalize_channel`).
+    """Normalizza il codice canale di recapito (`_normalize_channel`).
 
     Args:
         value (Any): Valore grezzo del canale (`email`, `whatsapp`, `both`, `none`).
@@ -167,10 +126,6 @@ def _normalize_channel(value: Any, *, allow_none: bool = False, allow_empty: boo
     Returns:
         str: Codice canale normalizzato.
     """
-    pkg = _get_scheduler_pkg()
-    norm_fn = getattr(pkg, "normalize_delivery_channel", None) if pkg is not None else None
-    if callable(norm_fn):
-        return norm_fn(value, allow_none=allow_none, allow_empty=allow_empty)
     raw = str(value or "").strip().lower()
     if not raw and allow_empty:
         return ""
@@ -181,30 +136,25 @@ def _normalize_channel(value: Any, *, allow_none: bool = False, allow_empty: boo
 
 
 def load_saved_task_specs() -> list[ScheduledTaskSpec]:
-    """Carica le configurazioni pianificate tramite `services.scheduler` in modo lazy (`load_saved_task_specs`).
+    """Restituisce lista vuota nel Thin Client HTTP: le specifiche task sono caricate dal Server (`load_saved_task_specs`).
 
     Returns:
-        list[ScheduledTaskSpec]: Elenco delle configurazioni task disponibili, oppure lista vuota su Client HTTP.
+        list[ScheduledTaskSpec]: Lista vuota.
     """
-    pkg = _get_scheduler_pkg()
-    if pkg is None:
-        return []
-    return pkg.load_saved_task_specs()
+    return []
 
 
 def list_paolosoft_tasks(specs: Optional[list[Any]] = None) -> list[WindowsTaskStatus]:
-    """Interroga lo stato dei task Windows tramite `services.scheduler` in modo lazy (`list_paolosoft_tasks`).
+    """Restituisce lista vuota nel Thin Client HTTP: i task pianificati girano sul Server (`list_paolosoft_tasks`).
 
     Args:
-        specs (Optional[list[Any]]): Specifiche task opzionali da interrogare su Windows Task Scheduler.
+        specs (Optional[list[Any]]): Specifiche ignorate nel Thin Client HTTP.
 
     Returns:
-        list[WindowsTaskStatus]: Stato corrente dei task pianificati, oppure lista vuota su Client HTTP.
+        list[WindowsTaskStatus]: Lista vuota.
     """
-    pkg = _get_scheduler_pkg()
-    if pkg is None:
-        return []
-    return pkg.list_paolosoft_tasks(specs)
+    _ = specs
+    return []
 
 
 _WEEKDAY_CHOICES: tuple[tuple[str, str], ...] = (
@@ -326,19 +276,17 @@ class SchedulerSettingsWidget(QWidget):
         return source or "-"
 
     def _setup_ui(self) -> None:
-        """Esegue l'operazione di configurazione interfaccia utente (UI) (`_setup_ui`) di `SchedulerSettingsWidget`.
-        """
+        """Configura l'interfaccia grafica dello scheduler remoto del Server (`_setup_ui`)."""
         build_scheduler_widget_ui(self, _WEEKDAY_CHOICES)
-        if is_http_thin_client() or _get_scheduler_pkg() is None:
-            self.title_lbl.setText(self.tr("Pianificazione Automatica (Scheduler Server)"))
-            self.refresh_btn.setText(self.tr("🔄 Aggiorna Stato Server"))
-            self.export_all_btn.setVisible(False)
-            self.register_all_btn.setVisible(False)
-            self.server_scheduler_toggle_btn.setVisible(True)
-            self.scheduler_engine_status_lbl.setVisible(True)
-            hdr_item = self.tasks_table.horizontalHeaderItem(3)
-            if hdr_item is not None:
-                hdr_item.setText(self.tr("Stato Scheduler"))
+        self.title_lbl.setText(self.tr("Pianificazione Automatica (Scheduler Server)"))
+        self.refresh_btn.setText(self.tr("🔄 Aggiorna Stato Server"))
+        self.export_all_btn.setVisible(False)
+        self.register_all_btn.setVisible(False)
+        self.server_scheduler_toggle_btn.setVisible(True)
+        self.scheduler_engine_status_lbl.setVisible(True)
+        hdr_item = self.tasks_table.horizontalHeaderItem(3)
+        if hdr_item is not None:
+            hdr_item.setText(self.tr("Stato Scheduler"))
 
     def _format_schedule_summary(self, spec: ScheduledTaskSpec) -> str:
         """Formatta e genera l'output per pianificazione riepilogo (`_format_schedule_summary`) di `SchedulerSettingsWidget`.
@@ -367,11 +315,7 @@ class SchedulerSettingsWidget(QWidget):
             str: Stringa formattata o percorso risultante dall'elaborazione.
         """
         opts = spec.options or {}
-        pkg = _get_scheduler_pkg()
-        if pkg is not None and not is_http_thin_client():
-            defaults = pkg.resolve_task_default_delivery(spec.job_key)
-        else:
-            defaults = dict(self._current_defaults or {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""})
+        defaults = dict(self._current_defaults or {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""})
         is_system = spec.job_key in SYSTEM_REPORT_JOB_KEYS
         ov_ch = _normalize_channel(
             opts.get("delivery_channel"),
@@ -410,21 +354,12 @@ class SchedulerSettingsWidget(QWidget):
         return " ".join(parts)
 
     def _load_system_report_defaults(self) -> None:
-        """Carica e inizializza sistema report valori predefiniti (`_load_system_report_defaults`) di `SchedulerSettingsWidget`.
-        """
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sys_def = sdk.core.get_scheduler_system_defaults().get("defaults") or {}
-                finally:
-                    sdk.close()
-            except Exception as exc:
-                logger.debug("Could not load scheduler system defaults via HTTP: %s", exc)
-                sys_def = {}
-        else:
-            sys_def = pkg.get_system_report_defaults()
+        """Carica i destinatari predefiniti dei report di sistema dal Server HTTP (`_load_system_report_defaults`)."""
+        try:
+            sys_def = get_shared_api_client().core.get_scheduler_system_defaults().get("defaults") or {}
+        except Exception as exc:
+            logger.debug("Could not load scheduler system defaults via HTTP: %s", exc)
+            sys_def = {}
         self._current_defaults = dict(sys_def or {})
         idx = self.sys_report_channel_combo.findData(sys_def.get("channel") or "none")
         self.sys_report_channel_combo.setCurrentIndex(max(0, idx))
@@ -437,31 +372,20 @@ class SchedulerSettingsWidget(QWidget):
         limit: int = 20,
         report_key: Optional[str] = None,
     ) -> list[dict[str, Any]]:
-        """Recupera e restituisce recenti invii (`_fetch_recent_dispatches`) di `SchedulerSettingsWidget`.
+        """Recupera gli invii recenti dei report tramite le API REST del Server (`_fetch_recent_dispatches`).
 
         Args:
-            limit (int): Numero massimo di record o messaggi da restituire.
-            report_key (Optional[str]): Parametro relativo a report chiave (`report_key`).
+            limit (int): Numero massimo di record da restituire.
+            report_key (Optional[str]): Chiave opzionale del report da filtrare.
 
         Returns:
-            list[dict[str, Any]]: Dizionario strutturato con i dati risultanti dall'operazione.
+            list[dict[str, Any]]: Elenco degli invii recenti registrati.
         """
-        if is_http_thin_client():
-            try:
-                return CoreApiClient().list_report_dispatches(limit=limit, report_key=report_key)
-            except Exception as exc:
-                logger.debug("Core API dispatches unavailable in Thin Client mode: %s", exc)
-                return []
         try:
-            from core.db.report_dispatches import ReportDispatchStore
-
-            return ReportDispatchStore.list_dispatches(limit=limit, report_key=report_key)
-        except ImportError:
-            try:
-                return CoreApiClient().list_report_dispatches(limit=limit, report_key=report_key)
-            except Exception as exc:
-                logger.debug("Core API dispatches fallback unavailable: %s", exc)
-                return []
+            return CoreApiClient().list_report_dispatches(limit=limit, report_key=report_key)
+        except Exception as exc:
+            logger.debug("Core API dispatches unavailable in Thin Client mode: %s", exc)
+            return []
 
     def _refresh_dispatches_table(self) -> None:
         """Aggiorna e sincronizza invii tabella (`_refresh_dispatches_table`) di `SchedulerSettingsWidget`.
@@ -513,8 +437,6 @@ class SchedulerSettingsWidget(QWidget):
 
     def _update_server_scheduler_controls(self) -> None:
         """Aggiorna etichetta e pulsante di attivazione/arresto dello scheduler remoto del Server (`_update_server_scheduler_controls`)."""
-        if not (is_http_thin_client() or _get_scheduler_pkg() is None):
-            return
         self.server_scheduler_toggle_btn.setVisible(True)
         self.scheduler_engine_status_lbl.setVisible(True)
         from ui.button_styles import apply_button_style
@@ -583,11 +505,7 @@ class SchedulerSettingsWidget(QWidget):
             Returns:
                 dict[str, Any]: Stato amministrativo restituito da `PUT /api/v1/system/admin`.
             """
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                return sdk.core.update_system_admin(scheduler_engine_enabled=target_enabled)
-            finally:
-                sdk.close()
+            return get_shared_api_client().core.update_system_admin(scheduler_engine_enabled=target_enabled)
 
         def _done(res: dict[str, Any]) -> None:
             """Elabora la risposta del Server e ricarica la tabella task (`_done`).
@@ -672,82 +590,62 @@ class SchedulerSettingsWidget(QWidget):
             dict[str, str],
             Optional[dict[str, Any]],
         ]:
-            """Recupera e restituisce scheduler snapshot (`_fetch_scheduler_snapshot`) di `SchedulerSettingsWidget`.
+            """Recupera dal Server i task pianificati, i relativi stati e gli ultimi esiti (`_fetch_scheduler_snapshot`).
 
             Returns:
                 tuple[list[ScheduledTaskSpec], dict[str, WindowsTaskStatus], dict[str, str], Optional[dict[str, Any]]]: Snapshot dei task, stati, ultimi risultati e metadati scheduler remoto.
             """
-            pkg = _get_scheduler_pkg()
-            if is_http_thin_client() or pkg is None:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    raw_res = sdk.core.list_scheduler_tasks()
-                    runs = sdk.core.list_job_runs(limit=100).get("runs") or []
-                finally:
-                    sdk.close()
-                running = bool(raw_res.get("scheduler_running", False))
-                cfg_enabled = raw_res.get("scheduler_engine_enabled")
-                env_disabled = bool(raw_res.get("scheduler_disabled_by_env", False))
-                reason = str(raw_res.get("scheduler_status_reason") or "").strip().lower()
-                if not reason:
-                    if running:
-                        reason = "running"
-                    elif env_disabled:
-                        reason = "disabled_by_env"
-                    elif cfg_enabled is False:
-                        reason = "disabled_in_config"
-                    else:
-                        reason = "stopped"
-                remote_info = {
-                    "reachable": True,
-                    "running": running,
-                    "enabled_config": cfg_enabled,
-                    "env_disabled": env_disabled,
-                    "reason": reason,
-                }
-                raw_tasks = list(raw_res.get("tasks") or [])
-                specs: list[ScheduledTaskSpec] = []
-                status_map: dict[str, WindowsTaskStatus] = {}
-                latest_map: dict[str, str] = {}
-                for raw_task in raw_tasks:
-                    sp = ScheduledTaskSpec.from_dict(raw_task)
-                    specs.append(sp)
-                    if not sp.enabled:
-                        state_str = self.tr("Disabilitato")
-                    elif running:
-                        state_str = self.tr("Server Attivo")
-                    elif reason == "disabled_by_env":
-                        state_str = self.tr("Scheduler Bloccato (ENV)")
-                    elif reason == "disabled_in_config":
-                        state_str = self.tr("Scheduler Spento (config)")
-                    else:
-                        state_str = self.tr("Scheduler Fermo sul Server")
-                    status_map[sp.task_name] = WindowsTaskStatus(
-                        task_name=sp.task_name,
-                        registered=running,
-                        enabled=bool(sp.enabled),
-                        state=state_str,
-                        next_run_time=str(raw_task.get("next_run_time") or "-") or "-",
-                    )
-                    match = next((lr for lr in runs if lr.get("job_name") == sp.job_key), None)
-                    if match:
-                        latest_map[sp.task_name] = f"{match.get('status')}: {str(match.get('summary') or '')[:36]}"
-                return specs, status_map, latest_map, remote_info
-
-            specs = load_saved_task_specs()
-            statuses = list_paolosoft_tasks(specs)
-            status_map = {s.task_name: s for s in statuses}
-            latest_map = {}
-            from core.db.job_runs import JobRunStore
-
-            for sp in specs:
-                st = status_map.get(sp.task_name)
-                if not st or not st.last_result:
-                    latest_runs = JobRunStore.list_runs(job_name=sp.job_key, limit=1)
-                    if latest_runs:
-                        lr = latest_runs[0]
-                        latest_map[sp.task_name] = f"{lr.get('status')}: {str(lr.get('summary') or '')[:36]}"
-            return specs, status_map, latest_map, None
+            sdk = get_shared_api_client()
+            raw_res = sdk.core.list_scheduler_tasks()
+            runs = sdk.core.list_job_runs(limit=100).get("runs") or []
+            running = bool(raw_res.get("scheduler_running", False))
+            cfg_enabled = raw_res.get("scheduler_engine_enabled")
+            env_disabled = bool(raw_res.get("scheduler_disabled_by_env", False))
+            reason = str(raw_res.get("scheduler_status_reason") or "").strip().lower()
+            if not reason:
+                if running:
+                    reason = "running"
+                elif env_disabled:
+                    reason = "disabled_by_env"
+                elif cfg_enabled is False:
+                    reason = "disabled_in_config"
+                else:
+                    reason = "stopped"
+            remote_info = {
+                "reachable": True,
+                "running": running,
+                "enabled_config": cfg_enabled,
+                "env_disabled": env_disabled,
+                "reason": reason,
+            }
+            raw_tasks = list(raw_res.get("tasks") or [])
+            specs: list[ScheduledTaskSpec] = []
+            status_map: dict[str, WindowsTaskStatus] = {}
+            latest_map: dict[str, str] = {}
+            for raw_task in raw_tasks:
+                sp = ScheduledTaskSpec.from_dict(raw_task)
+                specs.append(sp)
+                if not sp.enabled:
+                    state_str = self.tr("Disabilitato")
+                elif running:
+                    state_str = self.tr("Server Attivo")
+                elif reason == "disabled_by_env":
+                    state_str = self.tr("Scheduler Bloccato (ENV)")
+                elif reason == "disabled_in_config":
+                    state_str = self.tr("Scheduler Spento (config)")
+                else:
+                    state_str = self.tr("Scheduler Fermo sul Server")
+                status_map[sp.task_name] = WindowsTaskStatus(
+                    task_name=sp.task_name,
+                    registered=running,
+                    enabled=bool(sp.enabled),
+                    state=state_str,
+                    next_run_time=str(raw_task.get("next_run_time") or "-") or "-",
+                )
+                match = next((lr for lr in runs if lr.get("job_name") == sp.job_key), None)
+                if match:
+                    latest_map[sp.task_name] = f"{match.get('status')}: {str(match.get('summary') or '')[:36]}"
+            return specs, status_map, latest_map, remote_info
 
         def _apply_snapshot(
             snapshot: tuple[
@@ -967,13 +865,10 @@ class SchedulerSettingsWidget(QWidget):
             dict[str, Any]: Dizionario con `channel`, `email_recipients` e `whatsapp_recipients`.
         """
         key = (job_key or "").strip().lower()
+        sdk = get_shared_api_client()
         if key in ("breakfast.send_daily", "breakfast.send_forecast", "breakfast.send_weekly"):
             try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    bf = sdk.core.get_breakfast_config() or {}
-                finally:
-                    sdk.close()
+                bf = sdk.core.get_breakfast_config() or {}
                 if key in ("breakfast.send_daily", "breakfast.send_forecast"):
                     return {
                         "channel": str(bf.get("breakfast_delivery_channel") or "email"),
@@ -991,11 +886,7 @@ class SchedulerSettingsWidget(QWidget):
                 return {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""}
         if key == "housekeeping.send_daily":
             try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    hk = sdk.core.get_housekeeping_settings() or {}
-                finally:
-                    sdk.close()
+                hk = sdk.core.get_housekeeping_settings() or {}
                 raw_hk_email = hk.get("email_recipients") or hk.get("housekeeping_email_recipients") or ""
                 if isinstance(raw_hk_email, (list, tuple)):
                     hk_email_str = ", ".join(str(x).strip() for x in raw_hk_email if str(x).strip())
@@ -1015,11 +906,7 @@ class SchedulerSettingsWidget(QWidget):
         sys_def = getattr(self, "_system_defaults_cache", None)
         if not isinstance(sys_def, dict):
             try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sys_def = sdk.core.get_scheduler_system_defaults() or {}
-                finally:
-                    sdk.close()
+                sys_def = sdk.core.get_scheduler_system_defaults() or {}
                 self._system_defaults_cache = dict(sys_def)
             except Exception:
                 sys_def = {}
@@ -1036,11 +923,7 @@ class SchedulerSettingsWidget(QWidget):
             spec (ScheduledTaskSpec): Parametro relativo a specifica (`spec`).
             opts (dict[str, Any]): Parametro relativo a opts (`opts`).
         """
-        pkg = _get_scheduler_pkg()
-        if pkg is not None and not is_http_thin_client():
-            defaults = pkg.resolve_task_default_delivery(spec.job_key)
-        else:
-            defaults = self._resolve_thin_client_task_defaults(spec.job_key)
+        defaults = self._resolve_thin_client_task_defaults(spec.job_key)
         def_ch = str(defaults.get("channel") or ("none" if spec.job_key in SYSTEM_REPORT_JOB_KEYS else "email"))
         def_email = str(defaults.get("email_recipients") or "").strip()
         def_wa = str(defaults.get("whatsapp_recipients") or "").strip()
@@ -1268,21 +1151,16 @@ class SchedulerSettingsWidget(QWidget):
         )
 
     def _update_cli_preview(self) -> None:
-        """Aggiorna e sincronizza CLI anteprima (`_update_cli_preview`) di `SchedulerSettingsWidget`."""
+        """Aggiorna l'anteprima endpoint REST per l'esecuzione manuale del task sul Server (`_update_cli_preview`)."""
         if self._is_loading_editor:
             return
         spec = self.build_spec_from_editor()
         if spec is None:
             self.cli_preview_edit.setText("")
             return
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            prof = get_active_server_profile()
-            base = (prof.server_url or get_service_endpoint("core_api")).rstrip("/")
-            self.cli_preview_edit.setText(f"POST {base}/api/v1/scheduler/tasks/{spec.task_id}/run-now")
-            return
-        cmd, args_str, _ = pkg.resolve_executable_and_args(spec)
-        self.cli_preview_edit.setText(f'"{cmd}" {args_str}')
+        prof = get_active_server_profile()
+        base = (prof.server_url or get_service_endpoint("core_api")).rstrip("/")
+        self.cli_preview_edit.setText(f"POST {base}/api/v1/scheduler/tasks/{spec.task_id}/run-now")
 
     def _on_copy_cli(self) -> None:
         """Gestisce l'evento o il callback relativo a copia CLI (`_on_copy_cli`) di `SchedulerSettingsWidget`.
@@ -1292,37 +1170,25 @@ class SchedulerSettingsWidget(QWidget):
             QApplication.clipboard().setText(txt)
 
     def _on_save_system_defaults(self) -> None:
-        """Gestisce l'evento o il callback relativo a salvataggio sistema valori predefiniti (`_on_save_system_defaults`) di `SchedulerSettingsWidget`.
-        """
+        """Salva i destinatari predefiniti dei report di sistema sul Server HTTP (`_on_save_system_defaults`)."""
         em = self.sys_report_email_edit.text().strip()
         wa = self.sys_report_whatsapp_edit.text().strip()
         if not self._validate_delivery_fields(email_raw=em, whatsapp_raw=wa):
             return
         ch = str(self.sys_report_channel_combo.currentData() or "none")
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.put_scheduler_system_defaults(
-                    channel=ch,
-                    email_recipients=em,
-                    whatsapp_recipients=wa,
-                )
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Salvataggio"),
-                    self.tr("Impossibile salvare i predefiniti sul Server:\n{err}").format(err=exc),
-                )
-                return
-            finally:
-                sdk.close()
-        else:
-            pkg.save_system_report_defaults(
+        try:
+            get_shared_api_client().core.put_scheduler_system_defaults(
                 channel=ch,
                 email_recipients=em,
                 whatsapp_recipients=wa,
             )
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Salvataggio"),
+                self.tr("Impossibile salvare i predefiniti sul Server:\n{err}").format(err=exc),
+            )
+            return
         self.load_data()
         QMessageBox.information(
             self,
@@ -1331,29 +1197,21 @@ class SchedulerSettingsWidget(QWidget):
         )
 
     def _on_save_only(self) -> None:
-        """Gestisce l'evento o il callback relativo a salvataggio esclusivamente (`_on_save_only`) di `SchedulerSettingsWidget`.
-        """
+        """Salva la configurazione del task selezionato sul Server HTTP (`_on_save_only`)."""
         if not self._validate_editor_delivery_inputs():
             return
         spec = self.build_spec_from_editor()
         if spec is None:
             return
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.update_scheduler_task(spec.task_id, spec.to_dict())
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Salvataggio"),
-                    self.tr("Impossibile salvare la pianificazione sul Server:\n{err}").format(err=exc),
-                )
-                return
-            finally:
-                sdk.close()
-        else:
-            pkg.save_task_spec(spec)
+        try:
+            get_shared_api_client().core.update_scheduler_task(spec.task_id, spec.to_dict())
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Salvataggio"),
+                self.tr("Impossibile salvare la pianificazione sul Server:\n{err}").format(err=exc),
+            )
+            return
         self.load_data()
         QMessageBox.information(
             self,
@@ -1361,297 +1219,92 @@ class SchedulerSettingsWidget(QWidget):
             self.tr("Pianificazione di '{name}' salvata correttamente.").format(name=spec.display_name),
         )
 
-    def _run_windows_task_action(self, key: str, work_fn, done_fn) -> None:
-        """Esegue la procedura di Windows task asincrono / schedulato action (`_run_windows_task_action`) di `SchedulerSettingsWidget`.
-
-        Args:
-            key (str): Chiave identificativa del parametro, della sezione o dell'elemento.
-            work_fn: Funzione callable o callback per work funzione (`work_fn`).
-            done_fn: Funzione callable o callback per done funzione (`done_fn`).
-        """
-        if not self._run_async:
-            done_fn(work_fn())
-            return
-        self._task_manager.start(
-            key,
-            work_fn,
-            on_result=done_fn,
-            error_fallback=lambda exc: (False, str(exc)),
-        )
-
     def _on_save_and_apply(self) -> None:
-        """Gestisce l'evento o il callback relativo a salvataggio e applicazione (`_on_save_and_apply`) di `SchedulerSettingsWidget`.
-        """
+        """Salva e applica immediatamente il task sullo scheduler del Server (`_on_save_and_apply`)."""
         if not self._validate_editor_delivery_inputs():
             return
         spec = self.build_spec_from_editor()
         if spec is None:
             return
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.update_scheduler_task(spec.task_id, spec.to_dict())
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Salvataggio"),
-                    self.tr("Impossibile salvare la pianificazione sul Server:\n{err}").format(err=exc),
-                )
-                return
-            finally:
-                sdk.close()
-            self.load_data()
-            QMessageBox.information(
+        try:
+            get_shared_api_client().core.update_scheduler_task(spec.task_id, spec.to_dict())
+        except Exception as exc:
+            QMessageBox.critical(
                 self,
-                self.tr("Configurazione Salvata sul Server"),
-                self.tr(
-                    "Task '{name}' salvato sullo scheduler centrale del Server.\n"
-                    "Le impostazioni avranno effetto immediato sul microservizio Server."
-                ).format(name=spec.display_name),
+                self.tr("Errore Salvataggio"),
+                self.tr("Impossibile salvare la pianificazione sul Server:\n{err}").format(err=exc),
             )
             return
-        pkg.save_task_spec(spec)
-
-        def _done(res: tuple[bool, str]) -> None:
-            """Esegue l'operazione di done (`_done`) di `SchedulerSettingsWidget`.
-
-            Args:
-                res (tuple[bool, str]): Oggetto risultato restituito dall'operazione precedente.
-            """
-            ok, msg = res
-            self.load_data()
-            if ok:
-                QMessageBox.information(
-                    self,
-                    self.tr("Windows Task Scheduler"),
-                    self.tr("Task '{name}' applicato in Windows Task Scheduler.\n\n{msg}").format(
-                        name=spec.task_name,
-                        msg=msg,
-                    ),
-                )
-            else:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Registrazione Task"),
-                    self.tr("Impossibile registrare il task su Windows:\n{err}").format(err=msg),
-                )
-
-        self._run_windows_task_action("save_apply", lambda: pkg.register_windows_task(spec), _done)
+        self.load_data()
+        QMessageBox.information(
+            self,
+            self.tr("Configurazione Salvata sul Server"),
+            self.tr(
+                "Task '{name}' salvato sullo scheduler centrale del Server.\n"
+                "Le impostazioni avranno effetto immediato sul microservizio Server."
+            ).format(name=spec.display_name),
+        )
 
     def _on_register_all(self) -> None:
-        """Gestisce l'evento o il callback relativo a registrazione tutti gli elementi (`_on_register_all`) di `SchedulerSettingsWidget`.
-        """
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("La registrazione di Windows Task Scheduler viene eseguita solo sulla workstation Server."),
-            )
-            return
-        specs = load_saved_task_specs()
-
-        def _work() -> tuple[int, int, list[str]]:
-            """Esegue l'operazione di work (`_work`) di `SchedulerSettingsWidget`.
-
-            Returns:
-                tuple[int, int, list[str]]: Collezione degli elementi estratti o elaborati.
-            """
-            errors: list[str] = []
-            ok_count = 0
-            for sp in specs:
-                ok, msg = pkg.register_windows_task(sp)
-                if ok:
-                    ok_count += 1
-                else:
-                    errors.append(f"{sp.task_name}: {msg}")
-            return ok_count, len(specs), errors
-
-        def _done(res: tuple[int, int, list[str]]) -> None:
-            """Esegue l'operazione di done (`_done`) di `SchedulerSettingsWidget`.
-
-            Args:
-                res (tuple[int, int, list[str]]): Oggetto risultato restituito dall'operazione precedente.
-            """
-            ok_count, total_count, errors = res
-            self.load_data()
-            if errors:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Registrazione Parziale"),
-                    self.tr("Registrati {ok} task su {tot}.\nErrori:\n{errs}").format(
-                        ok=ok_count,
-                        tot=total_count,
-                        errs="\n".join(errors),
-                    ),
-                )
-            else:
-                QMessageBox.information(
-                    self,
-                    self.tr("Windows Task Scheduler"),
-                    self.tr("Tutti i {tot} task PaoloSoft sono stati registrati con successo.").format(tot=ok_count),
-                )
-
-        self._run_windows_task_action("register_all", _work, _done)
+        """Informa che la registrazione di Windows Task Scheduler avviene solo sul Server (`_on_register_all`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Gestione lato Server"),
+            self.tr("La registrazione di Windows Task Scheduler viene eseguita solo sulla workstation Server."),
+        )
 
     def _on_toggle_windows_task(self) -> None:
-        """Gestisce l'evento o il callback relativo a commutazione Windows task asincrono / schedulato (`_on_toggle_windows_task`) di `SchedulerSettingsWidget`.
-        """
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            spec = self.build_spec_from_editor()
-            if spec is not None:
-                spec.enabled = not bool(spec.enabled)
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.update_scheduler_task(spec.task_id, spec.to_dict())
-                except Exception as exc:
-                    QMessageBox.critical(
-                        self,
-                        self.tr("Errore Aggiornamento Task"),
-                        self.tr("Impossibile aggiornare lo stato del task sul Server:\n{err}").format(err=exc),
-                    )
-                    return
-                finally:
-                    sdk.close()
-                self.load_data()
-            return
+        """Abilita o disabilita il task selezionato sullo scheduler del Server (`_on_toggle_windows_task`)."""
         spec = self.build_spec_from_editor()
-        if spec is None:
-            return
-        st = self._statuses.get(spec.task_name)
-        if not st or not st.registered:
-            QMessageBox.information(
-                self,
-                self.tr("Task non registrato"),
-                self.tr("Il task non risulta ancora registrato in Windows. Usa 'Salva & Applica su Windows' prima."),
-            )
-            return
-        new_state = not st.enabled
-
-        def _work() -> tuple[bool, str]:
-            """Esegue l'operazione di work (`_work`) di `SchedulerSettingsWidget`.
-
-            Returns:
-                tuple[bool, str]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
-            """
-            ok, msg = pkg.set_windows_task_enabled(spec.task_name, new_state)
-            if ok:
-                spec.enabled = new_state
-                pkg.save_task_spec(spec)
-            return ok, msg
-
-        def _done(res: tuple[bool, str]) -> None:
-            """Esegue l'operazione di done (`_done`) di `SchedulerSettingsWidget`.
-
-            Args:
-                res (tuple[bool, str]): Oggetto risultato restituito dall'operazione precedente.
-            """
-            ok, msg = res
-            self.load_data()
-            if not ok:
-                QMessageBox.warning(self, self.tr("Errore"), msg)
-
-        self._run_windows_task_action("toggle_task", _work, _done)
-
-    def _on_remove_windows_task(self) -> None:
-        """Gestisce l'evento o il callback relativo a rimozione Windows task asincrono / schedulato (`_on_remove_windows_task`) di `SchedulerSettingsWidget`.
-        """
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("La rimozione dei task di Windows Scheduler va eseguita sulla workstation Server."),
-            )
-            return
-        spec = self.build_spec_from_editor()
-        if spec is None:
-            return
-        res = QMessageBox.question(
-            self,
-            self.tr("Rimuovi Task"),
-            self.tr("Vuoi rimuovere '{name}' da Windows Task Scheduler?").format(name=spec.task_name),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if res != QMessageBox.StandardButton.Yes:
-            return
-
-        def _done(outcome: tuple[bool, str]) -> None:
-            """Esegue l'operazione di done (`_done`) di `SchedulerSettingsWidget`.
-
-            Args:
-                outcome (tuple[bool, str]): Parametro relativo a esito (`outcome`).
-            """
-            ok, msg = outcome
-            self.load_data()
-            if ok:
-                QMessageBox.information(self, self.tr("Task Rimosso"), msg)
-            else:
-                QMessageBox.warning(self, self.tr("Errore"), msg)
-
-        self._run_windows_task_action("remove_task", lambda: pkg.delete_windows_task(spec.task_name), _done)
-
-    def _on_reset_default(self) -> None:
-        """Gestisce l'evento o il callback relativo a reimpostazione predefinito (`_on_reset_default`) di `SchedulerSettingsWidget`.
-        """
-        if not self._current_task_id:
-            return
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            sdk = PaoloSoftApiClient.from_active_config()
+        if spec is not None:
+            spec.enabled = not bool(spec.enabled)
             try:
-                sdk.core.reset_scheduler_task(self._current_task_id)
+                get_shared_api_client().core.update_scheduler_task(spec.task_id, spec.to_dict())
             except Exception as exc:
                 QMessageBox.critical(
                     self,
-                    self.tr("Errore Ripristino"),
-                    self.tr("Impossibile ripristinare il task predefinito sul Server:\n{err}").format(err=exc),
+                    self.tr("Errore Aggiornamento Task"),
+                    self.tr("Impossibile aggiornare lo stato del task sul Server:\n{err}").format(err=exc),
                 )
                 return
-            finally:
-                sdk.close()
-        else:
-            pkg.reset_task_spec_to_default(self._current_task_id)
+            self.load_data()
+
+    def _on_remove_windows_task(self) -> None:
+        """Informa che la rimozione dei task di Windows Scheduler va eseguita sul Server (`_on_remove_windows_task`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Gestione lato Server"),
+            self.tr("La rimozione dei task di Windows Scheduler va eseguita sulla workstation Server."),
+        )
+
+    def _on_reset_default(self) -> None:
+        """Ripristina il task selezionato ai valori predefiniti sul Server (`_on_reset_default`)."""
+        if not self._current_task_id:
+            return
+        try:
+            get_shared_api_client().core.reset_scheduler_task(self._current_task_id)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Ripristino"),
+                self.tr("Impossibile ripristinare il task predefinito sul Server:\n{err}").format(err=exc),
+            )
+            return
         self.load_data()
 
     def _export_specs_xml_dialog(self, specs: list[ScheduledTaskSpec], *, plural: bool) -> None:
-        """Formatta e genera l'output per specifiche XML finestra di dialogo (`_export_specs_xml_dialog`) di `SchedulerSettingsWidget`.
+        """Informa che l'esportazione XML dei task è disponibile solo sul Server (`_export_specs_xml_dialog`).
 
         Args:
-            specs (list[ScheduledTaskSpec]): Parametro relativo a specifiche (`specs`).
-            plural (bool): Parametro relativo a plural (`plural`).
+            specs (list[ScheduledTaskSpec]): Specifiche ignorate nel Thin Client HTTP.
+            plural (bool): Flag ignorato nel Thin Client HTTP.
         """
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("L'esportazione dei file XML Task Scheduler è disponibile sulla workstation Server."),
-            )
-            return
-        out_dir = QFileDialog.getExistingDirectory(
+        _ = (specs, plural)
+        QMessageBox.information(
             self,
-            self.tr("Seleziona cartella per esportazione XML Task Scheduler"),
-            os.path.join(app_dir(), "scripts", "task_scheduler"),
+            self.tr("Gestione lato Server"),
+            self.tr("L'esportazione dei file XML Task Scheduler è disponibile sulla workstation Server."),
         )
-        if not out_dir:
-            return
-        files = pkg.export_tasks_xml(specs, out_dir)
-        if plural:
-            QMessageBox.information(
-                self,
-                self.tr("XML Esportati"),
-                self.tr("Esportati {count} file XML in:\n{dir}").format(count=len(files), dir=out_dir),
-            )
-        else:
-            QMessageBox.information(
-                self,
-                self.tr("XML Esportato"),
-                self.tr("File XML salvato in:\n{path}").format(path="\n".join(files)),
-            )
 
     def _on_export_selected_xml(self) -> None:
         """Gestisce l'evento o il callback relativo a esportazione selezionato XML (`_on_export_selected_xml`) di `SchedulerSettingsWidget`.
@@ -1751,22 +1404,15 @@ class SchedulerSettingsWidget(QWidget):
         spec = self.build_spec_from_editor()
         if spec is None:
             return
-        pkg = _get_scheduler_pkg()
-        if is_http_thin_client() or pkg is None:
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.update_scheduler_task(spec.task_id, spec.to_dict())
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Avvio Task"),
-                    self.tr("Impossibile salvare i parametri prima dell'esecuzione sul Server:\n{err}").format(err=exc),
-                )
-                return
-            finally:
-                sdk.close()
-        else:
-            pkg.save_task_spec(spec)
+        try:
+            get_shared_api_client().core.update_scheduler_task(spec.task_id, spec.to_dict())
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Avvio Task"),
+                self.tr("Impossibile salvare i parametri prima dell'esecuzione sul Server:\n{err}").format(err=exc),
+            )
+            return
         self.run_now_btn.setEnabled(False)
         worker = BackgroundTask(
             lambda: self._execute_spec_sync(spec),
@@ -1798,21 +1444,16 @@ class SchedulerSettingsWidget(QWidget):
             QMessageBox.warning(self, self.tr("Esecuzione Fallita"), err)
 
     def _refresh_automation_banner(self) -> None:
-        """Aggiorna e sincronizza automazione banner (`_refresh_automation_banner`) di `SchedulerSettingsWidget`.
-        """
-        if is_http_thin_client():
-            try:
-                srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
-                details = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
-                unlocked = bool(
-                    srv_h.get("status") == "ok"
-                    and details.get("desktop_unlocked", srv_h.get("desktop_unlocked", False))
-                )
-            except Exception:
-                unlocked = False
-        else:
-            desk = get_desktop_session_state()
-            unlocked = bool(desk.get("interactive_session") and desk.get("desktop_unlocked"))
+        """Aggiorna il banner di stato del Desktop WhatsApp e della coda Outbox sul Server (`_refresh_automation_banner`)."""
+        try:
+            srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
+            details = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
+            unlocked = bool(
+                srv_h.get("status") == "ok"
+                and details.get("desktop_unlocked", srv_h.get("desktop_unlocked", False))
+            )
+        except Exception:
+            unlocked = False
         if unlocked:
             self.desktop_status_lbl.setText(self.tr("Desktop WhatsApp: ● Sbloccato / Pronto"))
             self.desktop_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #15803d;")
@@ -1820,24 +1461,11 @@ class SchedulerSettingsWidget(QWidget):
             self.desktop_status_lbl.setText(self.tr("Desktop WhatsApp: ● Bloccato (Lock Screen)"))
             self.desktop_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #b91c1c;")
 
-        if is_http_thin_client():
-            try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    items = sdk.core.list_delivery_outbox(status="PENDING,FAILED_EXPIRED", limit=100).get("items") or []
-                finally:
-                    sdk.close()
-            except Exception as exc:
-                logger.debug("Unable to load remote delivery outbox count: %s", exc)
-                items = []
-        else:
-            try:
-                from core.db.delivery_outbox import DeliveryOutboxStore
-
-                items = DeliveryOutboxStore.list_items(status="PENDING,FAILED_EXPIRED", limit=100)
-            except Exception as exc:
-                logger.debug("Unable to load delivery outbox count locally: %s", exc)
-                items = []
+        try:
+            items = get_shared_api_client().core.list_delivery_outbox(status="PENDING,FAILED_EXPIRED", limit=100).get("items") or []
+        except Exception as exc:
+            logger.debug("Unable to load remote delivery outbox count: %s", exc)
+            items = []
         pending_cnt = sum(1 for x in items if x.get("status") == "PENDING")
         expired_cnt = sum(1 for x in items if x.get("status") == "FAILED_EXPIRED")
         if expired_cnt > 0:
@@ -1937,78 +1565,40 @@ class SchedulerSettingsWidget(QWidget):
         except Exception as exc:
             out["pms_detail"] = f"OFFLINE ({exc})"
 
-        if is_http_thin_client():
-            try:
-                srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
-                h_det = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
-                msg_svc = sys_svcs.get("messaging") if isinstance(sys_svcs.get("messaging"), dict) else {}
-                out["messaging_ok"] = bool(
-                    msg_svc.get("reachable", h_det.get("whatsapp_bridge_reachable", False))
-                )
-                out["desktop_unlocked"] = bool(h_det.get("desktop_unlocked", False))
-            except Exception as exc:
-                logger.debug("Remote health probe error: %s", exc)
-                out["messaging_ok"] = False
-                out["desktop_unlocked"] = False
-        else:
-            try:
-                msg_h = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
-                out["messaging_ok"] = bool(msg_h.get("status") == "ok")
-                out["desktop_unlocked"] = bool(msg_h.get("desktop_unlocked", True))
-            except Exception as exc:
-                logger.debug("Messaging health probe fallback to local desktop state: %s", exc)
-                desk = get_desktop_session_state()
-                out["desktop_unlocked"] = bool(desk.get("desktop_unlocked", True))
+        try:
+            srv_h = CoreApiClient(max_retries=0).check_health(timeout=2.5) or {}
+            h_det = srv_h.get("details") if isinstance(srv_h.get("details"), dict) else {}
+            msg_svc = sys_svcs.get("messaging") if isinstance(sys_svcs.get("messaging"), dict) else {}
+            out["messaging_ok"] = bool(
+                msg_svc.get("reachable", h_det.get("whatsapp_bridge_reachable", False))
+            )
+            out["desktop_unlocked"] = bool(h_det.get("desktop_unlocked", False))
+        except Exception as exc:
+            logger.debug("Remote health probe error: %s", exc)
+            out["messaging_ok"] = False
+            out["desktop_unlocked"] = False
+
+        out["autostart_ok"] = out["core_ok"]
+        out["autostart_detail"] = "Gestito dal Server" if out["core_ok"] else "Server non raggiungibile"
 
         try:
-            pkg = _get_scheduler_pkg()
-            if is_http_thin_client() or pkg is None:
-                out["autostart_ok"] = out["core_ok"]
-                out["autostart_detail"] = "Gestito dal Server" if out["core_ok"] else "Server non raggiungibile"
-            else:
-                as_map = pkg.query_microservices_autostart_status()
-                auto_st = as_map.get("autostart")
-                boot_st = as_map.get("boot")
-                out["autostart_ok"] = bool(auto_st and auto_st.registered and auto_st.enabled)
-                if boot_st and boot_st.registered:
-                    out["autostart_detail"] = "Boot + Logon configurati"
-                elif out["autostart_ok"]:
-                    out["autostart_detail"] = "Logon + Watchdog 5m attivo"
+            sdk = get_shared_api_client()
+            if hasattr(sdk.core, "list_scheduler_tasks"):
+                sched_res = sdk.core.list_scheduler_tasks() or {}
+                sched_running = bool(sched_res.get("scheduler_running", False))
+                out["scheduler_running"] = sched_running
+                if sched_running:
+                    out["scheduler_detail"] = "Attivo sul Server"
+                elif sched_res.get("scheduler_disabled_by_env"):
+                    out["scheduler_detail"] = "Bloccato da PAOLOSOFT_DISABLE_INTERNAL_SCHEDULER=1"
+                elif sched_res.get("scheduler_engine_enabled") is False:
+                    out["scheduler_detail"] = "Spento (scheduler_engine_enabled=false in config.json)"
                 else:
-                    out["autostart_detail"] = "Non configurato"
+                    out["scheduler_detail"] = "Spento sul Server"
+            items = sdk.core.list_delivery_outbox(status="PENDING,FAILED_EXPIRED", limit=100).get("items") or []
         except Exception as exc:
-            out["autostart_detail"] = f"Errore verifica ({exc})"
-
-        if is_http_thin_client():
-            try:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    if hasattr(sdk.core, "list_scheduler_tasks"):
-                        sched_res = sdk.core.list_scheduler_tasks() or {}
-                        sched_running = bool(sched_res.get("scheduler_running", False))
-                        out["scheduler_running"] = sched_running
-                        if sched_running:
-                            out["scheduler_detail"] = "Attivo sul Server"
-                        elif sched_res.get("scheduler_disabled_by_env"):
-                            out["scheduler_detail"] = "Bloccato da PAOLOSOFT_DISABLE_INTERNAL_SCHEDULER=1"
-                        elif sched_res.get("scheduler_engine_enabled") is False:
-                            out["scheduler_detail"] = "Spento (scheduler_engine_enabled=false in config.json)"
-                        else:
-                            out["scheduler_detail"] = "Spento sul Server"
-                    items = sdk.core.list_delivery_outbox(status="PENDING,FAILED_EXPIRED", limit=100).get("items") or []
-                finally:
-                    sdk.close()
-            except Exception as exc:
-                logger.debug("Ignoring remote delivery outbox probe error: %s", exc)
-                items = []
-        else:
-            try:
-                from core.db.delivery_outbox import DeliveryOutboxStore
-
-                items = DeliveryOutboxStore.list_items(status="PENDING,FAILED_EXPIRED", limit=100)
-            except Exception as exc:
-                logger.debug("Ignoring delivery outbox probe error: %s", exc)
-                items = []
+            logger.debug("Ignoring remote delivery outbox probe error: %s", exc)
+            items = []
         out["pending_count"] = sum(1 for x in items if x.get("status") == "PENDING")
         out["expired_count"] = sum(1 for x in items if x.get("status") == "FAILED_EXPIRED")
         return out
@@ -2036,11 +1626,7 @@ class SchedulerSettingsWidget(QWidget):
         self._diag_worker = None
         self.diagnostics_btn.setEnabled(True)
         self._refresh_automation_banner()
-        core_ep_display = (
-            get_active_server_profile().server_url
-            if is_http_thin_client()
-            else get_service_endpoint("core_api")
-        )
+        core_ep_display = get_active_server_profile().server_url
         lines = [
             f"• Core API ({core_ep_display}): {'🟢 ' if d.get('core_ok') else '🔴 '}{d.get('core_detail')}",
         ]

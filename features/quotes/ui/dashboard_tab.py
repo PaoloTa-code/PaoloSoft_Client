@@ -1,6 +1,10 @@
 """Modulo `features/quotes/ui/dashboard_tab.py` dedicato a Dashboard scheda UI (del modulo Preventivi e Conferme)."""
-from core.exceptions import UnknownMessagingProviderError
+from __future__ import annotations
+
 import logging
+from typing import Optional
+
+from core.exceptions import UnknownMessagingProviderError
 from PyQt6.QtGui import QIcon
 
 logger = logging.getLogger(__name__)
@@ -10,7 +14,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QEvent
 
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from core.i18n import get_ui_lang_code
 from core.ui_ports import (
     create_email_send_dialog,
@@ -19,18 +23,6 @@ from core.ui_ports import (
 )
 from core.paths import resource_path
 from features.quotes.domain.enums import DocumentKind
-from features.quotes.ui.dispatch_helper import record_document_dispatch_safely
-
-
-def get_session():
-    """Restituisce una sessione SQLAlchemy locale quando disponibile (`get_session`).
-
-    Returns:
-        Any: Sessione DB locale.
-    """
-    from core.db.engine import get_session as _get_session
-
-    return _get_session()
 
 
 class DashboardTab(QWidget):
@@ -146,166 +138,53 @@ class DashboardTab(QWidget):
             if hasattr(main_win.generator_tab, "clear_form"):
                 main_win.generator_tab.clear_form()
 
-    def _is_remote_thin_client(self) -> bool:
-        """Verifica se la postazione opera come Thin Client HTTP (`_is_remote_thin_client`).
-
-        Returns:
-            bool: `True` se il client usa esclusivamente HTTP anziché il database locale.
-        """
-        try:
-            return is_http_thin_client()
-        except Exception:
-            return False
-
     def load_data(self, limit: int = 500):
-        """Carica e inizializza dati (`load_data`) di `DashboardTab`.
+        """Carica l'elenco preventivi e conferme dal Server tramite API HTTP (`load_data`).
 
         Args:
-            limit (int): Numero massimo di record o messaggi da restituire.
+            limit (int): Numero massimo di documenti da recuperare.
         """
-        if self._is_remote_thin_client():
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                rows = sdk.core.list_quotes(limit=int(limit or 500))
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Server"),
-                    self.tr("Impossibile caricare l'elenco preventivi dal Server:\n{error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-            self.all_docs_data = []
-            for row in rows:
-                ref_str = str(row.get("hash_id") or "")
-                source_q = str(row.get("source_quote_hash") or "")
-                ref_display = f"{ref_str} (da #{source_q})" if source_q else ref_str
-                status_text = str(row.get("status_label") or "")
-                pms_notes_low = str(row.get("pms_insertion_notes") or "").lower()
-                if row.get("pms_inserted_at"):
-                    if "cancellata" in pms_notes_low:
-                        pms_tag = "PMS (Cancellata)"
-                    elif "opzionata" in pms_notes_low or str(row.get("document_type") or "Q") == "Q":
-                        pms_tag = "PMS ✓ (Opzionata)"
-                    else:
-                        pms_tag = "PMS ✓"
-                    status_text = f"{status_text} · {pms_tag}" if status_text else pms_tag
-                total_num = float(row.get("grand_total") or 0.0)
-                total_fmt = f"da {total_num:.2f}" if bool(row.get("is_multi_option", False)) else f"{total_num:.2f}"
-                self.all_docs_data.append({
-                    "id": row["id"],
-                    "ref_display": ref_display,
-                    "ref_raw": ref_str,
-                    "source_quote": source_q,
-                    "is_group": bool(row.get("is_group", False)),
-                    "document_type": str(row.get("document_type") or "Q"),
-                    "type": f"{'Quote' if row.get('document_type') == 'Q' else 'Confirmation'}{' (Group)' if row.get('is_group') else ''}",
-                    "created": str(row.get("created_at") or "")[:16].replace("T", " "),
-                    "guest": f"{row.get('first_name') or ''} {row.get('last_name') or ''}".strip(),
-                    "check_in": str(row.get("check_in") or ""),
-                    "status": status_text,
-                    "total": total_fmt,
-                    "caparra_amount": float(row.get("caparra_amount") or row.get("grand_total") or 0.0),
-                })
-            self.filter_data()
-            return
-
-        session = get_session()
         try:
-            from sqlalchemy.orm import contains_eager, joinedload, selectinload
-            from features.quotes.persistence.models import (
-                DocumentModel as Document,
-                Request,
+            rows = get_shared_api_client().core.list_quotes(limit=int(limit or 500))
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                self.tr("Errore Server"),
+                self.tr("Impossibile caricare l'elenco preventivi dal Server:\n{error}").format(error=str(exc)),
             )
-
-            ui_lang = get_ui_lang_code()
-            query = (
-                session.query(Document)
-                .join(Document.request)
-                .join(Request.guest)
-                .options(
-                    contains_eager(Document.request).contains_eager(Request.guest),
-                    joinedload(Document.status_def),
-                    selectinload(Document.rooms),
-                )
-                .order_by(Document.created_at.desc(), Document.id.desc())
-            )
-            if limit is not None and limit > 0:
-                query = query.limit(int(limit))
-            docs = query.all()
-
-            self.all_docs_data = []
-            for doc in docs:
-                status_text = (
-                    doc.status_def.get_localized("name", ui_lang)
-                    if doc.status_def
-                    else ""
-                )
-                if getattr(doc, "pms_inserted_at", None):
-                    pms_notes = (getattr(doc, "pms_insertion_notes", None) or "").lower()
-                    if "cancellata" in pms_notes:
-                        pms_tag = "PMS ✓ (Cancellata)"
-                    elif "opzione" in pms_notes:
-                        pms_tag = "PMS ✓ (Opzionata)"
-                    else:
-                        pms_tag = "PMS ✓"
-                    status_text = f"{status_text} · {pms_tag}" if status_text else pms_tag
-
-                ref_str = doc.document_hash_id or ""
-                source_q = doc.source_quote_hash or ""
-                if source_q:
-                    ref_display = f"{ref_str} (da #{source_q})"
+            return
+        self.all_docs_data = []
+        for row in rows:
+            ref_str = str(row.get("hash_id") or "")
+            source_q = str(row.get("source_quote_hash") or "")
+            ref_display = f"{ref_str} (da #{source_q})" if source_q else ref_str
+            status_text = str(row.get("status_label") or "")
+            pms_notes_low = str(row.get("pms_insertion_notes") or "").lower()
+            if row.get("pms_inserted_at"):
+                if "cancellata" in pms_notes_low:
+                    pms_tag = "PMS (Cancellata)"
+                elif "opzionata" in pms_notes_low or str(row.get("document_type") or "Q") == "Q":
+                    pms_tag = "PMS ✓ (Opzionata)"
                 else:
-                    ref_display = ref_str
-
-                created_dt = doc.created_at
-                if hasattr(created_dt, "strftime"):
-                    created_str = created_dt.strftime("%Y-%m-%d %H:%M")
-                elif created_dt:
-                    created_str = str(created_dt)[:16]
-                else:
-                    created_str = ""
-
-                self.all_docs_data.append({
-                    "id": doc.id,
-                    "ref_display": ref_display,
-                    "ref_raw": ref_str,
-                    "source_quote": source_q,
-                    "is_group": bool(doc.is_group),
-                    "type": f"{'Quote' if doc.document_type == 'Q' else 'Confirmation'}{' (Group)' if doc.is_group else ''}",
-                    "created": created_str,
-                    "guest": f"{doc.request.guest.first_name} {doc.request.guest.last_name}",
-                    "check_in": str(doc.request.check_in_date),
-                    "status": status_text,
-                    "total": (
-                        (
-                            f"da {doc.grand_total:.2f}"
-                            if len({round(float(r.total_line_price or 0.0), 2) for r in doc.rooms}) > 1
-                            else f"{doc.grand_total:.2f}"
-                        )
-                        if getattr(doc, "is_multi_option", False)
-                        and doc.rooms
-                        and (doc.grand_total or 0.0) > 0
-                        else (
-                            (
-                                f"da {min(r.total_line_price for r in doc.rooms):.2f}"
-                                if min(r.total_line_price for r in doc.rooms)
-                                != max(r.total_line_price for r in doc.rooms)
-                                else f"{min(r.total_line_price for r in doc.rooms):.2f}"
-                            )
-                            if getattr(doc, "is_multi_option", False)
-                            and doc.rooms
-                            and any(r.total_line_price for r in doc.rooms)
-                            else f"{doc.grand_total:.2f}"
-                        )
-                    ),
-                })
-        finally:
-            session.close()
-
+                    pms_tag = "PMS ✓"
+                status_text = f"{status_text} · {pms_tag}" if status_text else pms_tag
+            total_num = float(row.get("grand_total") or 0.0)
+            total_fmt = f"da {total_num:.2f}" if bool(row.get("is_multi_option", False)) else f"{total_num:.2f}"
+            self.all_docs_data.append({
+                "id": row["id"],
+                "ref_display": ref_display,
+                "ref_raw": ref_str,
+                "source_quote": source_q,
+                "is_group": bool(row.get("is_group", False)),
+                "document_type": str(row.get("document_type") or "Q"),
+                "type": f"{'Quote' if row.get('document_type') == 'Q' else 'Confirmation'}{' (Group)' if row.get('is_group') else ''}",
+                "created": str(row.get("created_at") or "")[:16].replace("T", " "),
+                "guest": f"{row.get('first_name') or ''} {row.get('last_name') or ''}".strip(),
+                "check_in": str(row.get("check_in") or ""),
+                "status": status_text,
+                "total": total_fmt,
+                "caparra_amount": float(row.get("caparra_amount") or row.get("grand_total") or 0.0),
+            })
         self.filter_data()
 
     def filter_data(self):
@@ -383,60 +262,33 @@ class DashboardTab(QWidget):
         pms_lbl: Optional[str] = None
         status_items: list[tuple[int, str]] = []
         ui_lang = get_ui_lang_code()
-        if self._is_remote_thin_client():
-            from api_sdk.remote_catalogs import CatalogHttpCache
+        from api_sdk.remote_catalogs import CatalogHttpCache
 
-            doc_row = next((d for d in self.all_docs_data if d.get("id") == doc_id), None)
-            if doc_row:
-                d_type = str(doc_row.get("document_type") or "Q")
-                has_pms = "PMS ✓" in str(doc_row.get("status") or "")
-                if d_type in ("C", "Q"):
-                    if d_type == "Q":
-                        pms_lbl = (
-                            self.tr("Inserisci Opzione in PMS (Già opzionata ✓)...")
-                            if has_pms
-                            else self.tr("Inserisci in PMS come Opzione...")
-                        )
-                    else:
-                        pms_lbl = (
-                            self.tr("Inserisci Prenotazione in PMS (Già inserita ✓)...")
-                            if has_pms
-                            else self.tr("Inserisci Prenotazione in PMS...")
-                        )
-            try:
-                status_items = [
-                    (st.id, st.get_localized("name", ui_lang))
-                    for st in CatalogHttpCache.get_items("doc_statuses")
-                    if st.id is not None
-                ]
-            except Exception:
-                status_items = []
-        else:
-            from features.quotes.persistence.models import DocStatus, DocumentModel as Document
-
-            session = get_session()
-            try:
-                doc_orm = session.get(Document, doc_id)
-                if doc_orm and doc_orm.document_type in ("C", "Q"):
-                    if doc_orm.document_type == "Q":
-                        pms_lbl = (
-                            self.tr("Inserisci Opzione in PMS (Già opzionata ✓)...")
-                            if getattr(doc_orm, "pms_inserted_at", None)
-                            else self.tr("Inserisci in PMS come Opzione...")
-                        )
-                    else:
-                        pms_lbl = (
-                            self.tr("Inserisci Prenotazione in PMS (Già inserita ✓)...")
-                            if getattr(doc_orm, "pms_inserted_at", None)
-                            else self.tr("Inserisci Prenotazione in PMS...")
-                        )
-
-                all_statuses = session.query(DocStatus).all()
-                status_items = [
-                    (st.id, st.get_localized("name", ui_lang)) for st in all_statuses
-                ]
-            finally:
-                session.close()
+        doc_row = next((d for d in self.all_docs_data if d.get("id") == doc_id), None)
+        if doc_row:
+            d_type = str(doc_row.get("document_type") or "Q")
+            has_pms = "PMS ✓" in str(doc_row.get("status") or "")
+            if d_type in ("C", "Q"):
+                if d_type == "Q":
+                    pms_lbl = (
+                        self.tr("Inserisci Opzione in PMS (Già opzionata ✓)...")
+                        if has_pms
+                        else self.tr("Inserisci in PMS come Opzione...")
+                    )
+                else:
+                    pms_lbl = (
+                        self.tr("Inserisci Prenotazione in PMS (Già inserita ✓)...")
+                        if has_pms
+                        else self.tr("Inserisci Prenotazione in PMS...")
+                    )
+        try:
+            status_items = [
+                (st.id, st.get_localized("name", ui_lang))
+                for st in CatalogHttpCache.get_items("doc_statuses")
+                if st.id is not None
+            ]
+        except Exception:
+            status_items = []
 
         pms_action = None
         if pms_lbl is not None:
@@ -471,172 +323,72 @@ class DashboardTab(QWidget):
                     break
 
     def change_status(self, doc_id, status_id, session=None):
-        """Esegue l'operazione di modifica stato (`change_status`) di `DashboardTab`.
+        """Aggiorna lo stato del documento sul Server tramite API HTTP (`change_status`).
 
         Args:
-            doc_id: Identificativo univoco relativo a documento (`doc_id`).
-            status_id: Identificativo univoco relativo a stato (`status_id`).
-            session: Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
+            doc_id: Identificativo univoco del documento.
+            status_id: Identificativo del nuovo stato documento.
+            session: Parametro ignorato nel Thin Client HTTP (mantenuto per firma compatibile).
         """
-        if session is None and self._is_remote_thin_client():
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.patch_quote_status(int(doc_id), status_id=int(status_id))
-            finally:
-                sdk.close()
-            self.load_data()
-            return
-
-        own_session = session is None
-        db_session = session if session is not None else get_session()
+        _ = session
         try:
-            from features.quotes.persistence.models import DocumentModel as Document
-
-            doc = db_session.get(Document, doc_id)
-            if doc:
-                doc.status_id = status_id
-                db_session.commit()
-                self.load_data()
+            get_shared_api_client().core.patch_quote_status(int(doc_id), status_id=int(status_id))
+            self.load_data()
         except Exception as e:
-            db_session.rollback()
             QMessageBox.critical(
                 self,
-                self.tr("Database Error"),
-                self.tr("Failed to update status:\n{error}").format(error=str(e)),
+                self.tr("Errore Server"),
+                self.tr("Impossibile aggiornare lo stato del documento:\n{error}").format(error=str(e)),
             )
-        finally:
-            if own_session:
-                db_session.close()
 
     def send_messaging_from_dashboard(self, doc_id: int, provider_id: str = "whatsapp"):
-        """Invia o notifica messaggistica istantanea da Dashboard (`send_messaging_from_dashboard`) di `DashboardTab`.
+        """Invia un documento tramite messaggistica istantanea dalla Dashboard via API HTTP (`send_messaging_from_dashboard`).
 
         Args:
-            doc_id (int): Identificativo univoco relativo a documento (`doc_id`).
-            provider_id (str): Identificativo univoco relativo a provider (`provider_id`).
+            doc_id (int): Identificativo univoco del documento.
+            provider_id (str): Identificativo del provider di messaggistica (`'whatsapp'`, `'telegram'`).
 
         Raises:
-            UnknownMessagingProviderError: Se si verifica una condizione di errore gestita da `UnknownMessagingProviderError`.
+            UnknownMessagingProviderError: Se il provider richiesto non è registrato.
         """
-        from core.service_ports import get_messaging_service_client
-
-        if self._is_remote_thin_client():
-            from api_sdk.client import PaoloSoftApiClient
-            from core.service_ports import get_document_service_client
-            from features.quotes.remote_mapper import RemoteConfigurationRepository, api_payload_to_document
-            from features.quotes.rendering.context_builder import DocumentContextBuilder
-            from services.whatsapp import get_messaging_registry
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                provider = get_messaging_registry().get(provider_id)
-                if not provider:
-                    raise UnknownMessagingProviderError(f"Unknown messaging provider: {provider_id}")
-                doc_payload = sdk.core.get_quote(int(doc_id))
-                if not doc_payload:
-                    QMessageBox.warning(self, self.tr("Avviso"), self.tr("Documento non trovato."))
-                    return
-                doc_obj = api_payload_to_document(doc_payload)
-                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc_obj)
-                msg_text = get_document_service_client().render_whatsapp_text(ctx)
-                default_prefix = str(
-                    get_messaging_service_client().load_settings().get("default_country_prefix") or "39"
-                )
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore"),
-                    self.tr("Impossibile preparare il messaggio: {error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-
-            guest_obj = doc_payload.get("guest_name") or {}
-            guest_recipient = str(guest_obj.get("phone") or "").strip()
-            doc_ref = str(doc_payload.get("hash_id") or f"#{doc_id}")
-            if not guest_recipient:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Recapito Telefonico Mancante"),
-                    self.tr("Questo documento non ha un recapito telefonico associato all'ospite."),
-                )
-                return
-            dlg = create_messaging_send_dialog(
-                provider=provider,
-                raw_recipient=guest_recipient,
-                message_text=msg_text,
-                default_prefix=default_prefix,
-                doc_reference=doc_ref,
-                parent=self,
-            )
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                new_val = dlg.recipient_input.text().strip()
-                updated_phone = (
-                    new_val
-                    if (new_val and new_val != guest_recipient and not new_val.startswith("@"))
-                    else None
-                )
-                sdk2 = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk2.core.patch_quote_status(
-                        int(doc_id),
-                        dispatch_channel=provider_id,
-                        recipient_contact=updated_phone,
-                    )
-                finally:
-                    sdk2.close()
-                self.load_data()
-            return
-
-        from features.quotes.persistence.repository import (
-            SQLAlchemyDocumentRepository,
-            SQLAlchemyConfigurationRepository,
-        )
-        from features.quotes.rendering import DocumentRenderingService
+        from core.service_ports import get_document_service_client, get_messaging_service_client
+        from features.quotes.remote_mapper import RemoteConfigurationRepository, api_payload_to_document
+        from features.quotes.rendering.context_builder import DocumentContextBuilder
         from services.whatsapp import get_messaging_registry
 
-        session = get_session()
+        sdk = get_shared_api_client()
         try:
             provider = get_messaging_registry().get(provider_id)
             if not provider:
                 raise UnknownMessagingProviderError(f"Unknown messaging provider: {provider_id}")
-
-            repo = SQLAlchemyDocumentRepository(session)
-            config = SQLAlchemyConfigurationRepository(session)
-            doc = repo.get_by_id(doc_id)
-            if not doc:
+            doc_payload = sdk.core.get_quote(int(doc_id))
+            if not doc_payload:
                 QMessageBox.warning(self, self.tr("Avviso"), self.tr("Documento non trovato."))
                 return
-
-            renderer = DocumentRenderingService(config)
-            msg_text = renderer.render_whatsapp(doc)
-
-            default_prefix = str(get_messaging_service_client().load_settings().get("default_country_prefix") or "39")
-
-            guest_recipient = (doc.guest_name.phone or "").strip()
-            doc_ref = doc.hash_id or f"#{doc_id}"
-
-            if not guest_recipient:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Recapito Telefonico Mancante"),
-                    self.tr("Questo documento non ha un recapito telefonico associato all'ospite."),
-                )
-                return
-        except Exception as e:
-            session.rollback()
+            doc_obj = api_payload_to_document(doc_payload)
+            ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc_obj)
+            msg_text = get_document_service_client().render_whatsapp_text(ctx)
+            default_prefix = str(
+                get_messaging_service_client().load_settings().get("default_country_prefix") or "39"
+            )
+        except Exception as exc:
             QMessageBox.warning(
                 self,
                 self.tr("Errore"),
-                self.tr("Impossibile preparare il messaggio: {error}").format(error=str(e)),
+                self.tr("Impossibile preparare il messaggio: {error}").format(error=str(exc)),
             )
             return
-        finally:
-            session.close()
 
+        guest_obj = doc_payload.get("guest_name") or {}
+        guest_recipient = str(guest_obj.get("phone") or "").strip()
+        doc_ref = str(doc_payload.get("hash_id") or f"#{doc_id}")
+        if not guest_recipient:
+            QMessageBox.warning(
+                self,
+                self.tr("Recapito Telefonico Mancante"),
+                self.tr("Questo documento non ha un recapito telefonico associato all'ospite."),
+            )
+            return
         dlg = create_messaging_send_dialog(
             provider=provider,
             raw_recipient=guest_recipient,
@@ -652,16 +404,12 @@ class DashboardTab(QWidget):
                 if (new_val and new_val != guest_recipient and not new_val.startswith("@"))
                 else None
             )
-            record_document_dispatch_safely(
-                self,
-                get_session,
-                doc_id,
-                channel=provider_id,
-                updated_phone=updated_phone,
-                on_success=self.load_data,
-                error_title=self.tr("Errore"),
-                error_prefix=self.tr("Impossibile registrare l'invio messaggio: "),
+            sdk.core.patch_quote_status(
+                int(doc_id),
+                dispatch_channel=provider_id,
+                recipient_contact=updated_phone,
             )
+            self.load_data()
 
     def send_whatsapp_from_dashboard(self, doc_id: int):
         """Invia o notifica whatsapp da Dashboard (`send_whatsapp_from_dashboard`) di `DashboardTab`.
@@ -680,97 +428,20 @@ class DashboardTab(QWidget):
         self.send_messaging_from_dashboard(doc_id, provider_id="telegram")
 
     def send_email_from_dashboard(self, doc_id: int):
-        """Invia o notifica email da Dashboard (`send_email_from_dashboard`) di `DashboardTab`.
+        """Invia un documento via Email dalla Dashboard tramite API HTTP (`send_email_from_dashboard`).
 
         Args:
-            doc_id (int): Identificativo univoco relativo a documento (`doc_id`).
+            doc_id (int): Identificativo univoco del documento.
         """
-        from core.service_ports import get_email_service_client
+        from core.service_ports import get_document_service_client, get_email_service_client
+        from features.quotes.remote_mapper import RemoteConfigurationRepository, api_payload_to_document
+        from features.quotes.rendering.context_builder import DocumentContextBuilder
 
-        if self._is_remote_thin_client():
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                doc_payload = sdk.core.get_quote(int(doc_id))
-                guest_obj = doc_payload.get("guest_name") or {}
-                guest_email = str(guest_obj.get("email") or "").strip()
-                if not guest_email or "@" not in guest_email:
-                    QMessageBox.warning(
-                        self,
-                        self.tr("Email Mancante o Non Valida"),
-                        self.tr("Questo documento non ha un indirizzo email valido associato all'ospite."),
-                    )
-                    return
-                email_cfg = get_email_service_client().load_email_config()
-                imap_missing = bool(email_cfg.imap_append_sent and not email_cfg.imap_host)
-                if not email_cfg.smtp_host or not email_cfg.sender_email or imap_missing:
-                    QMessageBox.warning(
-                        self,
-                        self.tr("Configurazione Email Incompleta"),
-                        self.tr("I parametri SMTP e IMAP per l'invio email non sono ancora configurati nelle Impostazioni."),
-                    )
-                    return
-                from core.service_ports import get_document_service_client
-                from features.quotes.remote_mapper import RemoteConfigurationRepository, api_payload_to_document
-                from features.quotes.rendering.context_builder import DocumentContextBuilder
-
-                doc_obj = api_payload_to_document(doc_payload)
-                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc_obj)
-                html_out = get_document_service_client().render_html(ctx)
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Email"),
-                    self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-
-            doc_ref = str(doc_payload.get("hash_id") or f"#{doc_id}")
-            is_conf = str(doc_payload.get("kind") or "Q").upper() == "C"
-            doc_lang = str(doc_payload.get("language_code") or "IT").strip().upper() or "IT"
-            dlg = create_email_send_dialog(
-                raw_email=guest_email,
-                html_content=html_out,
-                config=email_cfg,
-                doc_reference=doc_ref,
-                is_confirmation=is_conf,
-                language=doc_lang,
-                parent=self,
-            )
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                new_email = dlg.email_input.text().strip()
-                updated_email = new_email if (new_email and new_email != guest_email) else None
-                sdk2 = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk2.core.patch_quote_status(
-                        int(doc_id),
-                        dispatch_channel="email",
-                        recipient_contact=updated_email,
-                    )
-                finally:
-                    sdk2.close()
-                self.load_data()
-            return
-
-        from features.quotes.persistence.repository import (
-            SQLAlchemyDocumentRepository,
-            SQLAlchemyConfigurationRepository,
-        )
-        from features.quotes.rendering import DocumentRenderingService
-
-        session = get_session()
+        sdk = get_shared_api_client()
         try:
-            repo = SQLAlchemyDocumentRepository(session)
-            config = SQLAlchemyConfigurationRepository(session)
-            doc = repo.get_by_id(doc_id)
-            if not doc:
-                QMessageBox.warning(self, self.tr("Avviso"), self.tr("Documento non trovato."))
-                return
-
-            guest_email = (doc.guest_name.email or "").strip()
+            doc_payload = sdk.core.get_quote(int(doc_id))
+            guest_obj = doc_payload.get("guest_name") or {}
+            guest_email = str(guest_obj.get("email") or "").strip()
             if not guest_email or "@" not in guest_email:
                 QMessageBox.warning(
                     self,
@@ -778,9 +449,7 @@ class DashboardTab(QWidget):
                     self.tr("Questo documento non ha un indirizzo email valido associato all'ospite."),
                 )
                 return
-
             email_cfg = get_email_service_client().load_email_config()
-
             imap_missing = bool(email_cfg.imap_append_sent and not email_cfg.imap_host)
             if not email_cfg.smtp_host or not email_cfg.sender_email or imap_missing:
                 QMessageBox.warning(
@@ -789,23 +458,20 @@ class DashboardTab(QWidget):
                     self.tr("I parametri SMTP e IMAP per l'invio email non sono ancora configurati nelle Impostazioni."),
                 )
                 return
-
-            renderer = DocumentRenderingService(config)
-            html_out = renderer.render_html(doc, resource_path("templates/live_preview.html"))
-            doc_ref = doc.hash_id or f"#{doc_id}"
-            is_conf = (doc.kind == DocumentKind.CONFIRMATION)
-            doc_lang = str(getattr(doc.language, "code", doc.language) or "IT").strip().upper() or "IT"
-        except Exception as e:
-            session.rollback()
+            doc_obj = api_payload_to_document(doc_payload)
+            ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc_obj)
+            html_out = get_document_service_client().render_html(ctx)
+        except Exception as exc:
             QMessageBox.warning(
                 self,
                 self.tr("Errore Email"),
-                self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(e)),
+                self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(exc)),
             )
             return
-        finally:
-            session.close()
 
+        doc_ref = str(doc_payload.get("hash_id") or f"#{doc_id}")
+        is_conf = str(doc_payload.get("kind") or "Q").upper() == "C"
+        doc_lang = str(doc_payload.get("language_code") or "IT").strip().upper() or "IT"
         dlg = create_email_send_dialog(
             raw_email=guest_email,
             html_content=html_out,
@@ -818,16 +484,12 @@ class DashboardTab(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             new_email = dlg.email_input.text().strip()
             updated_email = new_email if (new_email and new_email != guest_email) else None
-            record_document_dispatch_safely(
-                self,
-                get_session,
-                doc_id,
-                channel="email",
-                updated_email=updated_email,
-                on_success=self.load_data,
-                error_title=self.tr("Errore Email"),
-                error_prefix=self.tr("Impossibile registrare l'invio email:\n"),
+            sdk.core.patch_quote_status(
+                int(doc_id),
+                dispatch_channel="email",
+                recipient_contact=updated_email,
             )
+            self.load_data()
 
     def _find_main_window(self):
         """Individua e risolve principale finestra (`_find_main_window`) di `DashboardTab`.
@@ -847,142 +509,59 @@ class DashboardTab(QWidget):
         return None
 
     def delete_document(self, doc_id):
-        """Rimuove o azzera documento (`delete_document`) di `DashboardTab`.
+        """Elimina un documento sul Server previa verifica dei lock concorrenti (`delete_document`).
 
         Args:
-            doc_id: Identificativo univoco relativo a documento (`doc_id`).
+            doc_id: Identificativo univoco del documento da eliminare.
         """
-        if self._is_remote_thin_client():
-            from api_sdk.client import PaoloSoftApiClient
-            from api_sdk.client_config import get_remote_client_session_id
+        from api_sdk.client_config import get_remote_client_session_id
 
-            my_sid = get_remote_client_session_id()
-            sdk_chk = PaoloSoftApiClient.from_active_config()
-            try:
-                locks = sdk_chk.core.list_document_locks()
-                for lk in locks:
-                    if isinstance(lk, dict) and int(lk.get("document_id") or 0) == int(doc_id):
-                        lk_sid = str(lk.get("session_id") or "")
-                        if not my_sid or lk_sid != my_sid:
-                            owner = str(lk.get("locked_by") or "altra postazione")
-                            QMessageBox.warning(
-                                self,
-                                self.tr("Documento Bloccato"),
-                                self.tr(
-                                    "Impossibile eliminare il documento perché è attualmente aperto in modifica da {owner}."
-                                ).format(owner=owner),
-                            )
-                            return
-            except Exception:
-                pass
-            finally:
-                sdk_chk.close()
-
-            reply = QMessageBox.question(
-                self,
-                self.tr("Delete Document"),
-                self.tr("Are you sure you want to permanently delete this document?\nThis cannot be undone."),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                return
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                deleted = sdk.core.delete_quote(int(doc_id))
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Server"),
-                    self.tr("Impossibile eliminare il documento sul Server:\n{error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-            if deleted:
-                main_win = self._find_main_window()
-                if main_win is not None and hasattr(main_win, "generator_tab"):
-                    gen = main_win.generator_tab
-                    if getattr(gen, "loaded_document_id", None) == doc_id and hasattr(gen, "clear_form"):
-                        gen.clear_form(force=True)
-                self.load_data()
-                self.document_deleted.emit(doc_id)
-            return
-
-        from core.db.engine import get_concurrency_manager
-        from features.quotes.service import DocumentApplicationService
-        from features.quotes.persistence.repository import (
-            SQLAlchemyConfigurationRepository,
-            SQLAlchemyDocumentRepository,
-        )
-
-        main_window = self._find_main_window()
-        already_loaded_here = bool(
-            main_window
-            and hasattr(main_window, "generator_tab")
-            and main_window.generator_tab.loaded_document_id == doc_id
-        )
-
-        cm = get_concurrency_manager()
-        acquired_here = False
-        if not already_loaded_here:
-            acquired, locked_by = cm.acquire_document_lock(doc_id)
-            if not acquired:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Documento in uso"),
-                    self.tr(
-                        "Impossibile eliminare il documento: è attualmente aperto in modifica da:\n<b>{user}</b>"
-                    ).format(user=locked_by or self.tr("un altro utente")),
-                )
-                return
-            acquired_here = True
-
+        my_sid = get_remote_client_session_id()
+        sdk = get_shared_api_client()
         try:
-            reply = QMessageBox.question(
+            locks = sdk.core.list_document_locks()
+            for lk in locks:
+                if isinstance(lk, dict) and int(lk.get("document_id") or 0) == int(doc_id):
+                    lk_sid = str(lk.get("session_id") or "")
+                    if not my_sid or lk_sid != my_sid:
+                        owner = str(lk.get("locked_by") or "altra postazione")
+                        QMessageBox.warning(
+                            self,
+                            self.tr("Documento Bloccato"),
+                            self.tr(
+                                "Impossibile eliminare il documento perché è attualmente aperto in modifica da {owner}."
+                            ).format(owner=owner),
+                        )
+                        return
+        except Exception:
+            pass
+
+        reply = QMessageBox.question(
+            self,
+            self.tr("Delete Document"),
+            self.tr("Are you sure you want to permanently delete this document?\nThis cannot be undone."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            deleted = sdk.core.delete_quote(int(doc_id))
+        except Exception as exc:
+            QMessageBox.critical(
                 self,
-                self.tr("Delete Document"),
-                self.tr("Are you sure you want to permanently delete this document?\nThis cannot be undone."),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+                self.tr("Errore Server"),
+                self.tr("Impossibile eliminare il documento sul Server:\n{error}").format(error=str(exc)),
             )
-
-            if reply != QMessageBox.StandardButton.Yes:
-                return
-
-            session = get_session()
-            try:
-                repo = SQLAlchemyDocumentRepository(session)
-                config = SQLAlchemyConfigurationRepository(session)
-                app_service = DocumentApplicationService(repo, config)
-                deleted = app_service.delete_document(doc_id)
-                if deleted:
-                    session.commit()
-                    try:
-                        cm.release_document_lock(doc_id)
-                        acquired_here = False
-                    except Exception as exc:
-                        logger.debug("Unable to release lock after delete for doc %s: %s", doc_id, exc)
-                    self.load_data()
-                    self.document_deleted.emit(doc_id)
-
-                    if already_loaded_here and main_window and hasattr(main_window, "generator_tab"):
-                        main_window.generator_tab.clear_form(force=True)
-            except Exception as e:
-                session.rollback()
-                QMessageBox.critical(
-                    self,
-                    self.tr("Database Error"),
-                    self.tr("Failed to delete document:\n{error}").format(error=str(e)),
-                )
-            finally:
-                session.close()
-        finally:
-            if acquired_here:
-                try:
-                    cm.release_document_lock(doc_id)
-                except Exception as exc:
-                    logger.debug("Unable to release cleanup lock for doc %s: %s", doc_id, exc)
+            return
+        if deleted:
+            main_win = self._find_main_window()
+            if main_win is not None and hasattr(main_win, "generator_tab"):
+                gen = main_win.generator_tab
+                if getattr(gen, "loaded_document_id", None) == doc_id and hasattr(gen, "clear_form"):
+                    gen.clear_form(force=True)
+            self.load_data()
+            self.document_deleted.emit(doc_id)
 
     def load_document(self, doc_id):
         """Carica e inizializza documento (`load_document`) di `DashboardTab`.
@@ -996,147 +575,66 @@ class DashboardTab(QWidget):
             main_window.load_document_into_generator(doc_id)
 
     def insert_into_pms_from_dashboard(self, doc_id: int) -> None:
-        """Esegue l'operazione di inserimento in PMS TeamSystem da Dashboard (`insert_into_pms_from_dashboard`) di `DashboardTab`.
+        """Apre il dialogo di inserimento in PMS TeamSystem dalla Dashboard tramite API HTTP (`insert_into_pms_from_dashboard`).
 
         Args:
-            doc_id (int): Identificativo univoco relativo a documento (`doc_id`).
+            doc_id (int): Identificativo univoco del documento.
         """
+        from datetime import datetime
+        from api_sdk.remote_catalogs import CatalogHttpCache
+        from core.service_ports import get_pms_service_client
+        from features.quotes.remote_mapper import build_thin_client_pms_reservation_request
         from features.quotes.ui.pms_insert_dialog import PmsInsertDialog
 
-        if self._is_remote_thin_client():
-            from datetime import datetime
-            from api_sdk.client import PaoloSoftApiClient
-            from api_sdk.remote_catalogs import CatalogHttpCache
-            from features.quotes.remote_mapper import build_thin_client_pms_reservation_request
-            from core.service_ports import get_pms_service_client
-
-            pms_client = get_pms_service_client()
-            try:
-                status = pms_client.session_status()
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Server PMS"),
-                    self.tr("Impossibile verificare lo stato PMS sul Server:\n{error}").format(error=str(exc)),
-                )
-                return
-            if not status.get("configured", True):
-                res = QMessageBox.question(
-                    self,
-                    self.tr("Credenziali PMS Mancanti"),
-                    self.tr(
-                        "Le credenziali PMS sul Server non sono ancora configurate.\n\n"
-                        "Vuoi aprire la scheda Impostazioni PMS adesso per inserirle?"
-                    ),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                if res == QMessageBox.StandardButton.Yes:
-                    open_settings_section(self, "pms")
-                return
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                CatalogHttpCache.load_all(force_refresh=True)
-                doc_payload = sdk.core.get_quote(int(doc_id))
-                sys_settings = CatalogHttpCache.get_system_settings()
-                request = build_thin_client_pms_reservation_request(
-                    doc_payload,
-                    settings=sys_settings,
-                    sdk=sdk,
-                )
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Preparazione PMS"),
-                    self.tr("Impossibile preparare i dati per il PMS:\n{error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-            already_raw = doc_payload.get("pms_inserted_at")
-            already_at = datetime.fromisoformat(str(already_raw)) if already_raw else None
-            already_notes = str(doc_payload.get("pms_insertion_notes") or "")
-            raw_hl = getattr(sys_settings, "pms_headless", None)
-            dlg = PmsInsertDialog(
-                request=request,
-                pms_service=pms_client,
-                initial_headless=True if raw_hl is None else bool(raw_hl),
-                already_inserted_at=already_at,
-                already_inserted_notes=already_notes,
-                parent=self,
-            )
-            if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:
-                self.load_data()
-                main_win = self._find_main_window()
-                if main_win is not None and hasattr(main_win, "generator_tab"):
-                    gen = main_win.generator_tab
-                    if getattr(gen, "loaded_document_id", None) == doc_id:
-                        gen._loaded_quote_meta = None
-                        gen._cached_pms_opt_key = None
-                        gen._cached_pms_opt_rec = None
-                        if hasattr(gen, "_update_pms_button_visibility"):
-                            gen._update_pms_button_visibility()
-            return
-
-        from features.quotes.pms_service import PmsApplicationService
-        from features.quotes.persistence.models import DocumentModel as Document
-        from features.quotes.persistence.repository import SQLAlchemyDocumentRepository
-
-        pms_service = PmsApplicationService()
-        session = get_session()
+        pms_client = get_pms_service_client()
         try:
-            pms_cfg = pms_service.get_credentials_config(session)
-            if not pms_cfg.is_configured:
-                res = QMessageBox.question(
-                    self,
-                    self.tr("Credenziali PMS Mancanti"),
-                    self.tr(
-                        "Le credenziali di accesso a TeamSystem Hospitality PMS non sono ancora configurate.\n\n"
-                        "Vuoi aprire la scheda Impostazioni PMS adesso per inserirle?"
-                    ),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                if res == QMessageBox.StandardButton.Yes:
-                    open_settings_section(self, "pms")
-                return
-
-            doc_orm = session.get(Document, doc_id)
-            repo = SQLAlchemyDocumentRepository(session)
-            saved_doc = repo.get_by_id(doc_id)
-            if not doc_orm or not saved_doc:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Documento Non Trovato"),
-                    self.tr("Impossibile caricare il documento selezionato."),
-                )
-                return
-
-            request = pms_service.build_reservation_request(
-                session=session,
-                doc=saved_doc,
-                is_group=bool(doc_orm.is_group),
-            )
-            already_at = doc_orm.pms_inserted_at
-            already_notes = doc_orm.pms_insertion_notes
-        except ValueError as val_err:
-            QMessageBox.warning(self, self.tr("Validazione PMS"), str(val_err))
-            return
+            status = pms_client.session_status()
         except Exception as exc:
-            QMessageBox.critical(
+            QMessageBox.warning(
+                self,
+                self.tr("Errore Server PMS"),
+                self.tr("Impossibile verificare lo stato PMS sul Server:\n{error}").format(error=str(exc)),
+            )
+            return
+        if not status.get("configured", True):
+            res = QMessageBox.question(
+                self,
+                self.tr("Credenziali PMS Mancanti"),
+                self.tr(
+                    "Le credenziali PMS sul Server non sono ancora configurate.\n\n"
+                    "Vuoi aprire la scheda Impostazioni PMS adesso per inserirle?"
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if res == QMessageBox.StandardButton.Yes:
+                open_settings_section(self, "pms")
+            return
+
+        sdk = get_shared_api_client()
+        try:
+            CatalogHttpCache.load_all(force_refresh=True)
+            doc_payload = sdk.core.get_quote(int(doc_id))
+            sys_settings = CatalogHttpCache.get_system_settings()
+            request = build_thin_client_pms_reservation_request(
+                doc_payload,
+                settings=sys_settings,
+                sdk=sdk,
+            )
+        except Exception as exc:
+            QMessageBox.warning(
                 self,
                 self.tr("Errore Preparazione PMS"),
-                self.tr("Impossibile preparare i dati per il PMS:\n{error}").format(
-                    error=str(exc)
-                ),
+                self.tr("Impossibile preparare i dati per il PMS:\n{error}").format(error=str(exc)),
             )
             return
-        finally:
-            session.close()
-
+        already_raw = doc_payload.get("pms_inserted_at")
+        already_at = datetime.fromisoformat(str(already_raw)) if already_raw else None
+        already_notes = str(doc_payload.get("pms_insertion_notes") or "")
+        raw_hl = getattr(sys_settings, "pms_headless", None)
         dlg = PmsInsertDialog(
             request=request,
-            pms_service=pms_service,
-            initial_headless=pms_cfg.headless,
+            pms_service=pms_client,
+            initial_headless=True if raw_hl is None else bool(raw_hl),
             already_inserted_at=already_at,
             already_inserted_notes=already_notes,
             parent=self,
@@ -1144,9 +642,11 @@ class DashboardTab(QWidget):
         if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:
             self.load_data()
             main_win = self._find_main_window()
-            if main_win and hasattr(main_win, "generator_tab"):
+            if main_win is not None and hasattr(main_win, "generator_tab"):
                 gen = main_win.generator_tab
-                if getattr(gen, "loaded_document_id", None) == doc_id and hasattr(
-                    gen, "_update_pms_button_visibility"
-                ):
-                    gen._update_pms_button_visibility()
+                if getattr(gen, "loaded_document_id", None) == doc_id:
+                    gen._loaded_quote_meta = None
+                    gen._cached_pms_opt_key = None
+                    gen._cached_pms_opt_rec = None
+                    if hasattr(gen, "_update_pms_button_visibility"):
+                        gen._update_pms_button_visibility()

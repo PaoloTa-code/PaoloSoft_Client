@@ -1,5 +1,4 @@
 """Modulo `services/whatsapp/__init__.py` dedicato a inizializzazione (del servizio di messaggistica WhatsApp/Telegram)."""
-import importlib.util
 
 from services.contracts.whatsapp import WhatsAppTransport
 from services.whatsapp.attachment_staging import validate_whatsapp_attachment_bytes
@@ -48,13 +47,13 @@ from services.whatsapp.registry import (
 
 
 def __getattr__(name: str):
-    """Carica in modo lazy le funzioni DB-backed di configurazione WhatsApp e Meta API (`__getattr__`).
+    """Carica in modo lazy le classi e helper di configurazione Meta Cloud API (`__getattr__`).
 
     Args:
         name (str): Simbolo richiesto al package `services.whatsapp`.
 
     Returns:
-        Any: Oggetto risolto da `meta_cloud` o `storage`.
+        Any: Oggetto risolto da `services.whatsapp.meta_cloud`.
 
     Raises:
         AttributeError: Se l'attributo non appartiene al package.
@@ -63,36 +62,8 @@ def __getattr__(name: str):
         from services.whatsapp import meta_cloud as _mc
 
         return getattr(_mc, name)
-    if name == "load_messaging_settings":
-        from services.whatsapp import storage as _ws
-
-        return _ws.load_messaging_settings
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-
-def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la disponibilità di moduli DB lato Server (`_has_module_spec`).
-
-    Args:
-        module_name (str): Nome del modulo da verificare.
-
-    Returns:
-        bool: `True` se disponibile nell'ambiente corrente.
-    """
-    try:
-        return importlib.util.find_spec(module_name) is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
-
-
-if _has_module_spec("core.db.engine") and _has_module_spec("sqlalchemy"):
-    from services.whatsapp.meta_cloud import (
-        MetaCloudApiConfig,
-        MetaCloudApiTransport,
-        load_meta_cloud_config,
-        save_meta_cloud_config,
-    )
-    from services.whatsapp.storage import load_messaging_settings
 
 __all__ = [
     "COMMON_COUNTRY_PREFIXES",
@@ -121,7 +92,6 @@ __all__ = [
     "ensure_whatsapp_staging_path",
     "format_phone_display",
     "get_messaging_registry",
-    "load_messaging_settings",
     "load_meta_cloud_config",
     "normalize_phone_for_whatsapp",
     "open_uri_with_fallback",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -9,13 +10,31 @@ import threading
 import time
 from typing import Any, Optional
 import uuid
+import weakref
 
 import httpx
 
 from api_sdk.client_config import ServerProfile, get_active_server_profile
+from core.error_location import SourceLocation, append_source_location, parse_source_location_tag
 from core.exceptions import ServiceApiError, ServiceUnavailableError
 
 _LAN_TOKEN_HEADER = "X-PaoloSoft-Token"
+_ACTIVE_SDK_SESSIONS: "weakref.WeakSet[_SdkHttpSession]" = weakref.WeakSet()
+_SHARED_CLIENT_LOCK = threading.Lock()
+_SHARED_API_CLIENT: Optional["PaoloSoftApiClient"] = None
+_SHARED_API_SIGNATURE: Optional[tuple[str, str, bool]] = None
+
+
+def _close_all_active_sdk_sessions() -> None:
+    """Chiude tutte le sessioni HTTP SDK attive all'uscita del processo (`_close_all_active_sdk_sessions`)."""
+    for sess in list(_ACTIVE_SDK_SESSIONS):
+        try:
+            sess.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_all_active_sdk_sessions)
 
 
 class _SdkSyncAsgiAdapter(httpx.BaseTransport):
@@ -114,47 +133,48 @@ class _SdkHttpSession:
         else:
             self._transport = transport
         self._lock = threading.Lock()
-        self._pooled: dict[float, httpx.Client] = {}
+        self._pooled_client: Optional[httpx.Client] = None
+        _ACTIVE_SDK_SESSIONS.add(self)
 
     def _client(self, timeout_override: Optional[float] = None) -> httpx.Client:
-        """Restituisce o crea un `httpx.Client` in pool per il timeout richiesto (`_client`).
+        """Restituisce l'unico `httpx.Client` condiviso della sessione SDK (`_client`).
 
         Args:
-            timeout_override (Optional[float]): Timeout esplicito opzionale in secondi.
+            timeout_override (Optional[float]): Parametro mantenuto per retrocompatibilità; il timeout effettivo è passato per richiesta.
 
         Returns:
             httpx.Client: Istanza `httpx.Client` aperta e configurata.
         """
-        eff = max(1.0, float(timeout_override or self.timeout))
+        _ = timeout_override
         with self._lock:
-            existing = self._pooled.get(eff)
+            existing = self._pooled_client
             if existing is not None and not existing.is_closed:
                 return existing
             kwargs: dict[str, Any] = {
                 "base_url": self.base_url,
-                "timeout": eff,
+                "timeout": self.timeout,
                 "trust_env": False,
                 "verify": self.verify_tls,
             }
             if self._transport is not None:
                 kwargs["transport"] = self._transport
             created = httpx.Client(**kwargs)
-            self._pooled[eff] = created
+            self._pooled_client = created
             return created
 
     def close(self) -> None:
-        """Chiude tutti i client `httpx` mantenuti in cache (`close`)."""
+        """Chiude il client `httpx` mantenuto in cache (`close`)."""
         with self._lock:
-            clients = list(self._pooled.values())
-            self._pooled.clear()
-        for cl in clients:
+            cl = self._pooled_client
+            self._pooled_client = None
+        if cl is not None:
             try:
                 cl.close()
             except Exception:
                 pass
 
     def _raise_for_status(self, resp: httpx.Response) -> None:
-        """Converte qualsiasi risposta HTTP >= 400 in eccezione di dominio strutturata (`_raise_for_status`).
+        """Converte qualsiasi risposta HTTP >= 400 in eccezione di dominio strutturata preservando `[file:riga:carattere]` (`_raise_for_status`).
 
         Args:
             resp (httpx.Response): Risposta HTTP ricevuta dal Server.
@@ -172,6 +192,12 @@ class _SdkHttpSession:
                 err_code = str(body.get("error_code") or err_code)
                 err_msg = str(body.get("message") or body.get("detail") or err_msg)
                 details = dict(body.get("details") or {})
+                remote_src = body.get("source_location") or details.get("source_location")
+                remote_loc = SourceLocation.from_dict(remote_src) or parse_source_location_tag(err_msg)
+                if remote_loc is not None:
+                    details["source_location"] = remote_loc.to_dict()
+                    details["source_location_remote"] = True
+                    err_msg = append_source_location(err_msg, remote_loc)
         except Exception:
             pass
         if resp.status_code in (502, 503, 504):
@@ -221,7 +247,8 @@ class _SdkHttpSession:
             headers[_LAN_TOKEN_HEADER] = self.api_token
         upper = method.strip().upper()
         attempts = 1 + (self.max_retries if (upper in ("GET", "HEAD", "OPTIONS") or retry_on_write) else 0)
-        client = self._client(timeout_override=timeout)
+        client = self._client()
+        eff_timeout = max(1.0, float(timeout or self.timeout))
         last_exc: Optional[Exception] = None
 
         for attempt in range(attempts):
@@ -232,6 +259,7 @@ class _SdkHttpSession:
                     json=json,
                     params=params,
                     headers=headers,
+                    timeout=eff_timeout,
                 )
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
                 last_exc = exc
@@ -1877,3 +1905,58 @@ class PaoloSoftApiClient:
         """Chiude tutte le connessioni HTTP aperte dai moduli SDK (`close`)."""
         for mod in (self.core, self.pms, self.payments, self.email, self.messaging, self.document):
             mod.close()
+
+    def __enter__(self) -> "PaoloSoftApiClient":
+        """Supporta l'uso come context manager (`__enter__`).
+
+        Returns:
+            PaoloSoftApiClient: Istanza corrente del client SDK.
+        """
+        return self
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        """Chiude il client SDK all'uscita dal blocco `with` (`__exit__`)."""
+        self.close()
+
+
+def get_shared_api_client() -> PaoloSoftApiClient:
+    """Restituisce un'istanza condivisa di `PaoloSoftApiClient` con keep-alive HTTP riallineata al profilo attivo (`get_shared_api_client`).
+
+    Returns:
+        PaoloSoftApiClient: Client SDK singleton thread-safe valido per il profilo corrente.
+    """
+    global _SHARED_API_CLIENT, _SHARED_API_SIGNATURE
+    profile = get_active_server_profile()
+    sig = (
+        (profile.server_url or "").strip().rstrip("/"),
+        (profile.api_token or "").strip(),
+        bool(profile.verify_tls),
+    )
+    stale: Optional[PaoloSoftApiClient] = None
+    with _SHARED_CLIENT_LOCK:
+        if _SHARED_API_CLIENT is not None and _SHARED_API_SIGNATURE == sig:
+            return _SHARED_API_CLIENT
+        stale = _SHARED_API_CLIENT
+        _SHARED_API_CLIENT = PaoloSoftApiClient.from_profile(profile)
+        _SHARED_API_SIGNATURE = sig
+        current = _SHARED_API_CLIENT
+    if stale is not None:
+        try:
+            stale.close()
+        except Exception:
+            pass
+    return current
+
+
+def reset_shared_api_client() -> None:
+    """Chiude e azzera il client SDK condiviso (da invocare al cambio profilo Server) (`reset_shared_api_client`)."""
+    global _SHARED_API_CLIENT, _SHARED_API_SIGNATURE
+    with _SHARED_CLIENT_LOCK:
+        stale = _SHARED_API_CLIENT
+        _SHARED_API_CLIENT = None
+        _SHARED_API_SIGNATURE = None
+    if stale is not None:
+        try:
+            stale.close()
+        except Exception:
+            pass

@@ -24,28 +24,12 @@ from PyQt6.QtWidgets import (
 )
 from typing import Any
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import get_active_server_profile, is_http_thin_client
+from api_sdk.client import get_shared_api_client
+from api_sdk.client_config import get_active_server_profile
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
 from core.paths import resource_path
-from core.config import (
-    get_configured_database_path,
-    set_configured_database_path,
-    normalize_database_target,
-)
 from .common import _get_supported_languages, _notify_generator_refresh
 from .registry import SettingsPageRegistry
-
-
-def get_session():
-    """Restituisce una sessione SQLAlchemy locale per la modalità stand-alone/Server (`get_session`).
-
-    Returns:
-        Any: Sessione database SQLAlchemy aperta tramite `core.db.engine.get_session`.
-    """
-    from core.db.engine import get_session as _real_get_session
-
-    return _real_get_session()
 
 
 class SettingsGeneralMixin:
@@ -294,41 +278,14 @@ class SettingsGeneralMixin:
         self.db_path_input.clear()
 
     def _on_checkpoint_database(self):
-        """Gestisce l'evento o il callback relativo a checkpoint database (`_on_checkpoint_database`) di `SettingsGeneralMixin`.
-        """
-        if is_http_thin_client():
-            QMessageBox.information(
-                self,
-                self.tr("Database Gestito dal Server"),
-                self.tr(
-                    "In modalità Thin Client il database Firebird 5.0 risiede ed è consolidato automaticamente sul Server."
-                ),
-            )
-            return
-
-        from core.db.engine import (
-            checkpoint_active_database,
-            get_active_database_path,
+        """Informa l'operatore che il database Firebird 5.0 è consolidato automaticamente lato Server (`_on_checkpoint_database`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Database Gestito dal Server"),
+            self.tr(
+                "In modalità Thin Client il database Firebird 5.0 risiede ed è consolidato automaticamente sul Server."
+            ),
         )
-        active_db = get_active_database_path()
-        if checkpoint_active_database():
-            QMessageBox.information(
-                self,
-                self.tr("Database Consolidato"),
-                self.tr(
-                    "Il database è stato consolidato con successo!\n\n"
-                    "Tutte le transazioni recenti (WAL) sono state scritte e incorporate nel file principale:\n"
-                    "<b>{path}</b>\n\n"
-                    "Ora puoi copiare questo file in sicurezza sulla nuova postazione.\n"
-                    "(Suggerimento: chiudi comunque PaoloSoft prima di spostare o copiare il file)."
-                ).format(path=active_db),
-            )
-        else:
-            QMessageBox.warning(
-                self,
-                self.tr("Errore Consolidamento"),
-                self.tr("Impossibile consolidare il database. Riprova tra qualche istante."),
-            )
 
     def _rebuild_intro_tabs(self, session: Any, settings: Any) -> None:
         """Esegue l'operazione di rebuild testo introduttivo schede UI (`_rebuild_intro_tabs`) di `SettingsGeneralMixin`.
@@ -389,212 +346,87 @@ class SettingsGeneralMixin:
             self.whatsapp_auto_send_check.setChecked(bool(wa_auto))
 
     def load_settings(self):
-        """Carica e inizializza impostazioni (`load_settings`) di `SettingsGeneralMixin`."""
-        if is_http_thin_client():
-            CatalogHttpCache.load_all(force_refresh=True)
-            settings = CatalogHttpCache.get_system_settings()
-            defaults_port = SettingsPageRegistry.get_general_defaults_port()
-            if defaults_port is not None:
-                defaults_port.load_defaults(self, None, settings)
-            self._populate_general_inputs(settings)
-            srv_url = get_active_server_profile().server_url
-            self.db_path_input.clear()
-            for w_db in (self.db_path_input, self.db_browse_btn, self.db_reset_btn, self.db_checkpoint_btn):
-                w_db.setEnabled(False)
-            self.db_status_lbl.setText(
-                self.tr("🌐 Connesso al Server HTTP ({url}) — database gestito sul Server").format(url=srv_url)
-            )
-            self.db_status_lbl.setStyleSheet("font-size: 11px; color: #2563eb; font-weight: bold;")
-            self._rebuild_intro_tabs(None, settings)
-            return
-
-        from core.db.engine import get_active_database_path
-        from core.db.models import SystemSettings
-
-        session = get_session()
-        try:
-            settings = session.query(SystemSettings).first()
-
-            defaults_port = SettingsPageRegistry.get_general_defaults_port()
-            if defaults_port is not None:
-                defaults_port.load_defaults(self, session, settings)
-
-            self._populate_general_inputs(settings)
-
-            # Display active / configured database path
-            custom_db = get_configured_database_path()
-            active_db = get_active_database_path()
-            if custom_db:
-                self.db_path_input.setText(custom_db)
-                if "backup" in custom_db.lower():
-                    self.db_status_lbl.setText(
-                        self.tr("⚠️ In uso: Backup locale di emergenza ({path})").format(path=active_db)
-                    )
-                    self.db_status_lbl.setStyleSheet("font-size: 11px; color: #d97706; font-weight: bold;")
-                else:
-                    self.db_status_lbl.setText(
-                        self.tr("🌐 In uso: Database Condiviso ({path})").format(path=active_db)
-                    )
-                    self.db_status_lbl.setStyleSheet("font-size: 11px; color: #2563eb; font-weight: bold;")
-            else:
-                self.db_path_input.clear()
-                self.db_status_lbl.setText(
-                    self.tr("📁 In uso: Database Locale predefinito ({path})").format(path=active_db)
-                )
-                self.db_status_lbl.setStyleSheet("font-size: 11px; color: #16a34a;")
-
-            self._rebuild_intro_tabs(session, settings)
-        finally:
-            session.close()
+        """Carica le impostazioni generali dal Server tramite cache HTTP (`load_settings`)."""
+        CatalogHttpCache.load_all(force_refresh=True)
+        settings = CatalogHttpCache.get_system_settings()
+        defaults_port = SettingsPageRegistry.get_general_defaults_port()
+        if defaults_port is not None:
+            defaults_port.load_defaults(self, None, settings)
+        self._populate_general_inputs(settings)
+        srv_url = get_active_server_profile().server_url
+        self.db_path_input.clear()
+        for w_db in (self.db_path_input, self.db_browse_btn, self.db_reset_btn, self.db_checkpoint_btn):
+            w_db.setEnabled(False)
+        self.db_status_lbl.setText(
+            self.tr("🌐 Connesso al Server HTTP ({url}) — database gestito sul Server").format(url=srv_url)
+        )
+        self.db_status_lbl.setStyleSheet("font-size: 11px; color: #2563eb; font-weight: bold;")
+        self._rebuild_intro_tabs(None, settings)
 
     def save_settings(self):
-        """Salva in modo persistente impostazioni (`save_settings`) di `SettingsGeneralMixin`."""
-        if is_http_thin_client():
-            settings = CatalogHttpCache.get_system_settings()
-            settings.hotel_name = self.hotel_name_input.text()
-            settings.primary_archive_path = self.primary_path_input.text()
-            settings.secondary_archive_path = self.secondary_path_input.text()
-            settings.default_country_prefix = self.default_prefix_input.text().strip() or "+39"
-            settings.default_quote_multi_option = self.default_multi_option_check.isChecked()
-            if hasattr(self, "whatsapp_auto_send_check"):
-                settings.whatsapp_auto_send_enter = self.whatsapp_auto_send_check.isChecked()
-            settings.max_supplement_quantity = self.max_supp_qty_spin.value()
+        """Salva le impostazioni generali sul Server tramite API HTTP (`save_settings`)."""
+        settings = CatalogHttpCache.get_system_settings()
+        settings.hotel_name = self.hotel_name_input.text()
+        settings.primary_archive_path = self.primary_path_input.text()
+        settings.secondary_archive_path = self.secondary_path_input.text()
+        settings.default_country_prefix = self.default_prefix_input.text().strip() or "+39"
+        settings.default_quote_multi_option = self.default_multi_option_check.isChecked()
+        if hasattr(self, "whatsapp_auto_send_check"):
+            settings.whatsapp_auto_send_enter = self.whatsapp_auto_send_check.isChecked()
+        settings.max_supplement_quantity = self.max_supp_qty_spin.value()
 
-            for code, q_edit in self.intro_inputs.items():
-                settings.set_localized("intro_text", code, q_edit.toPlainText())
-            for code, c_edit in self.conf_intro_inputs.items():
-                settings.set_localized("confirmation_intro_text", code, c_edit.toPlainText())
+        for code, q_edit in self.intro_inputs.items():
+            settings.set_localized("intro_text", code, q_edit.toPlainText())
+        for code, c_edit in self.conf_intro_inputs.items():
+            settings.set_localized("confirmation_intro_text", code, c_edit.toPlainText())
 
-            defaults_port = SettingsPageRegistry.get_general_defaults_port()
-            if defaults_port is not None:
-                defaults_port.save_defaults(self, None, settings)
+        defaults_port = SettingsPageRegistry.get_general_defaults_port()
+        if defaults_port is not None:
+            defaults_port.save_defaults(self, None, settings)
 
-            patch_fields = (
-                "hotel_name",
-                "primary_archive_path",
-                "secondary_archive_path",
-                "default_country_prefix",
-                "default_quote_multi_option",
-                "whatsapp_auto_send_enter",
-                "max_supplement_quantity",
-                "default_rate_plan_id",
-                "default_rate_plan_group_id",
-                "default_board_basis_id",
-                "default_payment_method_id",
-                "default_payment_method_group_id",
-                "default_quote_ending_id",
-                "default_quote_ending_group_id",
-                "default_confirmation_ending_id",
-                "default_confirmation_ending_group_id",
-                "validity_days_before_checkin",
-            )
-            payload: dict[str, Any] = {
-                k: getattr(settings, k, None) for k in patch_fields if k in settings.raw or hasattr(settings, k)
-            }
-            payload["translations"] = extract_item_translations(settings)
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.update_system_settings(payload)
-            except Exception as exc:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore Server"),
-                    self.tr("Impossibile salvare le impostazioni sul Server:\n{error}").format(error=str(exc)),
-                )
-                return
-            finally:
-                sdk.close()
-            CatalogHttpCache.invalidate()
-
-            from ui.shell.i18n_qt import TranslationManager
-            from core.config import get_configured_ui_language
-
-            chosen_lang = self.ui_language_combo.currentData()
-            if chosen_lang and chosen_lang != get_configured_ui_language():
-                TranslationManager.set_language(chosen_lang)
-
-            QMessageBox.information(
-                self, self.tr("Success"), self.tr("Settings saved successfully.")
-            )
-            self.load_settings()
-            _notify_generator_refresh()
-            return
-
-        from core.db.engine import check_path_accessible
-        from core.db.models import SystemSettings
-
-        session = get_session()
+        patch_fields = (
+            "hotel_name",
+            "primary_archive_path",
+            "secondary_archive_path",
+            "default_country_prefix",
+            "default_quote_multi_option",
+            "whatsapp_auto_send_enter",
+            "max_supplement_quantity",
+            "default_rate_plan_id",
+            "default_rate_plan_group_id",
+            "default_board_basis_id",
+            "default_payment_method_id",
+            "default_payment_method_group_id",
+            "default_quote_ending_id",
+            "default_quote_ending_group_id",
+            "default_confirmation_ending_id",
+            "default_confirmation_ending_group_id",
+            "validity_days_before_checkin",
+        )
+        payload: dict[str, Any] = {
+            k: getattr(settings, k, None) for k in patch_fields if k in settings.raw or hasattr(settings, k)
+        }
+        payload["translations"] = extract_item_translations(settings)
         try:
-            settings = session.query(SystemSettings).first()
-            if not settings:
-                settings = SystemSettings()
-                session.add(settings)
+            get_shared_api_client().core.update_system_settings(payload)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Server"),
+                self.tr("Impossibile salvare le impostazioni sul Server:\n{error}").format(error=str(exc)),
+            )
+            return
+        CatalogHttpCache.invalidate()
 
-            settings.hotel_name = self.hotel_name_input.text()
-            settings.primary_archive_path = self.primary_path_input.text()
-            settings.secondary_archive_path = self.secondary_path_input.text()
-            settings.default_country_prefix = self.default_prefix_input.text().strip() or "+39"
-            settings.default_quote_multi_option = self.default_multi_option_check.isChecked()
-            if hasattr(self, "whatsapp_auto_send_check"):
-                settings.whatsapp_auto_send_enter = self.whatsapp_auto_send_check.isChecked()
-            settings.max_supplement_quantity = self.max_supp_qty_spin.value()
-
-            for code, q_edit in self.intro_inputs.items():
-                settings.set_localized("intro_text", code, q_edit.toPlainText())
-            for code, c_edit in self.conf_intro_inputs.items():
-                settings.set_localized("confirmation_intro_text", code, c_edit.toPlainText())
-
-            defaults_port = SettingsPageRegistry.get_general_defaults_port()
-            if defaults_port is not None:
-                defaults_port.save_defaults(self, session, settings)
-
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
-
-        # Handle UI language change
         from ui.shell.i18n_qt import TranslationManager
         from core.config import get_configured_ui_language
+
         chosen_lang = self.ui_language_combo.currentData()
         if chosen_lang and chosen_lang != get_configured_ui_language():
             TranslationManager.set_language(chosen_lang)
 
-        # Handle database path configuration change
-        new_db_path = self.db_path_input.text().strip()
-        old_db_path = get_configured_database_path() or ""
-        db_changed = (
-            normalize_database_target(new_db_path) != normalize_database_target(old_db_path)
-            if (new_db_path and old_db_path)
-            else (bool(new_db_path) != bool(old_db_path))
+        QMessageBox.information(
+            self, self.tr("Success"), self.tr("Settings saved successfully.")
         )
-
-        if db_changed:
-            if new_db_path and not check_path_accessible(new_db_path):
-                QMessageBox.warning(
-                    self,
-                    self.tr("Database Non Raggiungibile"),
-                    self.tr(
-                        "Il percorso database specificato non risulta attualmente accessibile:\n{path}\n\n"
-                        "Il percorso è stato memorizzato, ma se non sarà raggiungibile al prossimo avvio "
-                        "verrà proposta la schermata di ripristino da backup."
-                    ).format(path=new_db_path),
-                )
-            set_configured_database_path(new_db_path)
-            QMessageBox.information(
-                self,
-                self.tr("Impostazioni Salvate"),
-                self.tr(
-                    "Le impostazioni sono state salvate.\n\n"
-                    "Il nuovo percorso database avrà effetto a partire dalla prossima apertura dell'applicazione."
-                ),
-            )
-        else:
-            QMessageBox.information(
-                self, self.tr("Success"), self.tr("Settings saved successfully.")
-            )
-
         self.load_settings()
         _notify_generator_refresh()

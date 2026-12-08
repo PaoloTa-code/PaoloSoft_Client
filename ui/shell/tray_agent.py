@@ -23,15 +23,10 @@ def _is_pid_running(pid: int) -> bool:
     if pid <= 0:
         return False
     try:
-        from services.scheduler.supervisor import _is_pid_running as _sup_pid
-
-        return _sup_pid(pid)
-    except ImportError:
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def _open_full_gui() -> None:
@@ -102,14 +97,20 @@ def launch_tray_agent() -> int:
     if not _acquire_tray_single_instance_lock():
         return 0
 
+    from ui.shell.app_icon import (
+        configure_windows_app_id,
+        install_app_icon_event_filter,
+        load_app_icon,
+    )
+
+    configure_windows_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName("PaoloSoft")
     app.setApplicationDisplayName("PaoloSoft")
     app.setQuitOnLastWindowClosed(False)
 
-    from PyQt6.QtGui import QIcon
-
-    app.setWindowIcon(QIcon(resource_path("assets/icon.jpg")))
+    app.setWindowIcon(load_app_icon())
+    install_app_icon_event_filter(app)
 
     controller = TrayNotificationController(
         on_open_app=_open_full_gui,

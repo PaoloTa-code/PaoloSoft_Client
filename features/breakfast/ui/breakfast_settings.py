@@ -234,7 +234,7 @@ class SettingsBreakfastMixin:
         template_layout.addWidget(self.pms_breakfast_email_template_edit)
 
         tpl_btns = QHBoxLayout()
-        from ui.button_styles import apply_button_style
+        from core.ui_ports import apply_button_style
 
         reset_tpl_btn = QPushButton(self.tr("Ripristina Testo Predefinito"))
         apply_button_style(

@@ -8,13 +8,13 @@ import sys
 from datetime import date
 from typing import Any, Optional
 
-try:
-    import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
+# Il Thin Client delega ogni scrittura .xlsx al microservizio `document` del Server.
+openpyxl: Any = None
+Alignment: Any = None
+Font: Any = None
+PatternFill: Any = None
+get_column_letter: Any = None
+HAS_OPENPYXL = False
 
 from core.paths import app_dir as _default_app_dir, resource_path
 from features.breakfast.domain import BreakfastDayReport

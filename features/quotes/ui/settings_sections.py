@@ -1,11 +1,9 @@
 """Modulo `features/quotes/ui/settings_sections.py` dedicato a impostazioni sezioni documento (del modulo Preventivi e Conferme)."""
 from __future__ import annotations
 
-import importlib.util
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import (
     CatalogHttpCache,
     RemoteBoardBasis,
@@ -23,59 +21,17 @@ from api_sdk.remote_catalogs import (
 from core.i18n import get_ui_lang_code
 from features.quotes.domain.enums import PricingLogic
 
-def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la disponibilità di moduli ORM lato Server (`_has_module_spec`).
-
-    Args:
-        module_name (str): Nome del modulo da controllare.
-
-    Returns:
-        bool: `True` se presente nel runtime.
-    """
-    try:
-        return importlib.util.find_spec(module_name) is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
-
-
-_HAS_ORM_MODELS = _has_module_spec("sqlalchemy") and _has_module_spec("core.db.models")
-
-if _HAS_ORM_MODELS:
-    from core.db.models import SupportedLanguage
-    from features.quotes.persistence.models import (
-        BoardBasis,
-        DocStatus,
-        DocumentEnding,
-        DocumentMeetingModel,
-        DocumentModel,
-        DocumentRoomModel,
-        DocumentSectionModel,
-        DocumentSupplementModel,
-        MeetingRoom,
-        MeetingRoomLayout,
-        PaymentMethod,
-        RatePlan,
-        RoomType,
-        Supplement,
-        TemplateSection,
-    )
-else:
-    SupportedLanguage = RemoteSupportedLanguage
-    BoardBasis = RemoteBoardBasis
-    DocStatus = RemoteDocStatus
-    DocumentEnding = RemoteDocumentEnding
-    DocumentMeetingModel = None  # type: ignore[assignment]
-    DocumentModel = None  # type: ignore[assignment]
-    DocumentRoomModel = None  # type: ignore[assignment]
-    DocumentSectionModel = None  # type: ignore[assignment]
-    DocumentSupplementModel = None  # type: ignore[assignment]
-    MeetingRoom = RemoteMeetingRoom
-    MeetingRoomLayout = RemoteMeetingRoomLayout
-    PaymentMethod = RemotePaymentMethod
-    RatePlan = RemoteRatePlan
-    RoomType = RemoteRoomType
-    Supplement = RemoteSupplement
-    TemplateSection = RemoteTemplateSection
+SupportedLanguage = RemoteSupportedLanguage
+BoardBasis = RemoteBoardBasis
+DocStatus = RemoteDocStatus
+DocumentEnding = RemoteDocumentEnding
+MeetingRoom = RemoteMeetingRoom
+MeetingRoomLayout = RemoteMeetingRoomLayout
+PaymentMethod = RemotePaymentMethod
+RatePlan = RemoteRatePlan
+RoomType = RemoteRoomType
+Supplement = RemoteSupplement
+TemplateSection = RemoteTemplateSection
 
 
 def register_quote_settings_tabs(
@@ -264,221 +220,6 @@ def register_quote_settings_tabs(
             settings_host.register_tab(key, widget, title, attr_name=attr_name)
 
 
-def _clear_sys_settings_fk(sys_settings: Any, obj_id: int, *attrs: str) -> None:
-    """Rimuove o azzera sistema impostazioni fk (`_clear_sys_settings_fk`) (del modulo Preventivi e Conferme).
-
-    Args:
-        sys_settings (Any): Parametro relativo a sistema impostazioni (`sys_settings`).
-        obj_id (int): Identificativo univoco relativo a oggetto (`obj_id`).
-        *attrs (str): Parametro relativo a attrs (`attrs`).
-    """
-    if not sys_settings:
-        return
-    for attr in attrs:
-        if getattr(sys_settings, attr, None) == obj_id:
-            setattr(sys_settings, attr, None)
-
-
-def _check_doc_status_delete(session: Any, obj: Any, _sys_settings: Any) -> Optional[tuple[str, str]]:
-    """Verifica e valida documento stato eliminazione (`_check_doc_status_delete`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-
-    Returns:
-        Optional[tuple[str, str]]: Collezione degli elementi estratti o elaborati.
-    """
-    in_use = session.query(DocumentModel).filter_by(status_id=obj.id).count()
-    if in_use:
-        return (
-            "Cannot Delete",
-            f"This status is assigned to {in_use} document(s).\nChange their status from the Dashboard first.",
-        )
-    return None
-
-
-def _doc_status_before_add(session: Any, data: dict[str, Any]) -> None:
-    """Esegue l'operazione di documento stato prima di aggiunta (`_doc_status_before_add`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        data (dict[str, Any]): Dizionario o payload di dati strutturati.
-    """
-    if data.get("is_default_quote"):
-        session.query(DocStatus).update({DocStatus.is_default_quote: False})
-    if data.get("is_default_confirmation"):
-        session.query(DocStatus).update({DocStatus.is_default_confirmation: False})
-
-
-def _doc_status_before_edit(session: Any, obj: Any, data: dict[str, Any]) -> None:
-    """Esegue l'operazione di documento stato prima di campo di modifica (`_doc_status_before_edit`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        data (dict[str, Any]): Dizionario o payload di dati strutturati.
-    """
-    if data.get("is_default_quote"):
-        session.query(DocStatus).filter(DocStatus.id != obj.id).update(
-            {DocStatus.is_default_quote: False}
-        )
-    if data.get("is_default_confirmation"):
-        session.query(DocStatus).filter(DocStatus.id != obj.id).update(
-            {DocStatus.is_default_confirmation: False}
-        )
-
-
-def _check_template_section_delete(_session: Any, obj: Any, _sys_settings: Any) -> Optional[tuple[str, str]]:
-    """Verifica e valida modello (template) sezione documento eliminazione (`_check_template_section_delete`) (del modulo Preventivi e Conferme).
-
-    Args:
-        _session (Any): Parametro relativo a sessione (`_session`).
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-
-    Returns:
-        Optional[tuple[str, str]]: Collezione degli elementi estratti o elaborati.
-    """
-    if obj.internal_name in ("Scadenza Offerta", "Tassa Soggiorno"):
-        return (
-            "Cannot Delete System Section",
-            f"'{obj.internal_name}' is a built-in system section.\n"
-            "You can edit its text or default toggles instead of deleting it.",
-        )
-    return None
-
-
-def _cleanup_template_section(session: Any, obj: Any, _sys_settings: Any) -> None:
-    """Rimuove o azzera modello (template) sezione documento (`_cleanup_template_section`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-    """
-    session.query(DocumentSectionModel).filter_by(section_id=obj.id).update(
-        {DocumentSectionModel.section_id: None}
-    )
-
-
-def _cleanup_document_ending(session: Any, obj: Any, sys_settings: Any) -> None:
-    """Rimuove o azzera documento chiusura documento (`_cleanup_document_ending`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        sys_settings (Any): Parametro relativo a sistema impostazioni (`sys_settings`).
-    """
-    session.query(DocumentModel).filter_by(ending_id=obj.id).update(
-        {DocumentModel.ending_id: None}
-    )
-    _clear_sys_settings_fk(
-        sys_settings,
-        obj.id,
-        "default_quote_ending_id",
-        "default_quote_ending_group_id",
-        "default_confirmation_ending_id",
-        "default_confirmation_ending_group_id",
-    )
-
-
-def _cleanup_rate_plan(session: Any, obj: Any, sys_settings: Any) -> None:
-    """Rimuove o azzera tariffa piano tariffario (`_cleanup_rate_plan`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        sys_settings (Any): Parametro relativo a sistema impostazioni (`sys_settings`).
-    """
-    session.query(DocumentModel).filter_by(rate_plan_id=obj.id).update(
-        {DocumentModel.rate_plan_id: None}
-    )
-    session.query(DocumentRoomModel).filter_by(rate_plan_id=obj.id).update(
-        {DocumentRoomModel.rate_plan_id: None}
-    )
-    _clear_sys_settings_fk(
-        sys_settings,
-        obj.id,
-        "default_rate_plan_id",
-        "default_rate_plan_group_id",
-    )
-
-
-def _cleanup_payment_method(session: Any, obj: Any, sys_settings: Any) -> None:
-    """Rimuove o azzera pagamento metodo (`_cleanup_payment_method`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        sys_settings (Any): Parametro relativo a sistema impostazioni (`sys_settings`).
-    """
-    session.query(DocumentModel).filter_by(payment_method_id=obj.id).update(
-        {DocumentModel.payment_method_id: None}
-    )
-    _clear_sys_settings_fk(
-        sys_settings,
-        obj.id,
-        "default_payment_method_id",
-        "default_payment_method_group_id",
-    )
-
-
-def _cleanup_board_basis(session: Any, obj: Any, sys_settings: Any) -> None:
-    """Rimuove o azzera trattamento (`_cleanup_board_basis`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        sys_settings (Any): Parametro relativo a sistema impostazioni (`sys_settings`).
-    """
-    session.query(DocumentRoomModel).filter_by(board_basis_id=obj.id).update(
-        {DocumentRoomModel.board_basis_id: None}
-    )
-    _clear_sys_settings_fk(sys_settings, obj.id, "default_board_basis_id")
-
-
-def _cleanup_room_type(session: Any, obj: Any, _sys_settings: Any) -> None:
-    """Rimuove o azzera camera tipo (`_cleanup_room_type`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-    """
-    session.query(DocumentRoomModel).filter_by(room_type_id=obj.id).update(
-        {DocumentRoomModel.room_type_id: None}
-    )
-
-
-def _cleanup_supplement(session: Any, obj: Any, _sys_settings: Any) -> None:
-    """Rimuove o azzera supplemento (`_cleanup_supplement`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-    """
-    session.query(DocumentSupplementModel).filter_by(supplement_id=obj.id).update(
-        {DocumentSupplementModel.supplement_id: None}
-    )
-
-
-def _cleanup_meeting_room(session: Any, obj: Any, _sys_settings: Any) -> None:
-    """Rimuove o azzera sala meeting camera (`_cleanup_meeting_room`) (del modulo Preventivi e Conferme).
-
-    Args:
-        session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-        obj (Any): Parametro relativo a oggetto (`obj`).
-        _sys_settings (Any): Parametro relativo a sistema impostazioni (`_sys_settings`).
-    """
-    session.query(DocumentMeetingModel).filter_by(meeting_room_id=obj.id).update(
-        {DocumentMeetingModel.meeting_room_id: None}
-    )
-    session.query(MeetingRoomLayout).filter_by(meeting_room_id=obj.id).delete()
-
-
 class QuotesGeneralDefaultsAdapter:
     """Adattatore e client di integrazione `QuotesGeneralDefaultsAdapter` per preventivi generale valori predefiniti adattatore (del modulo Preventivi e Conferme).
     """
@@ -522,22 +263,15 @@ class QuotesGeneralDefaultsAdapter:
             combo.clear()
             combo.addItem(none_label, None)
 
-        if session is None or is_http_thin_client():
-            CatalogHttpCache.load_all()
-            rate_plans = CatalogHttpCache.get_items("rate_plans")
-            board_bases = CatalogHttpCache.get_items("board_bases")
-            payment_methods = CatalogHttpCache.get_items("payment_methods")
-            doc_endings = CatalogHttpCache.get_items("document_endings")
-            sections = CatalogHttpCache.get_items("template_sections")
-            if settings is None:
-                settings = CatalogHttpCache.get_system_settings()
-            sec_val = next((s for s in sections if s.internal_name == "Scadenza Offerta"), None)
-        else:
-            rate_plans = session.query(RatePlan).all()
-            board_bases = session.query(BoardBasis).all()
-            payment_methods = session.query(PaymentMethod).all()
-            doc_endings = session.query(DocumentEnding).all()
-            sec_val = session.query(TemplateSection).filter_by(internal_name="Scadenza Offerta").first()
+        CatalogHttpCache.load_all()
+        rate_plans = CatalogHttpCache.get_items("rate_plans")
+        board_bases = CatalogHttpCache.get_items("board_bases")
+        payment_methods = CatalogHttpCache.get_items("payment_methods")
+        doc_endings = CatalogHttpCache.get_items("document_endings")
+        sections = CatalogHttpCache.get_items("template_sections")
+        if settings is None:
+            settings = CatalogHttpCache.get_system_settings()
+        sec_val = next((s for s in sections if s.internal_name == "Scadenza Offerta"), None)
 
         for rp in rate_plans:
             rp_name = rp.get_localized("name", lang)
@@ -623,31 +357,21 @@ class QuotesGeneralDefaultsAdapter:
 
         ind_on = host.default_validity_ind_check.isChecked()
         grp_on = host.default_validity_grp_check.isChecked()
-        if session is None or is_http_thin_client():
-            sec_val = next(
-                (
-                    s
-                    for s in CatalogHttpCache.get_items("template_sections")
-                    if s.internal_name == "Scadenza Offerta"
-                ),
-                None,
+        sec_val = next(
+            (
+                s
+                for s in CatalogHttpCache.get_items("template_sections")
+                if s.internal_name == "Scadenza Offerta"
+            ),
+            None,
+        )
+        if sec_val and sec_val.id:
+            get_shared_api_client().core.update_catalog_item(
+                "template_sections",
+                sec_val.id,
+                {"is_default_on": ind_on, "is_default_group": grp_on},
             )
-            if sec_val and sec_val.id:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.update_catalog_item(
-                        "template_sections",
-                        sec_val.id,
-                        {"is_default_on": ind_on, "is_default_group": grp_on},
-                    )
-                finally:
-                    sdk.close()
-                CatalogHttpCache.invalidate()
-        else:
-            sec_val = session.query(TemplateSection).filter_by(internal_name="Scadenza Offerta").first()
-            if sec_val:
-                sec_val.is_default_on = ind_on
-                sec_val.is_default_group = grp_on
+            CatalogHttpCache.invalidate()
 
 
 def register_quotes_settings_adapters(registry: Any, *, hook_cls: Any) -> None:
@@ -662,14 +386,6 @@ def register_quotes_settings_adapters(registry: Any, *, hook_cls: Any) -> None:
     registry.register_model("pricing_logic", PricingLogic)
 
     registry.register_crud_hook(
-        DocStatus,
-        hook_cls(
-            before_add=_doc_status_before_add,
-            before_edit=_doc_status_before_edit,
-            check_can_delete=_check_doc_status_delete,
-        ),
-    )
-    registry.register_crud_hook(
         TemplateSection,
         hook_cls(
             protected_readonly_fields={
@@ -679,40 +395,13 @@ def register_quotes_settings_adapters(registry: Any, *, hook_cls: Any) -> None:
                 )
             },
             label_overrides={"is_default_confirmation": "is_default_confirmation_sec"},
-            check_can_delete=_check_template_section_delete,
-            cleanup_before_delete=_cleanup_template_section,
         ),
-    )
-    registry.register_crud_hook(
-        DocumentEnding,
-        hook_cls(cleanup_before_delete=_cleanup_document_ending),
-    )
-    registry.register_crud_hook(
-        RatePlan,
-        hook_cls(cleanup_before_delete=_cleanup_rate_plan),
-    )
-    registry.register_crud_hook(
-        PaymentMethod,
-        hook_cls(cleanup_before_delete=_cleanup_payment_method),
-    )
-    registry.register_crud_hook(
-        BoardBasis,
-        hook_cls(cleanup_before_delete=_cleanup_board_basis),
-    )
-    registry.register_crud_hook(
-        RoomType,
-        hook_cls(cleanup_before_delete=_cleanup_room_type),
     )
     registry.register_crud_hook(
         Supplement,
         hook_cls(
             enum_fields={"pricing_logic": PricingLogic},
-            cleanup_before_delete=_cleanup_supplement,
         ),
-    )
-    registry.register_crud_hook(
-        MeetingRoom,
-        hook_cls(cleanup_before_delete=_cleanup_meeting_room),
     )
     registry.register_general_defaults_port(QuotesGeneralDefaultsAdapter())
     registry.register_section_registrar("quotes", register_quote_settings_tabs)

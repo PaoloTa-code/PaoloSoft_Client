@@ -1,10 +1,9 @@
 """Modulo `features/quotes/ui/generator/scraping_controller.py` dedicato a scraping disponibilità web controller (del modulo Preventivi e Conferme)."""
 from PyQt6.QtWidgets import QMessageBox, QDialog
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.ui_ports import create_background_task
-from features.quotes.availability import CatalogMatcher, WebAvailabilityService
+from features.quotes.availability import CatalogMatcher
 from features.quotes.domain.enums import RateType
 from features.quotes.domain.scraping import (
     AvailabilityQuery,
@@ -33,66 +32,56 @@ def _build_remote_catalog_matcher() -> CatalogMatcher:
 
 
 def _execute_scrape_query(query: AvailabilityQuery) -> ScrapedAvailabilityResult:
-    """Esegue la procedura di estrazione web (scraping) query (`_execute_scrape_query`) (del modulo Preventivi e Conferme).
+    """Esegue la ricerca disponibilità web sul Server e associa i cataloghi remoti (`_execute_scrape_query`).
 
     Args:
-        query (AvailabilityQuery): Oggetto query contenente i criteri di ricerca, importo o stato pagamento.
+        query (AvailabilityQuery): Criteri di ricerca soggiorno e occupazione.
 
     Returns:
-        ScrapedAvailabilityResult: Istanza di `ScrapedAvailabilityResult` risultante dall'esecuzione.
+        ScrapedAvailabilityResult: Offerte web normalizzate e mappate sui cataloghi.
     """
-    if is_http_thin_client():
-        raw_q = RawBookingSearchQuery(
-            check_in=query.stay.check_in,
-            check_out=query.stay.check_out,
-            occupancy=tuple(
-                ScrapingParty(adults=p.adults, children=p.children, infants=p.infants)
-                for p in query.occupancy
-            ),
-            language_code=query.language.code if hasattr(query.language, "code") else str(query.language or "IT"),
-            property_url=(getattr(query, "property_url", "") or "").strip(),
-        )
-        raw_res = get_pms_service_client().scrape_availability(raw_q)
-        matcher = _build_remote_catalog_matcher()
-        matched_offers: list[ScrapedRoomOffer] = []
-        for o in raw_res.offers:
-            meta = dict(o.metadata or {})
-            if o.raw_availability_label and "raw_availability_label" not in meta:
-                meta["raw_availability_label"] = o.raw_availability_label
-            if o.image_url and "image_url" not in meta:
-                meta["image_url"] = o.image_url
-            matched_offers.append(
-                ScrapedRoomOffer(
-                    raw_room_name=o.raw_room_name,
-                    raw_rate_plan_name=o.raw_rate_plan_name,
-                    raw_board_name=o.raw_board_name,
-                    price=o.price,
-                    rate_type=RateType(str(o.rate_mode or "PER_STAY")),
-                    nights=o.nights,
-                    matched_room_type_id=matcher.match_room_type_id(o.raw_room_name),
-                    matched_rate_plan_id=matcher.match_rate_plan_id(o.raw_rate_plan_name, o.cancellation_summary or ""),
-                    matched_board_basis_id=matcher.match_board_basis_id(o.raw_board_name),
-                    currency=o.currency,
-                    cancellation_summary=o.cancellation_summary or "",
-                    metadata=meta,
-                )
+    raw_q = RawBookingSearchQuery(
+        check_in=query.stay.check_in,
+        check_out=query.stay.check_out,
+        occupancy=tuple(
+            ScrapingParty(adults=p.adults, children=p.children, infants=p.infants)
+            for p in query.occupancy
+        ),
+        language_code=query.language.code if hasattr(query.language, "code") else str(query.language or "IT"),
+        property_url=(getattr(query, "property_url", "") or "").strip(),
+    )
+    raw_res = get_pms_service_client().scrape_availability(raw_q)
+    matcher = _build_remote_catalog_matcher()
+    matched_offers: list[ScrapedRoomOffer] = []
+    for o in raw_res.offers:
+        meta = dict(o.metadata or {})
+        if o.raw_availability_label and "raw_availability_label" not in meta:
+            meta["raw_availability_label"] = o.raw_availability_label
+        if o.image_url and "image_url" not in meta:
+            meta["image_url"] = o.image_url
+        matched_offers.append(
+            ScrapedRoomOffer(
+                raw_room_name=o.raw_room_name,
+                raw_rate_plan_name=o.raw_rate_plan_name,
+                raw_board_name=o.raw_board_name,
+                price=o.price,
+                rate_type=RateType(str(o.rate_mode or "PER_STAY")),
+                nights=o.nights,
+                matched_room_type_id=matcher.match_room_type_id(o.raw_room_name),
+                matched_rate_plan_id=matcher.match_rate_plan_id(o.raw_rate_plan_name, o.cancellation_summary or ""),
+                matched_board_basis_id=matcher.match_board_basis_id(o.raw_board_name),
+                currency=o.currency,
+                cancellation_summary=o.cancellation_summary or "",
+                metadata=meta,
             )
-        return ScrapedAvailabilityResult(
-            query=query,
-            offers=tuple(matched_offers),
-            source_provider=raw_res.source_provider,
-            raw_response_info=raw_res.raw_response_info,
-            error_message=raw_res.error_message,
         )
-
-    from core.db.engine import get_session
-
-    session = get_session()
-    try:
-        service = WebAvailabilityService()
-        return service.fetch_and_match(query, session)
-    finally:
-        session.close()
+    return ScrapedAvailabilityResult(
+        query=query,
+        offers=tuple(matched_offers),
+        source_provider=raw_res.source_provider,
+        raw_response_info=raw_res.raw_response_info,
+        error_message=raw_res.error_message,
+    )
 
 
 def create_scraping_worker(query: AvailabilityQuery, parent=None):
@@ -245,17 +234,7 @@ class GeneratorScrapingMixin:
         # 1. Apply Room Type (with on-the-fly matcher fallback if needed)
         target_rt_id = offer.matched_room_type_id
         if target_rt_id is None and offer.raw_room_name:
-            if is_http_thin_client():
-                target_rt_id = _build_remote_catalog_matcher().match_room_type_id(offer.raw_room_name)
-            else:
-                from core.db.engine import get_session
-
-                session = get_session()
-                try:
-                    matcher = CatalogMatcher(session)
-                    target_rt_id = matcher.match_room_type_id(offer.raw_room_name)
-                finally:
-                    session.close()
+            target_rt_id = _build_remote_catalog_matcher().match_room_type_id(offer.raw_room_name)
 
         if target_rt_id is not None:
             idx = target_row.room_combo.findData(target_rt_id)
@@ -266,17 +245,7 @@ class GeneratorScrapingMixin:
         # 2. Apply Board Basis (with on-the-fly matcher fallback if needed)
         target_bb_id = offer.matched_board_basis_id
         if target_bb_id is None and offer.raw_board_name:
-            if is_http_thin_client():
-                target_bb_id = _build_remote_catalog_matcher().match_board_basis_id(offer.raw_board_name)
-            else:
-                from core.db.engine import get_session
-
-                session = get_session()
-                try:
-                    matcher = CatalogMatcher(session)
-                    target_bb_id = matcher.match_board_basis_id(offer.raw_board_name)
-                finally:
-                    session.close()
+            target_bb_id = _build_remote_catalog_matcher().match_board_basis_id(offer.raw_board_name)
 
         if target_bb_id is not None:
             idx = target_row.board_combo.findData(target_bb_id)
@@ -293,20 +262,10 @@ class GeneratorScrapingMixin:
         # 4. Apply Rate Plan (with on-the-fly matcher fallback if needed)
         target_rp_id = offer.matched_rate_plan_id
         if target_rp_id is None and (offer.raw_rate_plan_name or offer.cancellation_summary):
-            if is_http_thin_client():
-                target_rp_id = _build_remote_catalog_matcher().match_rate_plan_id(
-                    offer.raw_rate_plan_name,
-                    offer.cancellation_summary,
-                )
-            else:
-                from core.db.engine import get_session
-
-                session = get_session()
-                try:
-                    matcher = CatalogMatcher(session)
-                    target_rp_id = matcher.match_rate_plan_id(offer.raw_rate_plan_name, offer.cancellation_summary)
-                finally:
-                    session.close()
+            target_rp_id = _build_remote_catalog_matcher().match_rate_plan_id(
+                offer.raw_rate_plan_name,
+                offer.cancellation_summary,
+            )
 
         # Reset snapshot so preview loads live conditions from DB for the newly selected rate plan
         self.loaded_rate_plan_snapshot = None

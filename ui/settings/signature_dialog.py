@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 from microservices.clients.email_client import EmailServiceClient
 from services.email import generate_signature_html
+from ui.web_view_utils import create_sandboxed_html_view
 
 
 class EmailSignatureDialog(QDialog):
@@ -121,31 +122,12 @@ class EmailSignatureDialog(QDialog):
         self._load_data()
 
     def _create_web_view(self) -> QWidget:
-        """Costruisce e restituisce web vista (`_create_web_view`) di `EmailSignatureDialog`.
+        """Costruisce e restituisce il widget di anteprima HTML isolato (`_create_web_view`) di `EmailSignatureDialog`.
 
         Returns:
             QWidget: Istanza di `QWidget` risultante dall'esecuzione.
         """
-        if self._use_lightweight_preview:
-            view = QTextEdit()
-            view.setReadOnly(True)
-            return view
-        try:
-            from PyQt6.QtWebEngineCore import QWebEngineSettings
-            from PyQt6.QtWebEngineWidgets import QWebEngineView
-
-            view = QWebEngineView()
-            settings = view.settings()
-            if settings is not None:
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
-            return view
-        except Exception:
-            view = QTextEdit()
-            view.setReadOnly(True)
-            return view
+        return create_sandboxed_html_view(lightweight=self._use_lightweight_preview)
 
     def _load_data(self):
         """Carica e inizializza dati (`_load_data`) di `EmailSignatureDialog`."""

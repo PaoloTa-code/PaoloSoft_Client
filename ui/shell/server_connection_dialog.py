@@ -53,6 +53,9 @@ class ServerConnectionDialog(QDialog):
         """
         super().__init__(parent)
         self.setWindowTitle(self.tr("Connessione al Server PaoloSoft"))
+        from ui.shell.app_icon import apply_window_app_icon
+
+        apply_window_app_icon(self)
         self.setMinimumWidth(520)
         self._client_factory = client_factory or PaoloSoftApiClient.from_profile
         self._config: ClientConfig = load_client_config()

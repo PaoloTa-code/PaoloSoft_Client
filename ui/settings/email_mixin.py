@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QMessageBox,
 )
-from api_sdk.client_config import is_http_thin_client
 from microservices.clients.email_client import EmailServiceClient
 from services.email import EmailConfig
 from ui.shell.async_runner import BackgroundTask
@@ -565,15 +564,7 @@ class SettingsEmailMixin:
         if cfg is None:
             self._has_saved_smtp_password = False
             self._has_saved_imap_password = False
-            if not is_http_thin_client():
-                try:
-                    from services.email import load_email_settings_values
-
-                    cfg = load_email_settings_values()
-                except Exception:
-                    cfg = None
-            if not cfg:
-                return
+            return
 
         self.smtp_host_input.setText(cfg.smtp_host or "")
 

@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.service_ports import CheckinServicePort
+from core.ui_ports import create_task_manager
 
 _MEDIA_ROLE_LABELS: dict[str, str] = {
     "DOC_FRONT": "Documento — Fronte",
@@ -381,6 +382,8 @@ class CheckinPhotoViewerWidget(QWidget):
         _rotation_deg (int): Angolo di rotazione corrente in gradi (`0`, `90`, `180`, `270`).
     """
 
+    _run_async: bool = True
+
     def __init__(
         self,
         *,
@@ -404,6 +407,10 @@ class CheckinPhotoViewerWidget(QWidget):
         self._zoom_factor: float = 1.0
         self._rotation_deg: int = 0
         self._last_render_key: Optional[tuple[str, int, int, int]] = None
+        try:
+            self._tasks = create_task_manager(self)
+        except Exception:
+            self._tasks = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -590,8 +597,22 @@ class CheckinPhotoViewerWidget(QWidget):
         kb = max(1, int(meta.get("file_size_bytes") or 0) // 1024)
         return f"ID: {mid[:8]} · {dims} · {kb} KB · {meta.get('mime_type', 'image/jpeg')}"
 
+    def shutdown_tasks(self) -> None:
+        """Arresta senza blocco eventuali download immagine in corso in background (`shutdown_tasks`)."""
+        if self._tasks is not None:
+            self._tasks.shutdown()
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Arresta i task di download immagine alla chiusura del widget (`closeEvent`).
+
+        Args:
+            event (Any): Evento Qt `QCloseEvent`.
+        """
+        self.shutdown_tasks()
+        super().closeEvent(event)
+
     def _on_row_changed(self, row: int) -> None:
-        """Scarica (se necessario) e renderizza la foto selezionata nella lista (`_on_row_changed`).
+        """Scarica (in background se non in cache) e renderizza la foto selezionata nella lista (`_on_row_changed`).
 
         Args:
             row (int): Indice riga selezionata in `media_list`.
@@ -608,21 +629,97 @@ class CheckinPhotoViewerWidget(QWidget):
         self._rotation_deg = 0
         self.btn_delete.setEnabled(bool(mid))
 
-        try:
-            pix = self._load_pixmap_for_media(mid) if mid else None
-        except Exception as exc:
-            self.btn_fullscreen.setEnabled(False)
-            self.image_label.setPixmap(QPixmap())
-            self.image_label.setText(f"Impossibile caricare immagine:\n{exc}")
-            self.meta_label.setText("")
-            return
-
-        if pix is None or pix.isNull():
+        if not mid:
             self.btn_fullscreen.setEnabled(False)
             self.image_label.setPixmap(QPixmap())
             self.image_label.setText("Immagine non decodificabile.")
             return
 
+        cached = self._pixmap_cache.get(mid)
+        if cached is not None and not cached.isNull():
+            self._apply_loaded_pixmap(mid, cached, meta)
+            return
+
+        if not self._run_async or self._tasks is None:
+            try:
+                pix = self._load_pixmap_for_media(mid)
+            except Exception as exc:
+                self._apply_load_error(mid, exc)
+                return
+            self._apply_loaded_pixmap(mid, pix, meta)
+            return
+
+        self.btn_fullscreen.setEnabled(False)
+        self.image_label.setPixmap(QPixmap())
+        self.image_label.setText("Caricamento foto dal Server...")
+        self.meta_label.setText(self._format_media_meta(meta))
+        meta_copy = dict(meta)
+
+        def _fetch(media_id: str = mid) -> tuple[bool, str, Any]:
+            """Scarica i byte grezzi della foto nel worker thread (`_fetch`).
+
+            Args:
+                media_id (str): UUID del media da scaricare.
+
+            Returns:
+                tuple[bool, str, Any]: Tupla `(ok, media_id, raw_bytes)`.
+            """
+            return True, media_id, self._client.download_media_bytes(media_id)
+
+        self._tasks.start(
+            "download_media",
+            _fetch,
+            on_result=lambda res, m=meta_copy: self._on_media_downloaded(res, m),
+            error_fallback=lambda exc, media_id=mid: (False, media_id, exc),
+            replace_existing=True,
+        )
+
+    def _on_media_downloaded(self, result: tuple[bool, str, Any], meta: dict[str, Any]) -> None:
+        """Decodifica nel thread UI il `QPixmap` ricevuto dal worker e aggiorna l'anteprima se ancora selezionata (`_on_media_downloaded`).
+
+        Args:
+            result (tuple[bool, str, Any]): Risultato `(ok, media_id, payload)` del worker.
+            meta (dict[str, Any]): Metadati associati al media richiesto.
+        """
+        ok, mid, payload = result
+        if not ok:
+            self._apply_load_error(mid, payload)
+            return
+        loaded = QPixmap()
+        pix = loaded if (isinstance(payload, (bytes, bytearray)) and loaded.loadFromData(bytes(payload))) else None
+        if pix is not None and not pix.isNull():
+            self._pixmap_cache[mid] = pix
+        self._apply_loaded_pixmap(mid, pix, meta)
+
+    def _apply_load_error(self, mid: str, exc: Any) -> None:
+        """Mostra lo stato di errore caricamento immagine se `mid` è ancora il media selezionato (`_apply_load_error`).
+
+        Args:
+            mid (str): Identificativo del media fallito.
+            exc (Any): Eccezione o descrizione errore.
+        """
+        if mid != self._current_media_id:
+            return
+        self.btn_fullscreen.setEnabled(False)
+        self.image_label.setPixmap(QPixmap())
+        self.image_label.setText(f"Impossibile caricare immagine:\n{exc}")
+        self.meta_label.setText("")
+
+    def _apply_loaded_pixmap(self, mid: str, pix: Optional[QPixmap], meta: dict[str, Any]) -> None:
+        """Applica il `QPixmap` decodificato alla vista solo se corrisponde ancora al media selezionato (`_apply_loaded_pixmap`).
+
+        Args:
+            mid (str): Identificativo del media caricato.
+            pix (Optional[QPixmap]): Immagine decodificata o `None`.
+            meta (dict[str, Any]): Metadati descrittivi del media.
+        """
+        if mid != self._current_media_id:
+            return
+        if pix is None or pix.isNull():
+            self.btn_fullscreen.setEnabled(False)
+            self.image_label.setPixmap(QPixmap())
+            self.image_label.setText("Immagine non decodificabile.")
+            return
         self.btn_fullscreen.setEnabled(True)
         self.meta_label.setText(f"{self._format_media_meta(meta)}  ·  Doppio clic per ingrandire · Ctrl+Rotella zoom")
         self._render_current_pixmap()

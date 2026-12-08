@@ -1,10 +1,9 @@
 """Modulo `features/breakfast/config.py` dedicato a configurazione (del modulo Report Colazioni)."""
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
-if TYPE_CHECKING:
-    from core.db.feature_settings import FeatureConfigBridge
+from api_sdk.client import get_shared_api_client
 
 DEFAULT_BREAKFAST_MIN_ADULT_AGE = 10
 DEFAULT_BREAKFAST_MIN_CHILD_AGE = 3
@@ -43,77 +42,17 @@ BREAKFAST_NAMESPACE = "breakfast"
 _SENTINEL = object()
 
 
-def _load_cfg() -> dict:
-    """Carica e inizializza configurazione (`_load_cfg`) (del modulo Report Colazioni).
+def _read_breakfast_namespace() -> dict[str, Any]:
+    """Recupera la configurazione del modulo Colazioni tramite le API REST del Server (`_read_breakfast_namespace`).
 
     Returns:
-        dict: Dizionario strutturato con i dati risultanti dall'operazione.
-    """
-    import core.config as _cfg
-
-    return _cfg.load_config()
-
-
-def _save_cfg(data: dict) -> None:
-    """Salva in modo persistente configurazione (`_save_cfg`) (del modulo Report Colazioni).
-
-    Args:
-        data (dict): Dizionario o payload di dati strutturati.
-    """
-    import core.config as _cfg
-
-    _cfg.save_config(data)
-
-
-def _get_bridge() -> "FeatureConfigBridge":
-    """Recupera e restituisce ponte di sincronizzazione (`_get_bridge`) (del modulo Report Colazioni).
-
-    Returns:
-        FeatureConfigBridge: Istanza di `FeatureConfigBridge` risultante dall'esecuzione.
-    """
-    from core.db.feature_settings import FeatureConfigBridge
-
-    return FeatureConfigBridge(
-        BREAKFAST_NAMESPACE,
-        nested_in_config_json=False,
-        load_cfg_fn=lambda: _load_cfg(),
-        save_cfg_fn=lambda data: _save_cfg(data),
-    )
-
-
-def _is_remote_client_mode() -> bool:
-    """Verifica in sicurezza se l'app è in modalità Thin Client HTTP (`_is_remote_client_mode`).
-
-    Returns:
-        bool: `True` se `api_sdk` indica Thin Client HTTP, `False` sul Server headless.
+        dict[str, Any]: Dizionario delle impostazioni colazioni restituite dal Server.
     """
     try:
-        from api_sdk.client_config import is_http_thin_client
-
-        return bool(is_http_thin_client())
-    except ImportError:
-        return False
-
-
-def _read_breakfast_namespace() -> dict[str, Any]:
-    """Recupera e restituisce colazioni namespace (`_read_breakfast_namespace`) (del modulo Report Colazioni).
-
-    Returns:
-        dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
-    """
-    if _is_remote_client_mode():
-        try:
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                res = sdk.core.get_breakfast_config()
-                return dict((res or {}).get("settings") or res or {})
-            finally:
-                sdk.close()
-        except Exception:
-            return {}
-    return _get_bridge().read_namespace()
+        res = get_shared_api_client().core.get_breakfast_config()
+        return dict((res or {}).get("settings") or res or {})
+    except Exception:
+        return {}
 
 
 def _get_value(key: str, default: Any = None) -> Any:
@@ -131,21 +70,12 @@ def _get_value(key: str, default: Any = None) -> Any:
 
 
 def save_breakfast_settings_batch(values: dict[str, Any]) -> None:
-    """Salva in modo persistente colazioni impostazioni lotto (`save_breakfast_settings_batch`) (del modulo Report Colazioni).
+    """Salva in modo persistente la configurazione del modulo Colazioni via API REST (`save_breakfast_settings_batch`).
 
     Args:
-        values (dict[str, Any]): Parametro relativo a valori (`values`).
+        values (dict[str, Any]): Dizionario dei parametri colazioni da salvare sul Server.
     """
-    if _is_remote_client_mode():
-        from api_sdk.client import PaoloSoftApiClient
-
-        sdk = PaoloSoftApiClient.from_active_config()
-        try:
-            sdk.core.save_breakfast_config(dict(values or {}))
-        finally:
-            sdk.close()
-        return
-    _get_bridge().write_batch(values)
+    get_shared_api_client().core.save_breakfast_config(dict(values or {}))
 
 
 def load_breakfast_settings() -> dict[str, Any]:

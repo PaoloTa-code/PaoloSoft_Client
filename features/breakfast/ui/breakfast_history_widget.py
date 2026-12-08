@@ -43,8 +43,7 @@ from features.breakfast.config import (
 )
 from features.breakfast.domain import normalize_breakfast_room_key
 from core.service_ports import get_core_service_client
-from core.ui_ports import create_task_manager
-from ui.button_styles import apply_button_style
+from core.ui_ports import apply_button_style, create_task_manager
 
 logger = logging.getLogger(__name__)
 

@@ -65,6 +65,7 @@ backup/
 config.json
 data/
 *.png
+!assets/icon.png
 
 # Credentials, tokens & session states
 credenziali_teamsystem*

@@ -11,28 +11,17 @@ from services.contracts.pms import (
 
 
 def _resolve_hotel_name_fallback() -> str:
-    """Risolve il nome hotel dal Server HTTP o dal bridge locale (`_resolve_hotel_name_fallback`).
+    """Risolve il nome hotel dalla cache HTTP di sistema (`_resolve_hotel_name_fallback`).
 
     Returns:
         str: Nome configurato della struttura.
     """
     try:
-        from api_sdk.client_config import is_http_thin_client
+        from api_sdk.remote_catalogs import CatalogHttpCache
 
-        use_http = is_http_thin_client()
-    except ImportError:
-        use_http = False
-
-    if use_http:
-        try:
-            from api_sdk.remote_catalogs import CatalogHttpCache
-
-            return str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "").strip()
-        except Exception:
-            return ""
-    from core.db.settings_bridge import get_hotel_name
-
-    return str(get_hotel_name(default="") or "").strip()
+        return str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "").strip()
+    except Exception:
+        return ""
 
 from features.housekeeping.domain import (
     STATE_ARRIVO,

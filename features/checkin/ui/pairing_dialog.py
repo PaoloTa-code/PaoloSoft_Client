@@ -1,7 +1,7 @@
 """Dialogo PyQt6 per associare e gestire più iPad e smartphone al Server Check-in via QR Code (`features/checkin/ui/pairing_dialog.py`)."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QPixmap
@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.service_ports import CheckinServicePort, get_checkin_service_client
+from core.ui_ports import create_task_manager
 from features.checkin.ui.qr_encoder import encode_qr_matrix
 
 
@@ -72,6 +73,8 @@ class SmartphonePairingDialog(QDialog):
         ttl_label (QLabel): Etichetta scadenza del codice corrente.
         devices_table (QTableWidget): Tabella dei dispositivi attualmente associati sul Server.
     """
+
+    _run_async: bool = True
 
     def __init__(
         self,
@@ -242,19 +245,74 @@ class SmartphonePairingDialog(QDialog):
         self._devices_poll_timer.setInterval(4000)
         self._devices_poll_timer.timeout.connect(self.refresh_devices)
 
+        try:
+            self._tasks = create_task_manager(self)
+        except Exception:
+            self._tasks = None
+
         self.refresh_devices()
         self._suggest_next_device_label()
         self.refresh_pairing()
         self._devices_poll_timer.start()
 
+    def _run_bg(
+        self,
+        key: str,
+        fn: Callable[[], Any],
+        on_ok: Callable[[Any], None],
+        *,
+        on_err: Optional[Callable[[Exception], None]] = None,
+        replace_existing: bool = True,
+        skip_if_running: bool = False,
+    ) -> None:
+        """Esegue `fn` in background via `TaskManager` (o in modo sincrono se `_run_async=False`) (`_run_bg`).
+
+        Args:
+            key (str): Chiave identificativa del task.
+            fn (Callable[[], Any]): Funzione bloccante HTTP da eseguire.
+            on_ok (Callable[[Any], None]): Callback eseguita sul thread UI in caso di successo.
+            on_err (Optional[Callable[[Exception], None]]): Callback eseguita sul thread UI in caso di errore.
+            replace_existing (bool): Se `True`, sostituisce un task precedente con la stessa chiave.
+            skip_if_running (bool): Se `True`, salta la chiamata quando `key` è già in esecuzione.
+        """
+        if not self._run_async or self._tasks is None:
+            try:
+                res = fn()
+            except Exception as exc:
+                if on_err is not None:
+                    on_err(exc)
+                return
+            on_ok(res)
+            return
+
+        if skip_if_running and self._tasks.is_running(key):
+            return
+
+        def _dispatch(outcome: tuple[bool, Any]) -> None:
+            ok, payload = outcome
+            if ok:
+                on_ok(payload)
+            elif on_err is not None:
+                on_err(payload)
+
+        self._tasks.start(
+            key,
+            lambda: (True, fn()),
+            on_result=_dispatch,
+            error_fallback=lambda exc: (False, exc),
+            replace_existing=replace_existing,
+        )
+
     def closeEvent(self, event: Any) -> None:  # noqa: N802
-        """Arresta i timer periodici alla chiusura della finestra (`closeEvent`).
+        """Arresta i timer periodici e i task HTTP alla chiusura della finestra (`closeEvent`).
 
         Args:
             event (Any): Evento di chiusura Qt.
         """
         self._countdown_timer.stop()
         self._devices_poll_timer.stop()
+        if self._tasks is not None:
+            self._tasks.shutdown()
         super().closeEvent(event)
 
     def _suggest_next_device_label(self) -> None:
@@ -268,45 +326,52 @@ class SmartphonePairingDialog(QDialog):
         self.device_label_edit.setText(f"iPad {idx}")
 
     def refresh_devices(self) -> None:
-        """Carica dal Server la lista aggiornata dei dispositivi associati e delle camere attive (`refresh_devices`)."""
+        """Carica dal Server (in background) la lista aggiornata dei dispositivi associati e delle camere attive (`refresh_devices`)."""
         if not hasattr(self._client, "list_devices"):
             return
         selected_id = self._selected_device_id()
-        try:
-            devices = list(self._client.list_devices())
-        except Exception:
-            return
-        self._devices = devices
-        self.devices_table.setRowCount(len(devices))
-        row_to_select = -1
-        for row_idx, dev in enumerate(devices):
-            dev_id = str(dev.get("device_id") or "")
-            if selected_id and dev_id == selected_id:
-                row_to_select = row_idx
-            label_item = QTableWidgetItem(str(dev.get("label") or "iPad"))
-            label_item.setData(Qt.ItemDataRole.UserRole, dev_id)
-            plat_item = QTableWidgetItem(str(dev.get("platform") or "-"))
 
-            lease = dev.get("active_lease")
-            if isinstance(lease, dict):
-                room_num = str(lease.get("room_number") or "?")
-                mode_lbl = "In firma" if lease.get("mode") == "GUEST_SIGNING" else "In uso"
-                lease_txt = f"Cam. {room_num} ({mode_lbl})"
-            else:
-                lease_txt = "Libero"
-            lease_item = QTableWidgetItem(lease_txt)
+        def _apply(devices: list[dict[str, Any]]) -> None:
+            self._devices = list(devices)
+            self.devices_table.setRowCount(len(self._devices))
+            row_to_select = -1
+            for row_idx, dev in enumerate(self._devices):
+                dev_id = str(dev.get("device_id") or "")
+                if selected_id and dev_id == selected_id:
+                    row_to_select = row_idx
+                label_item = QTableWidgetItem(str(dev.get("label") or "iPad"))
+                label_item.setData(Qt.ItemDataRole.UserRole, dev_id)
+                plat_item = QTableWidgetItem(str(dev.get("platform") or "-"))
 
-            last_seen = str(dev.get("last_seen_at") or "")
-            if len(last_seen) >= 19 and "T" in last_seen:
-                last_seen = last_seen[11:19]
-            seen_item = QTableWidgetItem(last_seen or "-")
+                lease = dev.get("active_lease")
+                if isinstance(lease, dict):
+                    room_num = str(lease.get("room_number") or "?")
+                    mode_lbl = "In firma" if lease.get("mode") == "GUEST_SIGNING" else "In uso"
+                    lease_txt = f"Cam. {room_num} ({mode_lbl})"
+                else:
+                    lease_txt = "Libero"
+                lease_item = QTableWidgetItem(lease_txt)
 
-            self.devices_table.setItem(row_idx, 0, label_item)
-            self.devices_table.setItem(row_idx, 1, plat_item)
-            self.devices_table.setItem(row_idx, 2, lease_item)
-            self.devices_table.setItem(row_idx, 3, seen_item)
-        if row_to_select >= 0:
-            self.devices_table.selectRow(row_to_select)
+                last_seen = str(dev.get("last_seen_at") or "")
+                if len(last_seen) >= 19 and "T" in last_seen:
+                    last_seen = last_seen[11:19]
+                seen_item = QTableWidgetItem(last_seen or "-")
+
+                self.devices_table.setItem(row_idx, 0, label_item)
+                self.devices_table.setItem(row_idx, 1, plat_item)
+                self.devices_table.setItem(row_idx, 2, lease_item)
+                self.devices_table.setItem(row_idx, 3, seen_item)
+            if row_to_select >= 0:
+                self.devices_table.selectRow(row_to_select)
+            self._suggest_next_device_label()
+
+        self._run_bg(
+            "devices_list",
+            lambda: list(self._client.list_devices()),
+            _apply,
+            skip_if_running=True,
+            replace_existing=False,
+        )
 
     def _selected_device_id(self) -> Optional[str]:
         """Restituisce il `device_id` della riga selezionata nella tabella dispositivi (`_selected_device_id`).
@@ -339,11 +404,13 @@ class SmartphonePairingDialog(QDialog):
         )
         if not ok or not new_name.strip():
             return
-        try:
-            self._client.rename_device(dev_id, new_name.strip())
-            self.refresh_devices()
-        except Exception as exc:
-            QMessageBox.critical(self, "Errore rinomina", str(exc))
+        cleaned = new_name.strip()
+        self._run_bg(
+            "rename_device",
+            lambda: self._client.rename_device(dev_id, cleaned),
+            lambda _res: self.refresh_devices(),
+            on_err=lambda exc: QMessageBox.critical(self, "Errore rinomina", str(exc)),
+        )
 
     def _on_revoke_device(self) -> None:
         """Gestisce la revoca singola del dispositivo selezionato (`_on_revoke_device`)."""
@@ -364,49 +431,78 @@ class SmartphonePairingDialog(QDialog):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._client.revoke_device(dev_id)
-            self.refresh_devices()
-        except Exception as exc:
-            QMessageBox.critical(self, "Errore revoca", str(exc))
+        self._run_bg(
+            "revoke_device",
+            lambda: self._client.revoke_device(dev_id),
+            lambda _res: self.refresh_devices(),
+            on_err=lambda exc: QMessageBox.critical(self, "Errore revoca", str(exc)),
+        )
 
     def refresh_pairing(self) -> None:
-        """Interroga lo stato AI del Server e richiede un nuovo codice QR monouso (`refresh_pairing`)."""
-        try:
-            st = self._client.get_status()
-            model = st.get("vlm_model") or "qwen2.5vl:7b"
-            if st.get("ollama_reachable") and st.get("vlm_model_available"):
-                self.status_label.setText(f"AI GPU Locale Pronta — Ollama attivo con modello {model}")
-                self.status_label.setStyleSheet(
-                    "padding: 8px 10px; border-radius: 8px; background: #DCFCE7; color: #166534; font-weight: 600;"
-                )
-            elif st.get("ollama_reachable"):
-                self.status_label.setText(
-                    f"Ollama attivo ma modello '{model}' non scaricato. Esegui Install-Checkin-AI.ps1 sul Server."
-                )
-                self.status_label.setStyleSheet(
-                    "padding: 8px 10px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600;"
-                )
-            else:
-                err = st.get("ocr_error") or "servizio Ollama non raggiungibile"
-                self.status_label.setText(f"AI GPU Offline sul Server ({err}). La compilazione manuale resta disponibile.")
-                self.status_label.setStyleSheet(
-                    "padding: 8px 10px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600;"
-                )
-        except Exception as exc:
-            if getattr(exc, "status_code", None) == 404:
-                self.status_label.setText(
-                    "Modulo Check-in non attivo sul Server in esecuzione (HTTP 404): riavvia o aggiorna PaoloSoft Server."
-                )
-            else:
-                self.status_label.setText(f"Server PaoloSoft non raggiungibile: {exc}")
-            self.status_label.setStyleSheet(
-                "padding: 8px 10px; border-radius: 8px; background: #FEE2E2; color: #991B1B; font-weight: 600;"
-            )
+        """Interroga lo stato AI del Server e richiede un nuovo codice QR monouso in background (`refresh_pairing`)."""
+        chosen_lbl = self.device_label_edit.text().strip() or None
 
-        try:
-            chosen_lbl = self.device_label_edit.text().strip() or None
-            pair = self._client.create_pairing_code(ttl_seconds=300, device_label=chosen_lbl)
+        def _fetch() -> dict[str, Any]:
+            out: dict[str, Any] = {"status": None, "status_err": None, "pair": None, "pair_err": None}
+            try:
+                out["status"] = self._client.get_status()
+            except Exception as exc:
+                out["status_err"] = exc
+            try:
+                out["pair"] = self._client.create_pairing_code(ttl_seconds=300, device_label=chosen_lbl)
+            except Exception as exc:
+                out["pair_err"] = exc
+            return out
+
+        def _apply(payload: dict[str, Any]) -> None:
+            st = payload.get("status")
+            st_err = payload.get("status_err")
+            if st_err is not None:
+                if getattr(st_err, "status_code", None) == 404:
+                    self.status_label.setText(
+                        "Modulo Check-in non attivo sul Server in esecuzione (HTTP 404): riavvia o aggiorna PaoloSoft Server."
+                    )
+                else:
+                    self.status_label.setText(f"Server PaoloSoft non raggiungibile: {st_err}")
+                self.status_label.setStyleSheet(
+                    "padding: 8px 10px; border-radius: 8px; background: #FEE2E2; color: #991B1B; font-weight: 600;"
+                )
+            elif isinstance(st, dict):
+                model = st.get("vlm_model") or "qwen2.5vl:7b"
+                if st.get("ollama_reachable") and st.get("vlm_model_available"):
+                    self.status_label.setText(f"AI GPU Locale Pronta — Ollama attivo con modello {model}")
+                    self.status_label.setStyleSheet(
+                        "padding: 8px 10px; border-radius: 8px; background: #DCFCE7; color: #166534; font-weight: 600;"
+                    )
+                elif st.get("ollama_reachable"):
+                    self.status_label.setText(
+                        f"Ollama attivo ma modello '{model}' non scaricato. Esegui Install-Checkin-AI.ps1 sul Server."
+                    )
+                    self.status_label.setStyleSheet(
+                        "padding: 8px 10px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600;"
+                    )
+                else:
+                    err = st.get("ocr_error") or "servizio Ollama non raggiungibile"
+                    self.status_label.setText(f"AI GPU Offline sul Server ({err}). La compilazione manuale resta disponibile.")
+                    self.status_label.setStyleSheet(
+                        "padding: 8px 10px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600;"
+                    )
+
+            pair = payload.get("pair")
+            pair_err = payload.get("pair_err")
+            if pair_err is not None or not isinstance(pair, dict):
+                self._countdown_timer.stop()
+                if getattr(pair_err, "status_code", None) == 404:
+                    self.qr_label.setText(
+                        "Il Server connesso non espone ancora le rotte Check-in (HTTP 404).\n"
+                        "Riavvia o aggiorna PaoloSoft Server ('Aggiorna-Server.bat' / 'Avvia-Server.bat').\n\n"
+                        f"{pair_err}"
+                    )
+                else:
+                    self.qr_label.setText(f"Errore generazione QR:\n{pair_err}")
+                self.code_label.setText("ERRORE")
+                return
+
             code = str(pair.get("code") or "")
             pairing_url = str(pair.get("pairing_url") or "")
             checkin_url = str(pair.get("checkin_url") or "")
@@ -420,17 +516,8 @@ class SmartphonePairingDialog(QDialog):
             self._remaining_sec = ttl
             self._update_ttl_label()
             self._countdown_timer.start()
-        except Exception as exc:
-            self._countdown_timer.stop()
-            if getattr(exc, "status_code", None) == 404:
-                self.qr_label.setText(
-                    "Il Server connesso non espone ancora le rotte Check-in (HTTP 404).\n"
-                    "Riavvia o aggiorna PaoloSoft Server ('Aggiorna-Server.bat' / 'Avvia-Server.bat').\n\n"
-                    f"{exc}"
-                )
-            else:
-                self.qr_label.setText(f"Errore generazione QR:\n{exc}")
-            self.code_label.setText("ERRORE")
+
+        self._run_bg("pairing_refresh", _fetch, _apply)
 
     def _on_tick(self) -> None:
         """Aggiorna ogni secondo il conto alla rovescia di validità del codice OTP (`_on_tick`)."""

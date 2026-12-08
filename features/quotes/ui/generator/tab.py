@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.enums import DocumentKind
 from features.quotes.domain.modes import WorkflowMode, WorkflowModeFactory
@@ -46,7 +45,7 @@ from features.quotes.ui.generator.sections import (
     build_top_actions_bar,
 )
 from features.quotes.ui.generator.state import GeneratorState
-from ui.clipboard_utils import install_global_clipboard_paste_support
+from core.ui_ports import install_global_clipboard_paste_support
 
 
 class FormWheelScrollFilter(QObject):
@@ -328,25 +327,11 @@ class GeneratorTab(
 
         self.load_dynamic_data()
 
-        if is_http_thin_client():
-            s_obj = CatalogHttpCache.get_system_settings()
-            if s_obj:
-                self.multi_option_check.setChecked(
-                    bool(getattr(s_obj, "default_quote_multi_option", False))
-                )
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import SystemSettings
-
-            session_init = get_session()
-            try:
-                s_obj = session_init.query(SystemSettings).first()
-                if s_obj:
-                    self.multi_option_check.setChecked(
-                        bool(getattr(s_obj, "default_quote_multi_option", False))
-                    )
-            finally:
-                session_init.close()
+        s_obj = CatalogHttpCache.get_system_settings()
+        if s_obj:
+            self.multi_option_check.setChecked(
+                bool(getattr(s_obj, "default_quote_multi_option", False))
+            )
         self._update_multi_option_visibility()
         self._update_payment_link_visibility()
         self._update_room_titles()

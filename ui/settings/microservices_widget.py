@@ -1,8 +1,7 @@
 """Modulo `ui/settings/microservices_widget.py` dedicato a microservizi widget grafico (del pannello Impostazioni dell'interfaccia PyQt6)."""
 from __future__ import annotations
 
-import importlib.util
-import os
+import logging
 from types import SimpleNamespace
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -12,7 +11,6 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -30,7 +28,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client_config import get_active_server_profile
 from core.config import (
     MICROSERVICE_PORT_DEFAULTS,
     UNIFIED_SERVER_SERVICES,
@@ -39,10 +37,11 @@ from core.config import (
     save_microservices_config,
     save_tray_notifications_config,
 )
-from core.paths import app_dir
-from microservices.clients import CoreApiClient, MessagingServiceClient
+from microservices.clients import CoreApiClient
 from ui.button_styles import apply_button_style
 from ui.shell.async_runner import BackgroundTask, TaskManager, stop_background_task
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_endpoint_port(url: str, fallback_port: int) -> int:
@@ -70,24 +69,7 @@ def _extract_endpoint_port(url: str, fallback_port: int) -> int:
         pass
     return int(fallback_port)
 
-def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di moduli scheduler locali escludendo namespace residui (`_has_module_spec`).
-
-    Args:
-        module_name (str): Nome del modulo da controllare.
-
-    Returns:
-        bool: `True` se disponibile come modulo reale.
-    """
-    try:
-        spec = importlib.util.find_spec(module_name)
-        return spec is not None and bool(getattr(spec, "origin", None))
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
-
-
 DEFAULT_RUNTIME_SERVICE_KEYS: tuple[str, ...] = ("core_api", "messaging")
-_HAS_LOCAL_SCHEDULER = _has_module_spec("services.scheduler")
 
 _RUNTIME_DISPLAY_NAMES = {
     "core_api": "Server Unificato Core/PMS/Payments/Email/Documents",
@@ -103,64 +85,39 @@ _ACTIVE_RUNTIME_SPECS = tuple(
 )
 
 
-def _get_scheduler_module() -> Any:
-    """Importa in modo lazy `services.scheduler` solo se installato (`_get_scheduler_module`).
-
-    Returns:
-        Any: Modulo `services.scheduler` completo oppure `None` su Thin Client puro.
-    """
-    if not _HAS_LOCAL_SCHEDULER:
-        return None
-    try:
-        import services.scheduler as _sched
-
-        if not hasattr(_sched, "query_microservices_autostart_status"):
-            return None
-        return _sched
-    except ImportError:
-        return None
-
-
 def query_microservices_autostart_status() -> dict[str, Any]:
-    """Interroga lo stato di auto-avvio Windows dei microservizi in modo lazy (`query_microservices_autostart_status`).
+    """Restituisce stato vuoto nel Thin Client HTTP: l'auto-avvio microservizi è gestito sul Server (`query_microservices_autostart_status`).
 
     Returns:
-        dict[str, Any]: Mappa stato task di auto-avvio, oppure dizionario vuoto su Thin Client HTTP.
+        dict[str, Any]: Dizionario vuoto nel Thin Client HTTP.
     """
-    sched = _get_scheduler_module()
-    if sched is None:
-        return {}
-    return sched.query_microservices_autostart_status()
+    return {}
 
 
 def register_microservices_autostart_tasks(**kwargs: Any) -> tuple[bool, str]:
-    """Registra i task Windows di auto-avvio microservizi in modo lazy (`register_microservices_autostart_tasks`).
+    """Segnala che l'auto-avvio microservizi è configurabile solo lato Server (`register_microservices_autostart_tasks`).
 
     Args:
-        **kwargs (Any): Parametri nominali inoltrati a `services.scheduler.register_microservices_autostart_tasks`.
+        **kwargs (Any): Parametri ignorati nel Thin Client HTTP.
 
     Returns:
-        tuple[bool, str]: Coppia `(esito, messaggio)` della registrazione Windows.
+        tuple[bool, str]: Esito negativo informativo.
     """
-    sched = _get_scheduler_module()
-    if sched is None:
-        return False, "Scheduler locale non disponibile in modalità Thin Client."
-    return sched.register_microservices_autostart_tasks(**kwargs)
+    _ = kwargs
+    return False, "Scheduler locale non disponibile in modalità Thin Client."
 
 
 def unregister_microservices_autostart_tasks(**kwargs: Any) -> tuple[bool, str]:
-    """Rimuove i task Windows di auto-avvio microservizi in modo lazy (`unregister_microservices_autostart_tasks`).
+    """Segnala che la rimozione auto-avvio microservizi va eseguita lato Server (`unregister_microservices_autostart_tasks`).
 
     Args:
-        **kwargs (Any): Parametri nominali inoltrati a `services.scheduler.unregister_microservices_autostart_tasks`.
+        **kwargs (Any): Parametri ignorati nel Thin Client HTTP.
 
     Returns:
-        tuple[bool, str]: Coppia `(esito, messaggio)` della rimozione Windows.
+        tuple[bool, str]: Esito negativo informativo.
     """
-    sched = _get_scheduler_module()
-    if sched is None:
-        return False, "Scheduler locale non disponibile in modalità Thin Client."
-    return sched.unregister_microservices_autostart_tasks(**kwargs)
+    _ = kwargs
+    return False, "Scheduler locale non disponibile in modalità Thin Client."
 
 
 class MicroservicesSettingsWidget(QWidget):
@@ -445,13 +402,10 @@ class MicroservicesSettingsWidget(QWidget):
         self.bind_host_edit.setText(cfg["bind_host"])
 
         thin_server_url = ""
-        if is_http_thin_client():
-            try:
-                from api_sdk.client_config import get_active_server_profile
-
-                thin_server_url = (get_active_server_profile().server_url or "").strip().rstrip("/")
-            except Exception:
-                thin_server_url = ""
+        try:
+            thin_server_url = (get_active_server_profile().server_url or "").strip().rstrip("/")
+        except Exception:
+            thin_server_url = ""
 
         for key, (mode_cmb, url_edit, _lbl) in self._service_inputs.items():
             ov_mode = cfg["service_modes"].get(key, "")
@@ -564,16 +518,7 @@ class MicroservicesSettingsWidget(QWidget):
                 core_ok = core_http_ok
 
         if msg_ok is None:
-            if "whatsapp_bridge_reachable" in health_details:
-                msg_ok = bool(health_details.get("whatsapp_bridge_reachable"))
-            elif not is_http_thin_client():
-                try:
-                    mres = MessagingServiceClient(max_retries=0).check_health(timeout=2.5)
-                    msg_ok = bool(mres.get("status") == "ok")
-                except Exception:
-                    msg_ok = False
-            else:
-                msg_ok = False
+            msg_ok = bool(health_details.get("whatsapp_bridge_reachable", False))
 
         core_row: dict[str, Any] = {"key": "core_api", "endpoint": core_ep, "healthy": core_ok}
         if core_status_text:
@@ -583,21 +528,12 @@ class MicroservicesSettingsWidget(QWidget):
         return rows
 
     def check_health_async(self) -> None:
-        """Verifica e valida stato di salute (/health) asincrono (`check_health_async`) di `MicroservicesSettingsWidget`.
-        """
+        """Verifica in modo asincrono lo stato di salute HTTP del Server (`check_health_async`)."""
         if self._health_worker is not None and self._health_worker.isRunning():
             return
-        if not is_http_thin_client():
-            save_microservices_config(self._collect_patch())
         self.check_health_btn.setEnabled(False)
-        sched = _get_scheduler_module()
-        probe_fn = (
-            self._probe_remote_health
-            if (is_http_thin_client() or sched is None)
-            else (lambda: sched.LocalServicesSupervisor.status())
-        )
         worker = BackgroundTask(
-            probe_fn,
+            self._probe_remote_health,
             error_fallback=lambda _exc: [],
             parent=self,
         )
@@ -638,260 +574,62 @@ class MicroservicesSettingsWidget(QWidget):
                 )
 
     def _on_start_local(self) -> None:
-        """Gestisce l'evento o il callback relativo a avvio locale (`_on_start_local`) di `MicroservicesSettingsWidget`.
-        """
+        """Salva la configurazione e informa che i microservizi sono gestiti sul Server (`_on_start_local`)."""
         save_microservices_config(self._collect_patch())
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr(
-                    "In modalità Thin Client i microservizi girano centralmente sulla workstation Server.\n"
-                    "Usa 'Verifica Salute (/health)' per testare la raggiungibilità di rete."
-                ),
-            )
-            self.check_health_async()
-            return
-        self.start_local_btn.setEnabled(False)
-        worker = BackgroundTask(
-            lambda: sched.LocalServicesSupervisor.start(host=self.bind_host_edit.text().strip() or "127.0.0.1"),
-            error_fallback=lambda exc: {"ok": False, "error": str(exc)},
-            parent=self,
-        )
-        worker.result_ready.connect(self._on_start_local_done)
-        worker.finished.connect(worker.deleteLater)
-        self._health_worker = worker
-        worker.start()
-
-    def _on_start_local_done(self, res: dict) -> None:
-        """Gestisce l'evento o il callback relativo a avvio locale done (`_on_start_local_done`) di `MicroservicesSettingsWidget`.
-
-        Args:
-            res (dict): Oggetto risultato restituito dall'operazione precedente.
-        """
-        self._health_worker = None
-        self.start_local_btn.setEnabled(True)
-        if res.get("status"):
-            self._on_health_ready(res["status"])
         QMessageBox.information(
             self,
-            self.tr("Avvio Microservizi"),
-            self.tr("Avviati: {started}\nGià attivi: {running}").format(
-                started=", ".join(res.get("started") or []) or "-",
-                running=", ".join(res.get("already_running") or []) or "-",
+            self.tr("Gestione lato Server"),
+            self.tr(
+                "In modalità Thin Client i microservizi girano centralmente sulla workstation Server.\n"
+                "Usa 'Verifica Salute (/health)' per testare la raggiungibilità di rete."
             ),
         )
+        self.check_health_async()
 
     def _on_stop_local(self) -> None:
-        """Gestisce l'evento o il callback relativo a arresto locale (`_on_stop_local`) di `MicroservicesSettingsWidget`.
-        """
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("L'arresto dei microservizi può essere eseguito solo dalla workstation Server."),
-            )
-            return
-
-        def _done(res: dict) -> None:
-            """Esegue l'operazione di done (`_done`) di `MicroservicesSettingsWidget`.
-
-            Args:
-                res (dict): Oggetto risultato restituito dall'operazione precedente.
-            """
-            self.stop_local_btn.setEnabled(True)
-            self.start_local_btn.setEnabled(True)
-            self.check_health_async()
-            QMessageBox.information(
-                self,
-                self.tr("Arresto Microservizi"),
-                self.tr("Servizi fermati: {stopped}").format(
-                    stopped=", ".join(res.get("stopped") or []) or "-"
-                ),
-            )
-
-        if not self._run_async:
-            _done(sched.LocalServicesSupervisor.stop())
-            return
-
-        self.stop_local_btn.setEnabled(False)
-        self.start_local_btn.setEnabled(False)
-        self._task_manager.start(
-            "stop_local",
-            sched.LocalServicesSupervisor.stop,
-            on_result=_done,
-            error_fallback=lambda _exc: {"stopped": []},
+        """Informa che l'arresto dei microservizi è consentito solo sulla workstation Server (`_on_stop_local`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Gestione lato Server"),
+            self.tr("L'arresto dei microservizi può essere eseguito solo dalla workstation Server."),
         )
 
     def _on_generate_scripts(self) -> None:
-        """Gestisce l'evento o il callback relativo a generazione script (`_on_generate_scripts`) di `MicroservicesSettingsWidget`.
-        """
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("Gli script NSSM / Firewall Windows vanno generati sulla workstation Server."),
-            )
-            return
-        out_dir = QFileDialog.getExistingDirectory(
-            self,
-            self.tr("Seleziona cartella per script Windows Services (NSSM) & Firewall"),
-            os.path.join(app_dir(), "scripts", "windows_services"),
-        )
-        if not out_dir:
-            return
-        files = sched.generate_windows_service_scripts(
-            out_dir,
-            bind_host=self.bind_host_edit.text().strip() or "0.0.0.0",
-        )
+        """Informa che gli script Windows Services vanno generati lato Server (`_on_generate_scripts`)."""
         QMessageBox.information(
             self,
-            self.tr("Script Generati"),
-            self.tr("Script PowerShell creati in:\n{files}").format(files="\n".join(files)),
+            self.tr("Gestione lato Server"),
+            self.tr("Gli script NSSM / Firewall Windows vanno generati sulla workstation Server."),
         )
 
     def refresh_autostart_status(self) -> dict:
-        """Aggiorna e sincronizza avvio automatico stato (`refresh_autostart_status`) di `MicroservicesSettingsWidget`.
+        """Aggiorna l'indicatore auto-avvio per il Thin Client HTTP (`refresh_autostart_status`).
 
         Returns:
-            dict: Dizionario strutturato con i dati risultanti dall'operazione.
+            dict: Dizionario vuoto nel Thin Client HTTP.
         """
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            self.autostart_status_lbl.setText(self.tr("● Gestito su Server / Client HTTP"))
-            self.autostart_status_lbl.setStyleSheet("border: none; color: #0284c7; font-weight: bold;")
-            return {}
-        try:
-            st_map = query_microservices_autostart_status()
-        except Exception:
-            st_map = {}
-        auto_st = st_map.get("autostart")
-        boot_st = st_map.get("boot")
-        auto_ok = bool(auto_st and auto_st.registered and auto_st.enabled)
-        boot_ok = bool(boot_st and boot_st.registered and boot_st.enabled)
-        if boot_ok and auto_ok:
-            self.autostart_status_lbl.setText(self.tr("● Attivo al Boot + Logon (Watchdog 5m)"))
-            self.autostart_status_lbl.setStyleSheet("border: none; color: #15803d; font-weight: bold;")
-        elif auto_ok:
-            self.autostart_status_lbl.setText(self.tr("● Attivo al Logon + Watchdog 5m (+ Tray)"))
-            self.autostart_status_lbl.setStyleSheet("border: none; color: #15803d; font-weight: bold;")
-        elif boot_ok:
-            self.autostart_status_lbl.setText(self.tr("● Solo Boot (Logon non configurato)"))
-            self.autostart_status_lbl.setStyleSheet("border: none; color: #b45309; font-weight: bold;")
-        else:
-            self.autostart_status_lbl.setText(self.tr("● Non configurato"))
-            self.autostart_status_lbl.setStyleSheet("border: none; color: #b91c1c; font-weight: bold;")
-        return st_map
+        self.autostart_status_lbl.setText(self.tr("● Gestito su Server / Client HTTP"))
+        self.autostart_status_lbl.setStyleSheet("border: none; color: #0284c7; font-weight: bold;")
+        return {}
 
     def _on_install_autostart(self) -> None:
-        """Gestisce l'evento o il callback relativo a installazione avvio automatico (`_on_install_autostart`) di `MicroservicesSettingsWidget`.
-        """
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("L'auto-avvio dei microservizi va configurato sulla workstation Server."),
-            )
-            return
-        bind_host = self.bind_host_edit.text().strip() or "0.0.0.0"
-        include_boot = self.autostart_boot_chk.isChecked()
-
-        def _work() -> tuple[bool, str]:
-            """Esegue l'operazione di work (`_work`) di `MicroservicesSettingsWidget`.
-
-            Returns:
-                tuple[bool, str]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
-            """
-            return register_microservices_autostart_tasks(
-                bind_host=bind_host,
-                include_boot_headless=include_boot,
-                start_tray_agent=True,
-                allow_uac_elevation=True,
-            )
-
-        def _done(outcome: tuple[bool, str]) -> None:
-            """Esegue l'operazione di done (`_done`) di `MicroservicesSettingsWidget`.
-
-            Args:
-                outcome (tuple[bool, str]): Parametro relativo a esito (`outcome`).
-            """
-            ok, msg = outcome
-            self.install_autostart_btn.setEnabled(True)
-            self.remove_autostart_btn.setEnabled(True)
-            self.refresh_autostart_status()
-            if ok:
-                QMessageBox.information(self, self.tr("Auto-Avvio Attivato"), msg)
-            else:
-                QMessageBox.warning(self, self.tr("Avviso Auto-Avvio"), msg)
-
-        if not self._run_async:
-            _done(_work())
-            return
-
-        self.install_autostart_btn.setEnabled(False)
-        self.remove_autostart_btn.setEnabled(False)
-        self._task_manager.start(
-            "install_autostart",
-            _work,
-            on_result=_done,
-            error_fallback=lambda exc: (False, str(exc)),
+        """Informa che l'auto-avvio dei microservizi va configurato lato Server (`_on_install_autostart`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Gestione lato Server"),
+            self.tr("L'auto-avvio dei microservizi va configurato sulla workstation Server."),
         )
 
     def _on_remove_autostart(self) -> None:
-        """Gestisce l'evento o il callback relativo a rimozione avvio automatico (`_on_remove_autostart`) di `MicroservicesSettingsWidget`.
-        """
-        sched = _get_scheduler_module()
-        if is_http_thin_client() or sched is None:
-            QMessageBox.information(
-                self,
-                self.tr("Gestione lato Server"),
-                self.tr("L'auto-avvio dei microservizi può essere rimosso solo sulla workstation Server."),
-            )
-            return
-
-        def _work() -> tuple[bool, str]:
-            """Esegue l'operazione di work (`_work`) di `MicroservicesSettingsWidget`.
-
-            Returns:
-                tuple[bool, str]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
-            """
-            return unregister_microservices_autostart_tasks(allow_uac_elevation=True)
-
-        def _done(outcome: tuple[bool, str]) -> None:
-            """Esegue l'operazione di done (`_done`) di `MicroservicesSettingsWidget`.
-
-            Args:
-                outcome (tuple[bool, str]): Parametro relativo a esito (`outcome`).
-            """
-            ok, msg = outcome
-            self.install_autostart_btn.setEnabled(True)
-            self.remove_autostart_btn.setEnabled(True)
-            self.refresh_autostart_status()
-            if ok:
-                QMessageBox.information(self, self.tr("Auto-Avvio Rimosso"), msg)
-            else:
-                QMessageBox.warning(self, self.tr("Errore Auto-Avvio"), msg)
-
-        if not self._run_async:
-            _done(_work())
-            return
-
-        self.install_autostart_btn.setEnabled(False)
-        self.remove_autostart_btn.setEnabled(False)
-        self._task_manager.start(
-            "remove_autostart",
-            _work,
-            on_result=_done,
-            error_fallback=lambda exc: (False, str(exc)),
+        """Informa che l'auto-avvio dei microservizi va rimosso lato Server (`_on_remove_autostart`)."""
+        QMessageBox.information(
+            self,
+            self.tr("Gestione lato Server"),
+            self.tr("L'auto-avvio dei microservizi può essere rimosso solo sulla workstation Server."),
         )
 
     def refresh_job_runs(self) -> None:
-        """Aggiorna e sincronizza job schedulato esecuzioni (`refresh_job_runs`) di `MicroservicesSettingsWidget`.
-        """
+        """Aggiorna la tabella delle esecuzioni job tramite le API REST del Server (`refresh_job_runs`)."""
         filt = str(self.runs_filter_combo.currentData() or "all")
         try:
             client = CoreApiClient()
@@ -902,19 +640,8 @@ class MicroservicesSettingsWidget(QWidget):
             else:
                 runs = client.list_job_runs(limit=100)
         except Exception as exc:
-            if is_http_thin_client():
-                runs = []
-                logger.warning("Impossibile caricare la cronologia job dal Server: %s", exc)
-            else:
-                # Fallback to local DB view if core-api HTTP is offline while opening settings
-                from core.db.job_runs import JobRunStore
-
-                if filt == "unack":
-                    runs = JobRunStore.list_unacknowledged_notifications(include_success=True, limit=100)
-                elif filt == "ERROR":
-                    runs = JobRunStore.list_runs(limit=100, status="ERROR")
-                else:
-                    runs = JobRunStore.list_runs(limit=100)
+            runs = []
+            logger.warning("Impossibile caricare la cronologia job dal Server: %s", exc)
 
         self._runs_cache = runs
         self.runs_table.setRowCount(len(runs))
@@ -946,16 +673,12 @@ class MicroservicesSettingsWidget(QWidget):
         try:
             cnt = CoreApiClient().acknowledge_all_job_runs()
         except Exception as exc:
-            if is_http_thin_client():
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Server"),
-                    self.tr("Impossibile segnare le notifiche come lette sul Server:\n{error}").format(error=str(exc)),
-                )
-                return
-            from core.db.job_runs import JobRunStore
-
-            cnt = JobRunStore.acknowledge_all()
+            QMessageBox.warning(
+                self,
+                self.tr("Errore Server"),
+                self.tr("Impossibile segnare le notifiche come lette sul Server:\n{error}").format(error=str(exc)),
+            )
+            return
         self.refresh_job_runs()
         QMessageBox.information(
             self,
@@ -986,12 +709,8 @@ class MicroservicesSettingsWidget(QWidget):
             try:
                 CoreApiClient().acknowledge_job_run(int(run["id"]))
             except Exception as exc:
-                if is_http_thin_client():
-                    logger.warning("Impossibile confermare lettura job #%s sul Server: %s", run.get("id"), exc)
-                    return
-                from core.db.job_runs import JobRunStore
-
-                JobRunStore.acknowledge_run(int(run["id"]))
+                logger.warning("Impossibile confermare lettura job #%s sul Server: %s", run.get("id"), exc)
+                return
             self.refresh_job_runs()
 
     def shutdown(self) -> None:

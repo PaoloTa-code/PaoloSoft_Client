@@ -19,8 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
 from core.property_profile import DEFAULT_PROPERTY_PROFILE, get_property_profile
 from microservices.clients import CoreApiClient
@@ -325,157 +324,74 @@ class SettingsPmsMixin:
         self.pms_quote_note_preview_edit.setPlainText(preview)
 
     def load_pms_settings(self) -> None:
-        """Carica e inizializza PMS TeamSystem impostazioni (`load_pms_settings`) di `SettingsPmsMixin`."""
+        """Carica le impostazioni TeamSystem PMS dal Server tramite cache HTTP (`load_pms_settings`)."""
         pms_port = self._require_pms_port()
-        if is_http_thin_client():
-            CatalogHttpCache.load_all(force_refresh=True)
-            settings = CatalogHttpCache.get_system_settings()
-            self._pms_preview_gateway_name = get_payment_gateway_display_name(
-                getattr(settings, "payment_gateway_provider", None) or "teya"
+        CatalogHttpCache.load_all(force_refresh=True)
+        settings = CatalogHttpCache.get_system_settings()
+        self._pms_preview_gateway_name = get_payment_gateway_display_name(
+            getattr(settings, "payment_gateway_provider", None) or "teya"
+        )
+        self.pms_url_input.setText(getattr(settings, "pms_url", None) or DEFAULT_TEAMSYSTEM_PMS_URL)
+        self.pms_username_input.setText(getattr(settings, "pms_username", None) or "")
+        self.pms_password_input.clear()
+        self.pms_password_input.setPlaceholderText(
+            self.tr("•••••••• (password salvata sul Server; lascia vuoto per mantenerla)")
+            if getattr(settings, "has_pms_password", False)
+            else self.tr("Password account PMS")
+        )
+        raw_hl = getattr(settings, "pms_headless", None)
+        self.pms_headless_cb.setChecked(True if raw_hl is None else bool(raw_hl))
+        provider_val = getattr(settings, "pms_provider", None) or "teamsystem"
+        idx = self.pms_provider_combo.findData(provider_val)
+        if idx >= 0:
+            self.pms_provider_combo.setCurrentIndex(idx)
+        if hasattr(self, "pms_headers_editor"):
+            self.pms_headers_editor.set_headers(getattr(settings, "pms_request_headers", None) or {})
+
+        tpl = getattr(settings, "pms_reservation_note_template", None) or pms_port.preset_clean_2_lines
+        self.pms_note_template_edit.setPlainText(tpl)
+        self._on_pms_note_template_changed()
+
+        if hasattr(self, "pms_quote_note_template_edit"):
+            quote_tpl = getattr(settings, "pms_quote_note_template", None) or pms_port.preset_quote_clean
+            self.pms_quote_note_template_edit.setPlainText(quote_tpl)
+            self._update_pms_quote_note_preview()
+        if hasattr(self, "pms_option_release_note_template_edit"):
+            self.pms_option_release_note_template_edit.setText(
+                getattr(settings, "pms_option_release_note_template", None) or ""
             )
-            self.pms_url_input.setText(getattr(settings, "pms_url", None) or DEFAULT_TEAMSYSTEM_PMS_URL)
-            self.pms_username_input.setText(getattr(settings, "pms_username", None) or "")
-            self.pms_password_input.clear()
-            self.pms_password_input.setPlaceholderText(
-                self.tr("•••••••• (password salvata sul Server; lascia vuoto per mantenerla)")
-                if getattr(settings, "has_pms_password", False)
-                else self.tr("Password account PMS")
-            )
-            raw_hl = getattr(settings, "pms_headless", None)
-            self.pms_headless_cb.setChecked(True if raw_hl is None else bool(raw_hl))
-            provider_val = getattr(settings, "pms_provider", None) or "teamsystem"
-            idx = self.pms_provider_combo.findData(provider_val)
-            if idx >= 0:
-                self.pms_provider_combo.setCurrentIndex(idx)
-            if hasattr(self, "pms_headers_editor"):
-                self.pms_headers_editor.set_headers(getattr(settings, "pms_request_headers", None) or {})
 
-            tpl = getattr(settings, "pms_reservation_note_template", None) or pms_port.preset_clean_2_lines
-            self.pms_note_template_edit.setPlainText(tpl)
-            self._on_pms_note_template_changed()
+        self.pms_stay_note_template_edit.setText(getattr(settings, "pms_stay_note_template", None) or "")
+        self.pms_cleaning_note_template_edit.setText(getattr(settings, "pms_cleaning_note_template", None) or "")
+        self.pms_meal_note_template_edit.setText(getattr(settings, "pms_meal_note_template", None) or "")
 
-            if hasattr(self, "pms_quote_note_template_edit"):
-                quote_tpl = getattr(settings, "pms_quote_note_template", None) or pms_port.preset_quote_clean
-                self.pms_quote_note_template_edit.setPlainText(quote_tpl)
-                self._update_pms_quote_note_preview()
-            if hasattr(self, "pms_option_release_note_template_edit"):
-                self.pms_option_release_note_template_edit.setText(
-                    getattr(settings, "pms_option_release_note_template", None) or ""
-                )
+        self._refresh_options_scheduler_hint_label()
 
-            self.pms_stay_note_template_edit.setText(getattr(settings, "pms_stay_note_template", None) or "")
-            self.pms_cleaning_note_template_edit.setText(getattr(settings, "pms_cleaning_note_template", None) or "")
-            self.pms_meal_note_template_edit.setText(getattr(settings, "pms_meal_note_template", None) or "")
+        if hasattr(self, "pms_notify_on_expiration_cb"):
+            notify_val = getattr(settings, "pms_option_notify_on_expiration", None)
+            self.pms_notify_on_expiration_cb.setChecked(True if notify_val is None else bool(notify_val))
 
-            self._refresh_options_scheduler_hint_label()
+        if hasattr(self, "pms_notify_inputs"):
+            default_tpls = pms_port.default_option_expired_templates
+            for lang_code, inputs in self.pms_notify_inputs.items():
+                def_bundle = default_tpls.get(lang_code) or default_tpls.get("IT", {})
+                s_val = settings.get_raw_localized("option_expired_email_subject", lang_code) or def_bundle.get("email_subject", "")
+                b_val = settings.get_raw_localized("option_expired_email_body", lang_code) or def_bundle.get("email_body", "")
+                w_val = settings.get_raw_localized("option_expired_whatsapp_text", lang_code) or def_bundle.get("whatsapp_text", "")
+                inputs["email_subject"].setText(s_val)
+                inputs["email_body"].setPlainText(b_val)
+                inputs["whatsapp_text"].setPlainText(w_val)
 
-            if hasattr(self, "pms_notify_on_expiration_cb"):
-                notify_val = getattr(settings, "pms_option_notify_on_expiration", None)
-                self.pms_notify_on_expiration_cb.setChecked(True if notify_val is None else bool(notify_val))
-
-            if hasattr(self, "pms_notify_inputs"):
-                default_tpls = pms_port.default_option_expired_templates
-                for lang_code, inputs in self.pms_notify_inputs.items():
-                    def_bundle = default_tpls.get(lang_code) or default_tpls.get("IT", {})
-                    s_val = settings.get_raw_localized("option_expired_email_subject", lang_code) or def_bundle.get("email_subject", "")
-                    b_val = settings.get_raw_localized("option_expired_email_body", lang_code) or def_bundle.get("email_body", "")
-                    w_val = settings.get_raw_localized("option_expired_whatsapp_text", lang_code) or def_bundle.get("whatsapp_text", "")
-                    inputs["email_subject"].setText(s_val)
-                    inputs["email_body"].setPlainText(b_val)
-                    inputs["whatsapp_text"].setPlainText(w_val)
-
-            self._refresh_option_expirations_status_label()
-            self._load_pms_room_mappings()
-            return
-
-        from core.db.engine import get_session
-        from core.db.models import SystemSettings
-        from services.teamsystem.credentials import resolve_pms_config
-
-        session = get_session()
-        try:
-            settings = session.query(SystemSettings).first()
-            cfg = resolve_pms_config(settings=settings, allow_file_fallback=True)
-            pms_svc = self._create_pms_service()
-            gw_resolver = getattr(pms_svc, "get_active_gateway_name", None)
-            if callable(gw_resolver):
-                self._pms_preview_gateway_name = gw_resolver(session=session)
-            else:
-                self._pms_preview_gateway_name = get_payment_gateway_display_name(
-                    getattr(settings, "payment_gateway_provider", None) or "teya"
-                )
-            self.pms_url_input.setText(cfg.login_url)
-            self.pms_username_input.setText(cfg.username)
-            self.pms_password_input.setText(cfg.password)
-            self.pms_headless_cb.setChecked(cfg.headless)
-            idx = self.pms_provider_combo.findData(cfg.provider)
-            if idx >= 0:
-                self.pms_provider_combo.setCurrentIndex(idx)
-            if hasattr(self, "pms_headers_editor"):
-                self.pms_headers_editor.set_headers(cfg.request_headers_dict)
-
-            tpl = cfg.reservation_note_template or pms_port.preset_clean_2_lines
-            self.pms_note_template_edit.setPlainText(tpl)
-            self._on_pms_note_template_changed()
-
-            if hasattr(self, "pms_quote_note_template_edit"):
-                quote_tpl = getattr(cfg, "quote_note_template", "") or pms_port.preset_quote_clean
-                self.pms_quote_note_template_edit.setPlainText(quote_tpl)
-                self._update_pms_quote_note_preview()
-            if hasattr(self, "pms_option_release_note_template_edit"):
-                self.pms_option_release_note_template_edit.setText(
-                    getattr(settings, "pms_option_release_note_template", "") or ""
-                )
-
-            self.pms_stay_note_template_edit.setText(getattr(settings, "pms_stay_note_template", "") or "")
-            self.pms_cleaning_note_template_edit.setText(getattr(settings, "pms_cleaning_note_template", "") or "")
-            self.pms_meal_note_template_edit.setText(getattr(settings, "pms_meal_note_template", "") or "")
-
-            self._refresh_options_scheduler_hint_label()
-
-            if hasattr(self, "pms_notify_on_expiration_cb"):
-                notify_val = getattr(settings, "pms_option_notify_on_expiration", None)
-                self.pms_notify_on_expiration_cb.setChecked(True if notify_val is None else bool(notify_val))
-
-            if hasattr(self, "pms_notify_inputs") and settings:
-                default_tpls = pms_port.default_option_expired_templates
-                for lang_code, inputs in self.pms_notify_inputs.items():
-                    def_bundle = default_tpls.get(lang_code) or default_tpls.get("IT", {})
-                    s_val = settings.get_raw_localized("option_expired_email_subject", lang_code) or def_bundle.get("email_subject", "")
-                    b_val = settings.get_raw_localized("option_expired_email_body", lang_code) or def_bundle.get("email_body", "")
-                    w_val = settings.get_raw_localized("option_expired_whatsapp_text", lang_code) or def_bundle.get("whatsapp_text", "")
-                    inputs["email_subject"].setText(s_val)
-                    inputs["email_body"].setPlainText(b_val)
-                    inputs["whatsapp_text"].setPlainText(w_val)
-
-            self._refresh_option_expirations_status_label()
-        finally:
-            session.close()
+        self._refresh_option_expirations_status_label()
         self._load_pms_room_mappings()
 
     def _refresh_option_expirations_status_label(self) -> None:
-        """Aggiorna e sincronizza opzione scadenze stato etichetta (`_refresh_option_expirations_status_label`) di `SettingsPmsMixin`.
-        """
+        """Aggiorna l'etichetta stato del monitoraggio opzioni scadute lato Server (`_refresh_option_expirations_status_label`)."""
         if not hasattr(self, "pms_option_expirations_status_lbl"):
             return
-        if is_http_thin_client():
-            self.pms_option_expirations_status_lbl.setText(
-                self.tr("Monitoraggio opzioni scadute attivo sul Server centrale.")
-            )
-            return
-        try:
-            store = self._require_pms_port().option_expiration_store
-            active_opts = store.get_active_options()
-            expired_opts = store.get_expired_options()
-            self.pms_option_expirations_status_lbl.setText(
-                self.tr("Opzioni attive tracciate: {active} (scadute da rilasciare: {expired})").format(
-                    active=len(active_opts),
-                    expired=len(expired_opts),
-                )
-            )
-        except Exception as exc:
-            logger.debug("Ignoring option expiration status count error: %s", exc)
-            self.pms_option_expirations_status_lbl.setText("")
+        self.pms_option_expirations_status_lbl.setText(
+            self.tr("Monitoraggio opzioni scadute attivo sul Server centrale.")
+        )
 
     def _open_options_scheduler_settings(self) -> None:
         """Avvia, configura o prepara opzioni scheduler impostazioni (`_open_options_scheduler_settings`) di `SettingsPmsMixin`.
@@ -494,31 +410,15 @@ class SettingsPmsMixin:
             return
         status_note = ""
         try:
-            if is_http_thin_client():
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    tasks = sdk.core.list_scheduler_tasks().get("tasks") or []
-                finally:
-                    sdk.close()
-                for sp in tasks:
-                    if sp.get("task_id") == "options_expiration" or sp.get("job_key") == "options.check_expired":
-                        if sp.get("enabled"):
-                            mins = max(1, int(sp.get("interval_minutes") or 10))
-                            status_note = self.tr("Stato attuale: attivo ogni {mins} min.").format(mins=mins)
-                        else:
-                            status_note = self.tr("Stato attuale: disattivato nella pianificazione.")
-                        break
-            else:
-                from services.scheduler.presets import load_saved_task_specs
-
-                for spec in load_saved_task_specs():
-                    if spec.task_id == "options_expiration" or spec.job_key == "options.check_expired":
-                        if spec.enabled:
-                            mins = max(1, int(spec.interval_minutes or 10))
-                            status_note = self.tr("Stato attuale: attivo ogni {mins} min.").format(mins=mins)
-                        else:
-                            status_note = self.tr("Stato attuale: disattivato nella pianificazione.")
-                        break
+            tasks = get_shared_api_client().core.list_scheduler_tasks().get("tasks") or []
+            for sp in tasks:
+                if sp.get("task_id") == "options_expiration" or sp.get("job_key") == "options.check_expired":
+                    if sp.get("enabled"):
+                        mins = max(1, int(sp.get("interval_minutes") or 10))
+                        status_note = self.tr("Stato attuale: attivo ogni {mins} min.").format(mins=mins)
+                    else:
+                        status_note = self.tr("Stato attuale: disattivato nella pianificazione.")
+                    break
         except Exception as exc:
             logger.debug("Ignoring scheduler hint refresh error: %s", exc)
             status_note = ""
@@ -624,115 +524,42 @@ class SettingsPmsMixin:
                 )
                 return
 
-        if is_http_thin_client():
-            try:
-                settings = CatalogHttpCache.get_system_settings()
-                payload: dict[str, Any] = {
-                    "pms_provider": self.pms_provider_combo.currentData() or "teamsystem",
-                    "pms_url": raw_url,
-                    "pms_username": self.pms_username_input.text().strip(),
-                    "pms_headless": self.pms_headless_cb.isChecked(),
-                    "pms_reservation_note_template": self.pms_note_template_edit.toPlainText().strip(),
-                    "pms_stay_note_template": self.pms_stay_note_template_edit.text().strip(),
-                    "pms_cleaning_note_template": self.pms_cleaning_note_template_edit.text().strip(),
-                    "pms_meal_note_template": self.pms_meal_note_template_edit.text().strip(),
-                }
-                if custom_headers is not None:
-                    payload["pms_request_headers"] = custom_headers
-                raw_pwd = self.pms_password_input.text()
-                if raw_pwd:
-                    payload["pms_password"] = raw_pwd
-                if hasattr(self, "pms_quote_note_template_edit"):
-                    payload["pms_quote_note_template"] = self.pms_quote_note_template_edit.toPlainText().strip()
-                if hasattr(self, "pms_option_release_note_template_edit"):
-                    payload["pms_option_release_note_template"] = (
-                        self.pms_option_release_note_template_edit.text().strip()
-                    )
-                if hasattr(self, "pms_notify_on_expiration_cb"):
-                    payload["pms_option_notify_on_expiration"] = self.pms_notify_on_expiration_cb.isChecked()
-                if hasattr(self, "pms_notify_inputs"):
-                    for lang_code, inputs in self.pms_notify_inputs.items():
-                        settings.set_localized("option_expired_email_subject", lang_code, inputs["email_subject"].text().strip())
-                        settings.set_localized("option_expired_email_body", lang_code, inputs["email_body"].toPlainText().strip())
-                        settings.set_localized("option_expired_whatsapp_text", lang_code, inputs["whatsapp_text"].toPlainText().strip())
-                    payload["translations"] = extract_item_translations(settings)
-
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.update_system_settings(payload)
-                finally:
-                    sdk.close()
-                self._save_pms_room_mappings()
-                CatalogHttpCache.invalidate()
-
-                if hasattr(self, "run_save_hooks"):
-                    self.run_save_hooks("pms")
-                else:
-                    if hasattr(self, "save_breakfast_settings"):
-                        self.save_breakfast_settings(silent=True)
-                    if hasattr(self, "save_housekeeping_settings"):
-                        self.save_housekeeping_settings(silent=True)
-
-                self._refresh_options_scheduler_hint_label()
-                self._refresh_option_expirations_status_label()
-                self.pms_url_input.setText(raw_url)
-                self._update_pms_status(
-                    self.tr("✅ Impostazioni PMS salvate con successo!"),
-                    "color: #16a34a; font-weight: bold; font-size: 11px;",
-                )
-                QMessageBox.information(
-                    self,
-                    self.tr("Impostazioni Salvate"),
-                    self.tr("Le credenziali e impostazioni del PMS TeamSystem sono state salvate con successo."),
-                )
-            except Exception as exc:
-                self._update_pms_status(
-                    self.tr("❌ Errore durante il salvataggio: {error}").format(error=str(exc)),
-                    "color: #dc2626; font-weight: bold; font-size: 11px;",
-                )
-            return
-
-        from core.db.engine import get_session
-        from core.db.models import SystemSettings
-
-        session = get_session()
         try:
-            settings = session.query(SystemSettings).first()
-            if not settings:
-                settings = SystemSettings()
-                session.add(settings)
-
-            settings.pms_provider = self.pms_provider_combo.currentData() or "teamsystem"
-            settings.pms_url = raw_url
-            settings.pms_username = self.pms_username_input.text().strip()
-            settings.pms_password = self.pms_password_input.text()
-            settings.pms_headless = self.pms_headless_cb.isChecked()
-            settings.pms_reservation_note_template = self.pms_note_template_edit.toPlainText().strip()
+            settings = CatalogHttpCache.get_system_settings()
+            payload: dict[str, Any] = {
+                "pms_provider": self.pms_provider_combo.currentData() or "teamsystem",
+                "pms_url": raw_url,
+                "pms_username": self.pms_username_input.text().strip(),
+                "pms_headless": self.pms_headless_cb.isChecked(),
+                "pms_reservation_note_template": self.pms_note_template_edit.toPlainText().strip(),
+                "pms_stay_note_template": self.pms_stay_note_template_edit.text().strip(),
+                "pms_cleaning_note_template": self.pms_cleaning_note_template_edit.text().strip(),
+                "pms_meal_note_template": self.pms_meal_note_template_edit.text().strip(),
+            }
+            if custom_headers is not None:
+                payload["pms_request_headers"] = custom_headers
+            raw_pwd = self.pms_password_input.text()
+            if raw_pwd:
+                payload["pms_password"] = raw_pwd
             if hasattr(self, "pms_quote_note_template_edit"):
-                settings.pms_quote_note_template = self.pms_quote_note_template_edit.toPlainText().strip()
+                payload["pms_quote_note_template"] = self.pms_quote_note_template_edit.toPlainText().strip()
             if hasattr(self, "pms_option_release_note_template_edit"):
-                settings.pms_option_release_note_template = (
+                payload["pms_option_release_note_template"] = (
                     self.pms_option_release_note_template_edit.text().strip()
                 )
-            settings.pms_stay_note_template = self.pms_stay_note_template_edit.text().strip()
-            settings.pms_cleaning_note_template = self.pms_cleaning_note_template_edit.text().strip()
-            settings.pms_meal_note_template = self.pms_meal_note_template_edit.text().strip()
-
             if hasattr(self, "pms_notify_on_expiration_cb"):
-                settings.pms_option_notify_on_expiration = self.pms_notify_on_expiration_cb.isChecked()
-
+                payload["pms_option_notify_on_expiration"] = self.pms_notify_on_expiration_cb.isChecked()
             if hasattr(self, "pms_notify_inputs"):
                 for lang_code, inputs in self.pms_notify_inputs.items():
                     settings.set_localized("option_expired_email_subject", lang_code, inputs["email_subject"].text().strip())
                     settings.set_localized("option_expired_email_body", lang_code, inputs["email_body"].toPlainText().strip())
                     settings.set_localized("option_expired_whatsapp_text", lang_code, inputs["whatsapp_text"].toPlainText().strip())
+                payload["translations"] = extract_item_translations(settings)
 
-            session.commit()
+            get_shared_api_client().core.update_system_settings(payload)
             self._save_pms_room_mappings()
-            if custom_headers is not None:
-                from services.browser_headers_store import set_provider_request_headers
+            CatalogHttpCache.invalidate()
 
-                set_provider_request_headers("teamsystem", custom_headers)
             if hasattr(self, "run_save_hooks"):
                 self.run_save_hooks("pms")
             else:
@@ -754,13 +581,10 @@ class SettingsPmsMixin:
                 self.tr("Le credenziali e impostazioni del PMS TeamSystem sono state salvate con successo."),
             )
         except Exception as exc:
-            session.rollback()
             self._update_pms_status(
                 self.tr("❌ Errore durante il salvataggio: {error}").format(error=str(exc)),
                 "color: #dc2626; font-weight: bold; font-size: 11px;",
             )
-        finally:
-            session.close()
 
     def _start_pms_verify_task(
         self,
@@ -803,7 +627,7 @@ class SettingsPmsMixin:
         url = _normalize_pms_login_url(self.pms_url_input.text())
         user = self.pms_username_input.text().strip()
         pwd = self.pms_password_input.text()
-        use_http = is_http_thin_client() or getattr(sys.modules[__name__], "PmsApplicationService", None) is None
+        use_http = getattr(sys.modules[__name__], "PmsApplicationService", None) is None
         if not user or (not pwd and not use_http):
             QMessageBox.warning(
                 self,
@@ -989,38 +813,19 @@ class SettingsPmsMixin:
 
         rows: list[tuple[int, str, str, str]] = []
         try:
-            if is_http_thin_client():
-                items = CatalogHttpCache.get_items("room_types")
-                items = sorted(items, key=lambda x: ((getattr(x, "sort_order", 0) or 0), int(x.id or 0)))
-                for rt in items:
-                    if getattr(rt, "id", None) is None:
-                        continue
-                    rows.append(
-                        (
-                            int(rt.id),
-                            rt.get_localized("name", "IT"),
-                            rt.get_raw_localized("name", "EN") if hasattr(rt, "get_raw_localized") else "",
-                            str(getattr(rt, "pms_room_code", "") or "").strip().upper(),
-                        )
+            items = CatalogHttpCache.get_items("room_types")
+            items = sorted(items, key=lambda x: ((getattr(x, "sort_order", 0) or 0), int(x.id or 0)))
+            for rt in items:
+                if getattr(rt, "id", None) is None:
+                    continue
+                rows.append(
+                    (
+                        int(rt.id),
+                        rt.get_localized("name", "IT"),
+                        rt.get_raw_localized("name", "EN") if hasattr(rt, "get_raw_localized") else "",
+                        str(getattr(rt, "pms_room_code", "") or "").strip().upper(),
                     )
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import RoomType
-
-                session = get_session()
-                try:
-                    items = session.query(RoomType).order_by(RoomType.sort_order.asc(), RoomType.id.asc()).all()
-                    for rt in items:
-                        rows.append(
-                            (
-                                int(rt.id),
-                                rt.get_localized("name", "IT"),
-                                rt.get_raw_localized("name", "EN"),
-                                str(getattr(rt, "pms_room_code", "") or "").strip().upper(),
-                            )
-                        )
-                finally:
-                    session.close()
+                )
         except Exception as exc:
             logger.debug("Ignoring room type mapping load error: %s", exc)
             return
@@ -1056,29 +861,9 @@ class SettingsPmsMixin:
         if not changed:
             return
 
-        if is_http_thin_client():
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                for rt_id, new_code in changed.items():
-                    sdk.core.update_catalog_item("room_types", rt_id, {"pms_room_code": new_code})
-            finally:
-                sdk.close()
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import RoomType
-
-            session = get_session()
-            try:
-                for rt_id, new_code in changed.items():
-                    rt_obj = session.get(RoomType, rt_id)
-                    if rt_obj is not None:
-                        rt_obj.pms_room_code = new_code
-                session.commit()
-            except Exception:
-                session.rollback()
-                raise
-            finally:
-                session.close()
+        sdk = get_shared_api_client()
+        for rt_id, new_code in changed.items():
+            sdk.core.update_catalog_item("room_types", rt_id, {"pms_room_code": new_code})
 
         for rt_id, new_code in changed.items():
             initial[rt_id] = new_code
@@ -1100,32 +885,13 @@ class SettingsPmsMixin:
             lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #0284c7;")
 
         def _fetch_types() -> dict[str, Any]:
-            """Interroga il microservizio PMS o il client locale Layer 1 per l'elenco tipologie (`_fetch_types`).
+            """Interroga il microservizio PMS Layer 1 per l'elenco delle tipologie camera (`_fetch_types`).
 
             Returns:
                 dict[str, Any]: Dizionario `{ok, source, items, warning}`.
             """
             try:
-                if is_http_thin_client():
-                    return PmsServiceClient().fetch_resource_types(live=True, unattended=True)
-                from core.db.engine import get_session
-
-                svc = self._create_pms_service()
-                session = get_session()
-                try:
-                    client = svc.get_client(session=session, headless_override=True)
-                finally:
-                    session.close()
-                if hasattr(client, "fetch_pms_resource_types"):
-                    items = client.fetch_pms_resource_types(unattended=True)
-                    if items:
-                        return {"ok": True, "source": "live", "items": items, "warning": None}
-                return {
-                    "ok": True,
-                    "source": "fallback",
-                    "items": [{"code": c, "name": n} for c, n in self._default_pms_room_type_options()],
-                    "warning": "Nessuna tipologia ricevuta dal PMS; usato l'elenco locale.",
-                }
+                return PmsServiceClient().fetch_resource_types(live=True, unattended=True)
             except Exception as exc:
                 return {
                     "ok": False,

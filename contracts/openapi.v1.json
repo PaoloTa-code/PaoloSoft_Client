@@ -192,7 +192,7 @@
           "System"
         ],
         "summary": "Create Client Pairing Bundle",
-        "description": "Endpoint HTTP `POST /api/v1/system/pairing-code` per generare credenziali e file `.psconnect` per i Client LAN.\n\nArgs:\n    req (Optional[SystemPairingRequestSchema]): Opzioni per URL esplicito, porta o rotazione token API LAN.\n\nReturns:\n    dict[str, Any]: Bundle JSON strutturato `paolosoft-pairing-v1` e stringa `.psconnect`.",
+        "description": "Endpoint HTTP `POST /api/v1/system/pairing-code` per generare credenziali e file `.psconnect` per i Client LAN.\n\nArgs:\n    request (Request): Richiesta HTTP FastAPI corrente.\n    req (Optional[SystemPairingRequestSchema]): Opzioni per URL esplicito, porta o rotazione token API LAN.\n\nReturns:\n    dict[str, Any]: Bundle JSON strutturato `paolosoft-pairing-v1` e stringa `.psconnect`.",
         "operationId": "create_client_pairing_bundle_api_v1_system_pairing_code_post",
         "requestBody": {
           "content": {
@@ -4418,6 +4418,60 @@
         }
       }
     },
+    "/api/v1/pms/resource-types": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Get Pms Resource Types",
+        "description": "Endpoint HTTP `GET /api/v1/pms/resource-types` per ottenere le tipologie camera esistenti sul PMS (`get_pms_resource_types`).\n\nQuando `live=True`, interroga TeamSystem Hospitality tramite Layer 1 GraphQL (`ResourceTypesEssential`);\nse il PMS non è raggiungibile o privo di credenziali, restituisce automaticamente il catalogo\ndi fallback del profilo struttura con relativo avviso diagnostico.\n\nArgs:\n    live (bool): Se `True`, tenta la lettura live dal PMS; se `False`, restituisce subito il catalogo locale noto.\n    unattended (bool): Se `True`, evita l'apertura di browser interattivi in caso di sfida 2FA/CAPTCHA.\n\nReturns:\n    PmsResourceTypesResponseSchema: Elenco tipologie PMS con sorgente (`'live'` o `'fallback'`).",
+        "operationId": "get_pms_resource_types_api_v1_pms_resource_types_get",
+        "parameters": [
+          {
+            "name": "live",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Live"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Unattended"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsResourceTypesResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pms/reservations/{reservation_id}/attachments": {
       "post": {
         "tags": [
@@ -4456,6 +4510,70 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Post Pms Reservation Attachments Api V1 Pms Reservations  Reservation Id  Attachments Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/payment-methods": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Get Pms Payment Methods",
+        "description": "Endpoint HTTP `GET /api/v1/pms/payment-methods` per recuperare le modalità di pagamento attive del PMS (`get_pms_payment_methods`).\n\nInterroga TeamSystem Hospitality via Layer 1 GraphQL (`PaymentActives`) con cache in memoria\n(TTL 15 minuti). Quando `layer1_only=True` (default per l'apertura rapida di `PmsInsertDialog`),\nopera esclusivamente via Layer 1 HTTP diretto con token in cache senza mai aprire Chromium.\n\nArgs:\n    force_refresh (bool): Se `True`, ignora la cache in memoria e forza l'interrogazione PMS.\n    unattended (bool): Se `True`, evita aperture browser interattive in caso di sfida 2FA/CAPTCHA.\n    layer1_only (bool): Se `True`, non avvia il browser se il token Layer 1 è assente o scaduto.\n\nReturns:\n    PmsPaymentMethodsResponseSchema: Elenco delle modalità attive PMS e sorgente (`'layer1'`, `'cache'`, `'fallback'`).\n\nRaises:\n    HTTPException: Con codice `409` se `layer1_only=False` e TeamSystem richiede verifica sicurezza interattiva.",
+        "operationId": "get_pms_payment_methods_api_v1_pms_payment_methods_get",
+        "parameters": [
+          {
+            "name": "force_refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force Refresh"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "layer1_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Layer1 Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsPaymentMethodsResponseSchema"
                 }
               }
             }
@@ -6239,7 +6357,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Create Pairing Code",
-        "description": "Genera da PaoloSoft Desktop un codice OTP monouso e l'URL QR per accoppiare uno smartphone sulla VLAN (`create_pairing_code`).\n\nArgs:\n    request (Request): Richiesta HTTP FastAPI autenticata.\n    body (Optional[PairingCodeCreateRequestSchema]): Parametri opzionali (`server_url`, `ttl_seconds`).\n\nReturns:\n    PairingCodeCreateResponseSchema: Codice formattato e URL QR `/checkin/pair?code=...`.",
+        "description": "Genera da PaoloSoft Desktop un codice OTP monouso e l'URL QR per accoppiare uno smartphone/iPad sulla VLAN (`create_pairing_code`).\n\nArgs:\n    request (Request): Richiesta HTTP FastAPI autenticata.\n    body (Optional[PairingCodeCreateRequestSchema]): Parametri opzionali (`server_url`, `ttl_seconds`, `device_label`).\n\nReturns:\n    PairingCodeCreateResponseSchema: Codice formattato e URL QR `/checkin/pair?code=...`.",
         "operationId": "create_pairing_code_api_v1_checkin_pair_code_post",
         "requestBody": {
           "content": {
@@ -6288,7 +6406,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Exchange Pairing Code",
-        "description": "Valida il codice QR monouso sullo smartphone e imposta il cookie `HttpOnly` firmato HMAC (`exchange_pairing_code`).\n\nArgs:\n    request (Request): Richiesta HTTP dallo smartphone.\n    body (PairingExchangeRequestSchema): Codice OTP monouso letto dal QR.\n\nReturns:\n    JSONResponse: Conferma pairing con header `Set-Cookie` (`HttpOnly; SameSite=Strict`).",
+        "description": "Valida il codice QR monouso sull'iPad/smartphone, registra il dispositivo e imposta il cookie `HttpOnly` v2 (`exchange_pairing_code`).\n\nArgs:\n    request (Request): Richiesta HTTP dallo smartphone o iPad.\n    body (PairingExchangeRequestSchema): Codice OTP monouso letto dal QR ed eventuale nome dispositivo.\n\nReturns:\n    JSONResponse: Conferma pairing con metadati dispositivo e header `Set-Cookie` (`HttpOnly; SameSite=Lax`).",
         "operationId": "exchange_pairing_code_api_v1_checkin_pair_post",
         "requestBody": {
           "content": {
@@ -6315,6 +6433,198 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/device/me": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Current Device Info",
+        "description": "Restituisce l'identità del dispositivo iPad/smartphone associato alla richiesta corrente (`get_current_device_info`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Metadati del dispositivo (`device_id`, `label`, `platform`, `is_desktop`).",
+        "operationId": "get_current_device_info_api_v1_checkin_device_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Current Device Info Api V1 Checkin Device Me Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/devices": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "List Paired Devices",
+        "description": "Elenca tutti gli iPad e smartphone associati al check-in arricchiti con l'eventuale camera attiva (`list_paired_devices`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    include_revoked (bool): Se `True`, include anche i dispositivi revocati.\n\nReturns:\n    dict[str, Any]: Lista dispositivi con eventuale `active_lease` corrente.",
+        "operationId": "list_paired_devices_api_v1_checkin_devices_get",
+        "parameters": [
+          {
+            "name": "include_revoked",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Revoked"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Paired Devices Api V1 Checkin Devices Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/devices/{device_id}": {
+      "patch": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Rename Paired Device",
+        "description": "Rinomina un iPad o smartphone associato nel registro persistente (`rename_paired_device`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    device_id (str): Identificativo `dev_...` del dispositivo.\n    body (DeviceRenameRequestSchema): Nuova etichetta leggibile.\n\nReturns:\n    dict[str, Any]: Record dispositivo aggiornato.",
+        "operationId": "rename_paired_device_api_v1_checkin_devices__device_id__patch",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRenameRequestSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Rename Paired Device Api V1 Checkin Devices  Device Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Revoke Paired Device",
+        "description": "Revoca immediatamente l'accesso di un singolo iPad/smartphone e rilascia i suoi lease attivi (`revoke_paired_device`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    device_id (str): Identificativo `dev_...` del dispositivo da disconnettere.\n\nReturns:\n    dict[str, Any]: Record revocato e numero di lease rilasciati.",
+        "operationId": "revoke_paired_device_api_v1_checkin_devices__device_id__delete",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Revoke Paired Device Api V1 Checkin Devices  Device Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/leases": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "List Active Room Leases",
+        "description": "Restituisce la mappa leggera dei lease attivi per il polling live degli iPad sulla lista arrivi (`list_active_room_leases`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Lease attivi indicizzati sia per `session_id` sia per `pms_reserved_resource_id`.",
+        "operationId": "list_active_room_leases_api_v1_checkin_leases_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Active Room Leases Api V1 Checkin Leases Get"
                 }
               }
             }
@@ -6352,7 +6662,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Get Checkin Ai Config",
-        "description": "Restituisce la configurazione AI/OCR Check-in e l'elenco modelli disponibili su Ollama (`get_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Configurazione corrente, modelli installati e preset consigliati.",
+        "description": "Restituisce la configurazione AI/OCR Check-in e l'elenco modelli disponibili su Ollama (`get_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n\nReturns:\n    dict[str, Any]: Configurazione corrente, modelli installati, variabili runtime e preset consigliati.",
         "operationId": "get_checkin_ai_config_api_v1_checkin_config_get",
         "responses": {
           "200": {
@@ -6374,7 +6684,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Update Checkin Ai Config",
-        "description": "Aggiorna a caldo modello VLM, timeout e impostazioni OCR in `config.json` senza riavviare il Server (`update_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinConfigUpdateSchema): Parametri opzionali da aggiornare.\n\nReturns:\n    dict[str, Any]: Configurazione aggiornata e stato verifica immediata del modello su Ollama.",
+        "description": "Aggiorna a caldo modello VLM, context window, `keep_alive`, Flash Attention e impostazioni OCR in `config.json` (`update_checkin_ai_config`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinConfigUpdateSchema): Parametri opzionali da aggiornare.\n\nReturns:\n    dict[str, Any]: Configurazione aggiornata, variabili `OLLAMA_*` e stato verifica immediata del modello.",
         "operationId": "update_checkin_ai_config_api_v1_checkin_config_put",
         "requestBody": {
           "content": {
@@ -6395,6 +6705,57 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Update Checkin Ai Config Api V1 Checkin Config Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/models/warmup": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Warmup Checkin Vlm Model",
+        "description": "Pre-carica subito il modello VLM in VRAM (e opzionalmente riavvia Ollama locale con Flash Attention / KV Cache) (`warmup_checkin_vlm_model`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (Optional[CheckinModelWarmupRequestSchema]): Opzioni opzionali di warmup/riavvio runtime.\n\nReturns:\n    dict[str, Any]: Esito del pre-caricamento con `model`, `num_ctx`, `keep_alive`, `load_ms` e stato runtime.",
+        "operationId": "warmup_checkin_vlm_model_api_v1_checkin_models_warmup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckinModelWarmupRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Warmup Checkin Vlm Model Api V1 Checkin Models Warmup Post"
                 }
               }
             }
@@ -6482,7 +6843,7 @@
           "Check-in Smartphone"
         ],
         "summary": "List Checkin Arrivals",
-        "description": "Restituisce le camere in arrivo per la data richiesta da TeamSystem arricchite con lo stato delle bozze locali (`list_checkin_arrivals`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    arrival_date (Optional[str]): Data arrivo `'YYYY-MM-DD'` (default oggi).\n    q (Optional[str]): Filtro opzionale su numero camera, nominativo ospite o codice prenotazione.\n\nReturns:\n    dict[str, Any]: Dizionario con `date`, `items` e `pms_warning` opzionale.",
+        "description": "Restituisce le camere in arrivo per la data richiesta da TeamSystem arricchite con lo stato delle bozze locali e dei lease iPad (`list_checkin_arrivals`).\n\nUtilizza una cache singleflight per-data (TTL 15s) così che più iPad contemporanei non\neseguano query PMS ridondanti, mantenendo sempre aggiornato lo stato locale Firebird e i lease.\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    arrival_date (Optional[str]): Data arrivo `'YYYY-MM-DD'` (default oggi).\n    q (Optional[str]): Filtro opzionale su numero camera, nominativo ospite o codice prenotazione.\n    force (bool): Se `True`, forza il refresh da TeamSystem bypassando la cache di 15s.\n\nReturns:\n    dict[str, Any]: Dizionario con `date`, `items` e `pms_warning` opzionale.",
         "operationId": "list_checkin_arrivals_api_v1_checkin_arrivals_get",
         "parameters": [
           {
@@ -6515,6 +6876,16 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force"
             }
           }
         ],
@@ -6697,7 +7068,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Open Or Create Session",
-        "description": "Apre o recupera la sessione check-in per la camera selezionata pre-creando gli slot `Ospite 1..N` (`open_or_create_session`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinSessionCreateRequestSchema): Metadati camera e prenotazione PMS.\n\nReturns:\n    dict[str, Any]: Sessione completa con `guests` e `guarantee_media`.",
+        "description": "Apre o recupera la sessione check-in per la camera selezionata pre-creando gli slot `Ospite 1..N` (`open_or_create_session`).\n\nSe la richiesta proviene da un iPad/smartphone (`device_id` presente), acquisisce automaticamente\nil soft-lock sulla camera (o solleva `409 PS-CHK-009` se un altro iPad la sta già usando e\n`force_takeover=False`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (CheckinSessionCreateRequestSchema): Metadati camera e prenotazione PMS.\n\nReturns:\n    dict[str, Any]: Sessione completa con `guests`, `guarantee_media` e `active_lease`.",
         "operationId": "open_or_create_session_api_v1_checkin_sessions_post",
         "requestBody": {
           "required": true,
@@ -6739,7 +7110,7 @@
           "Check-in Smartphone"
         ],
         "summary": "List Sessions",
-        "description": "Elenca le sessioni check-in per la Coda Desktop (`PaoloSoft_Client`) e la gestione pulizia foto (`list_sessions`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    status (Optional[str]): Filtro opzionale stato (`DRAFT`, `QUEUED_FOR_PC`, `SYNCED_TO_PMS`, `ERROR`).\n    arrival_date (Optional[str]): Filtro opzionale data arrivo.\n    only_with_media (bool): Se `True`, include solo sessioni con foto ancora su disco.\n    limit (int): Numero massimo risultati.\n\nReturns:\n    dict[str, Any]: Lista delle sessioni trovate.",
+        "description": "Elenca le sessioni check-in per la Coda Desktop (`PaoloSoft_Client`) e la gestione pulizia foto (`list_sessions`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    status (Optional[str]): Filtro opzionale stato (`DRAFT`, `QUEUED_FOR_PC`, `SYNCED_TO_PMS`, `ERROR`).\n    arrival_date (Optional[str]): Filtro opzionale data arrivo.\n    only_with_media (bool): Se `True`, include solo sessioni con foto ancora su disco.\n    limit (int): Numero massimo risultati.\n\nReturns:\n    dict[str, Any]: Lista delle sessioni trovate arricchite con `active_lease`.",
         "operationId": "list_sessions_api_v1_checkin_sessions_get",
         "parameters": [
           {
@@ -6829,7 +7200,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Get Session Detail",
-        "description": "Restituisce lo stato aggiornato in tempo reale di una sessione (slot OCR, dati estratti, media garanzia) (`get_session_detail`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Dettaglio completo della sessione.",
+        "description": "Restituisce lo stato aggiornato in tempo reale di una sessione (slot OCR, dati estratti, media garanzia) (`get_session_detail`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Dettaglio completo della sessione con `active_lease`.",
         "operationId": "get_session_detail_api_v1_checkin_sessions__session_id__get",
         "parameters": [
           {
@@ -6851,6 +7222,200 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Get Session Detail Api V1 Checkin Sessions  Session Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Delete Session",
+        "description": "Elimina definitivamente una sessione check-in dal Server insieme a tutti gli ospiti e le foto (`delete_session`).\n\nConsente all'operatore di ripulire la coda o ricominciare daccapo l'acquisizione di una camera.\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID della sessione da eliminare.\n\nReturns:\n    dict[str, Any]: Riepilogo eliminazione (`session_id`, `deleted`, `deleted_files`, `freed_bytes`).",
+        "operationId": "delete_session_api_v1_checkin_sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Session Api V1 Checkin Sessions  Session Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/lease/heartbeat": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Heartbeat Session Lease",
+        "description": "Rinnova il lease attivo di una sessione camera (es. in `RECEPTION` o `GUEST_SIGNING`) (`heartbeat_session_lease`).\n\nArgs:\n    request (Request): Richiesta HTTP dall'iPad detentore del lease.\n    session_id (str): UUID della sessione check-in.\n    body (Optional[LeaseHeartbeatRequestSchema]): Modalità opzionale da aggiornare (`'RECEPTION'` o `'GUEST_SIGNING'`).\n\nReturns:\n    dict[str, Any]: Stato aggiornato del lease.",
+        "operationId": "heartbeat_session_lease_api_v1_checkin_sessions__session_id__lease_heartbeat_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LeaseHeartbeatRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Heartbeat Session Lease Api V1 Checkin Sessions  Session Id  Lease Heartbeat Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/lease/release": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Release Session Lease",
+        "description": "Rilascia il soft-lock della sessione camera detenuto dal dispositivo chiamante (`release_session_lease`).\n\nCompatibile anche con `navigator.sendBeacon()` alla chiusura o al ritorno alla lista arrivi.\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID della sessione check-in.\n\nReturns:\n    dict[str, Any]: Conferma con flag `released`.",
+        "operationId": "release_session_lease_api_v1_checkin_sessions__session_id__lease_release_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Release Session Lease Api V1 Checkin Sessions  Session Id  Lease Release Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/purge": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Purge Sessions",
+        "description": "Elimina manualmente in blocco una o più sessioni check-in (e relative foto) dal Server (`purge_sessions`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (SessionPurgeRequestSchema): Criteri di selezione (`session_ids`, `only_synced` o `delete_all`).\n\nReturns:\n    dict[str, Any]: Conteggio sessioni e file eliminati e byte liberati.",
+        "operationId": "purge_sessions_api_v1_checkin_sessions_purge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionPurgeRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Purge Sessions Api V1 Checkin Sessions Purge Post"
                 }
               }
             }
@@ -7029,6 +7594,70 @@
         }
       }
     },
+    "/api/v1/checkin/sessions/{session_id}/guests/{slot_index}/live-probe": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Live Probe Guest Frame",
+        "description": "Analizza rapidamente un fotogramma live dallo Scanner Continuo senza scriverlo su disco (`live_probe_guest_frame`).\n\nProtegge il server da accodamenti con un semaforo non bloccante: se un probe è già in corso\nrestituisce immediatamente `busy=True, ready=False`.\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    slot_index (int): Indice 1-based dello slot ospite.\n    body (LiveProbeRequestSchema): Fotogramma JPEG Base64, lato atteso e firma anti-duplicato.\n\nReturns:\n    dict[str, Any]: Stato prontezza live, campi rilevati, hint e qualità immagine.",
+        "operationId": "live_probe_guest_frame_api_v1_checkin_sessions__session_id__guests__slot_index__live_probe_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "slot_index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Slot Index"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveProbeRequestSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Live Probe Guest Frame Api V1 Checkin Sessions  Session Id  Guests  Slot Index  Live Probe Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/checkin/sessions/{session_id}/guests/{slot_index}/scan": {
       "post": {
         "tags": [
@@ -7162,7 +7791,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Upload Guarantee Photos",
-        "description": "Archivia le foto fronte e/o retro della garanzia Carta di Credito (Fase 1, canale separato senza OCR) (`upload_guarantee_photos`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (GuaranteeUploadRequestSchema): Foto fronte e/o retro in Base64.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata con anteprime garanzia.",
+        "description": "Archivia le foto fronte e/o retro della garanzia Carta di Credito ed esegue l'OCR carta in RAM (`upload_guarantee_photos`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (GuaranteeUploadRequestSchema): Foto fronte e/o retro in Base64 e flag OCR carta.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata e riepilogo/dati carta in RAM effimera.",
         "operationId": "upload_guarantee_photos_api_v1_checkin_sessions__session_id__guarantee_post",
         "parameters": [
           {
@@ -7195,6 +7824,263 @@
                   "additionalProperties": true,
                   "title": "Response Upload Guarantee Photos Api V1 Checkin Sessions  Session Id  Guarantee Post"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/guarantee/ocr": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Retry Guarantee Card Ocr",
+        "description": "Riesegue l'OCR sulla carta di credito (`classic` o `ai`) usando le foto garanzia già salvate (`retry_guarantee_card_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (Optional[CreditCardOcrRequestSchema]): Motore OCR richiesto (`'classic'` o `'ai'`).\n\nReturns:\n    dict[str, Any]: Sessione aggiornata e dati carta estratti in RAM.",
+        "operationId": "retry_guarantee_card_ocr_api_v1_checkin_sessions__session_id__guarantee_ocr_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreditCardOcrRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Retry Guarantee Card Ocr Api V1 Checkin Sessions  Session Id  Guarantee Ocr Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/guarantee/meta": {
+      "patch": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Update Guarantee Metadata",
+        "description": "Aggiorna impostazioni pre-firma (Auto, Camere, Firmatario, Lingua, Deposito) e/o corregge i dati carta in RAM (`update_guarantee_metadata`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (GuaranteeMetaUpdateSchema): Campi metadati non-PCI e/o campi carta effimeri.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata e dati carta correnti in RAM.",
+        "operationId": "update_guarantee_metadata_api_v1_checkin_sessions__session_id__guarantee_meta_patch",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuaranteeMetaUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Guarantee Metadata Api V1 Checkin Sessions  Session Id  Guarantee Meta Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/auth-form/prefill": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Auth Form Prefill",
+        "description": "Restituisce tutti i campi precompilati per il Modulo Autorizzazione iPad (`get_auth_form_prefill`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Payload completo di precompilazione (`fields`, `prefilled_keys`, `language`, ecc.).",
+        "operationId": "get_auth_form_prefill_api_v1_checkin_sessions__session_id__auth_form_prefill_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Auth Form Prefill Api V1 Checkin Sessions  Session Id  Auth Form Prefill Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/sessions/{session_id}/auth-form/sign": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Sign Auth Form",
+        "description": "Valida telefono e firme dell'ospite, renderizza il Modulo Autorizzazione in JPEG e lo archivia sul server (`sign_auth_form`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (AuthFormSignRequestSchema): Lingua, camere, auto, campi testuali e tracce PNG Apple Pencil.\n\nReturns:\n    dict[str, Any]: Conferma con `media_id`, `media_url` e `session` aggiornata.",
+        "operationId": "sign_auth_form_api_v1_checkin_sessions__session_id__auth_form_sign_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthFormSignRequestSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Sign Auth Form Api V1 Checkin Sessions  Session Id  Auth Form Sign Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/checkin/auth-form/render-standalone": {
+      "post": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Render Standalone Auth Form",
+        "description": "Renderizza in JPEG un Modulo Libero compilato fuori prenotazione senza salvare su DB (`render_standalone_auth_form`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    body (StandaloneAuthFormRenderRequestSchema): Campi testuali e tracce PNG Apple Pencil.\n\nReturns:\n    Response: Immagine `image/jpeg` pronta per il download sull'iPad.",
+        "operationId": "render_standalone_auth_form_api_v1_checkin_auth_form_render_standalone_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandaloneAuthFormRenderRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -7449,6 +8335,75 @@
   },
   "components": {
     "schemas": {
+      "AuthFormSignRequestSchema": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "it",
+              "en",
+              "fr",
+              "es",
+              "de",
+              "ru",
+              "ar"
+            ],
+            "title": "Language",
+            "default": "it"
+          },
+          "selected_rooms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selected Rooms"
+          },
+          "car_option": {
+            "type": "string",
+            "title": "Car Option",
+            "default": ""
+          },
+          "guarantee_mode": {
+            "type": "string",
+            "enum": [
+              "CREDIT_CARD",
+              "CASH_DEPOSIT",
+              "NONE"
+            ],
+            "title": "Guarantee Mode",
+            "default": "CREDIT_CARD"
+          },
+          "deposit_amount": {
+            "type": "string",
+            "title": "Deposit Amount",
+            "default": ""
+          },
+          "signer_slot_index": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Signer Slot Index",
+            "default": 1
+          },
+          "text_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Text Fields"
+          },
+          "handwriting_images": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Handwriting Images"
+          }
+        },
+        "type": "object",
+        "title": "AuthFormSignRequestSchema",
+        "description": "Payload di conferma firma del Modulo Autorizzazione inviato dall'iPad (`AuthFormSignRequestSchema`).\n\nAttributes:\n    language (Literal['it', 'en', 'fr', 'es', 'de', 'ru', 'ar']): Lingua visualizzata al momento della firma.\n    selected_rooms (list[str]): Camere coperte dal modulo.\n    car_option (str): Opzione auto scelta.\n    guarantee_mode (Literal['CREDIT_CARD', 'CASH_DEPOSIT', 'NONE']): Modalità garanzia.\n    deposit_amount (str): Importo deposito contanti opzionale.\n    signer_slot_index (int): Indice 1-based dello slot firmatario.\n    text_fields (dict[str, str]): Campi testuali stampati sul modulo.\n    handwriting_images (dict[str, str]): Tracce PNG Base64 scritte con Apple Pencil (`sign_1`, `sign_2`, `phone`, ...)."
+      },
       "AvailabilityScrapeRequestSchema": {
         "properties": {
           "check_in": {
@@ -8856,6 +9811,135 @@
             ],
             "title": "Timeout Seconds"
           },
+          "num_ctx": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 1024.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Ctx"
+          },
+          "vlm_model_num_ctx": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlm Model Num Ctx"
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "ollama_flash_attention": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Flash Attention"
+          },
+          "ollama_kv_cache_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "f16",
+                  "q8_0",
+                  "q4_0"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Kv Cache Type"
+          },
+          "ollama_num_parallel": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Num Parallel"
+          },
+          "ollama_max_loaded_models": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Max Loaded Models"
+          },
+          "warmup_on_startup": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup On Startup"
+          },
+          "ollama_autostart_on_startup": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Autostart On Startup"
+          },
+          "vlm_max_image_dimension": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2400.0,
+                "minimum": 512.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlm Max Image Dimension"
+          },
           "ocr_enabled": {
             "anyOf": [
               {
@@ -8877,11 +9961,22 @@
               }
             ],
             "title": "Ollama Base Url"
+          },
+          "allow_mobile_direct_pms_submit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Mobile Direct Pms Submit"
           }
         },
         "type": "object",
         "title": "CheckinConfigUpdateSchema",
-        "description": "Richiesta di aggiornamento configurazione AI/OCR Check-in a caldo senza riavvio server (`CheckinConfigUpdateSchema`).\n\nAttributes:\n    vlm_model (Optional[str]): Tag modello VLM Ollama da attivare (es. `'qwen2.5vl:3b'` o `'qwen2.5vl:7b'`).\n    timeout_seconds (Optional[float]): Timeout massimo in secondi per inferenza Ollama (`5..300`).\n    ocr_enabled (Optional[bool]): Abilitazione/disabilitazione pipeline OCR automatica.\n    ollama_base_url (Optional[str]): Eventuale URL base HTTP di Ollama."
+        "description": "Richiesta di aggiornamento configurazione AI/OCR Check-in a caldo senza riavvio server (`CheckinConfigUpdateSchema`).\n\nAttributes:\n    vlm_model (Optional[str]): Tag modello VLM Ollama da attivare (es. `'qwen2.5vl:3b'` o `'qwen2.5vl:7b'`).\n    timeout_seconds (Optional[float]): Timeout massimo in secondi per inferenza Ollama (`5..300`).\n    num_ctx (Optional[int]): Context window (`num_ctx`) da associare al modello scelto (`1024..65536`).\n    vlm_model_num_ctx (Optional[dict[str, int]]): Mappa opzionale `{modello: num_ctx}` per i preset per-modello.\n    keep_alive (Optional[Union[int, str]]): Permanenza modello in VRAM (`-1` sempre caricato, `0` scarica subito, o durata es. `'30m'`).\n    ollama_flash_attention (Optional[bool]): Abilita `OLLAMA_FLASH_ATTENTION=1` per accelerare il prefill e abilitare KV cache quantizzata.\n    ollama_kv_cache_type (Optional[Literal['f16', 'q8_0', 'q4_0']]): Tipo quantizzazione KV cache Ollama.\n    ollama_num_parallel (Optional[int]): Slot paralleli Ollama (`1..4`, consigliato `1` per GPU 8 GB).\n    ollama_max_loaded_models (Optional[int]): Massimo modelli simultanei in VRAM (`1..4`).\n    warmup_on_startup (Optional[bool]): Pre-carica automaticamente il modello in VRAM all'avvio del Server.\n    ollama_autostart_on_startup (Optional[bool]): Avvia automaticamente `ollama serve` locale allo startup del Server se spento.\n    vlm_max_image_dimension (Optional[int]): Lato lungo max in pixel della copia inviata al VLM (`512..2400`) per ridurre i token di prefill.\n    ocr_enabled (Optional[bool]): Abilitazione/disabilitazione pipeline OCR automatica.\n    ollama_base_url (Optional[str]): Eventuale URL base HTTP di Ollama.\n    allow_mobile_direct_pms_submit (Optional[bool]): Abilita/disabilita l'invio diretto a TeamSystem da iPad/smartphone."
       },
       "CheckinModelPullRequestSchema": {
         "properties": {
@@ -8902,6 +9997,61 @@
         ],
         "title": "CheckinModelPullRequestSchema",
         "description": "Richiesta di download di un modello VLM su Ollama locale (`CheckinModelPullRequestSchema`).\n\nAttributes:\n    model (str): Tag modello Ollama da scaricare (es. `'qwen2.5vl:3b'`).\n    set_active (bool): Se `True` (default), imposta il modello come attivo al termine del download."
+      },
+      "CheckinModelWarmupRequestSchema": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "num_ctx": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 1024.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Ctx"
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "restart_ollama": {
+            "type": "boolean",
+            "title": "Restart Ollama",
+            "default": false
+          },
+          "apply_runtime_env": {
+            "type": "boolean",
+            "title": "Apply Runtime Env",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "CheckinModelWarmupRequestSchema",
+        "description": "Richiesta di pre-caricamento immediato del modello VLM in VRAM e/o riavvio runtime Ollama locale (`CheckinModelWarmupRequestSchema`).\n\nAttributes:\n    model (Optional[str]): Tag modello Ollama opzionale (default: modello attivo in configurazione).\n    num_ctx (Optional[int]): Context window opzionale da allocare (`1024..65536`).\n    keep_alive (Optional[Union[int, str]]): Parametro `keep_alive` opzionale (default: valore configurato, es. `-1`).\n    restart_ollama (bool): Se `True` (e Ollama è locale), riavvia `ollama serve` con `OLLAMA_FLASH_ATTENTION`/`OLLAMA_KV_CACHE_TYPE` aggiornati prima del warmup.\n    apply_runtime_env (bool): Se `True`, persiste le variabili `OLLAMA_*` nel profilo utente Windows."
       },
       "CheckinSessionCreateRequestSchema": {
         "properties": {
@@ -8975,6 +10125,11 @@
             },
             "type": "array",
             "title": "Existing Pms Guest Ids"
+          },
+          "force_takeover": {
+            "type": "boolean",
+            "title": "Force Takeover",
+            "default": false
           }
         },
         "type": "object",
@@ -8982,7 +10137,7 @@
           "pms_reserved_resource_id"
         ],
         "title": "CheckinSessionCreateRequestSchema",
-        "description": "Richiesta di apertura o recupero di una sessione check-in per un alloggio PMS (`CheckinSessionCreateRequestSchema`).\n\nAttributes:\n    pms_reserved_resource_id (str): ID univoco alloggio (`ReservedResource.id`).\n    pms_reservation_id (str): ID prenotazione (`Reservation.id`).\n    pms_reservation_code (str): Codice leggibile prenotazione.\n    room_number (str): Numero camera o `'Non assegnata'`.\n    room_type_label (str): Tipologia camera leggibile.\n    arrival_date (str): Data di arrivo ISO `'YYYY-MM-DD'`.\n    departure_date (str): Data di partenza ISO `'YYYY-MM-DD'`.\n    main_guest_name (str): Nominativo prenotante principale.\n    expected_adults (int): Adulti attesi nella camera.\n    expected_children (int): Bambini attesi nella camera.\n    is_group_reservation (bool): Indica se prenotazione di gruppo.\n    existing_pms_guest_ids (list[Optional[str]]): Eventuali ID ospiti già presenti su TeamSystem."
+        "description": "Richiesta di apertura o recupero di una sessione check-in per un alloggio PMS (`CheckinSessionCreateRequestSchema`).\n\nAttributes:\n    pms_reserved_resource_id (str): ID univoco alloggio (`ReservedResource.id`).\n    pms_reservation_id (str): ID prenotazione (`Reservation.id`).\n    pms_reservation_code (str): Codice leggibile prenotazione.\n    room_number (str): Numero camera o `'Non assegnata'`.\n    room_type_label (str): Tipologia camera leggibile.\n    arrival_date (str): Data di arrivo ISO `'YYYY-MM-DD'`.\n    departure_date (str): Data di partenza ISO `'YYYY-MM-DD'`.\n    main_guest_name (str): Nominativo prenotante principale.\n    expected_adults (int): Adulti attesi nella camera.\n    expected_children (int): Bambini attesi nella camera.\n    is_group_reservation (bool): Indica se prenotazione di gruppo.\n    existing_pms_guest_ids (list[Optional[str]]): Eventuali ID ospiti già presenti su TeamSystem.\n    force_takeover (bool): Se `True`, forza la presa in carico se la camera è aperta su un altro iPad."
       },
       "CreatePaymentLinkRequestSchema": {
         "properties": {
@@ -9070,6 +10225,22 @@
         "title": "CreatePaymentLinkRequestSchema",
         "description": "Schema Pydantic `CreatePaymentLinkRequestSchema` per la validazione e serializzazione di creazione pagamento link richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    amount (float): Importo monetario espresso in Euro.\n    reference_text (str): Stringa o testo per riferimento testo (`reference_text`).\n    expires_at (Optional[datetime]): Data o timestamp di riferimento per scadenza at (`expires_at`).\n    quote_ref (str): Parametro relativo a preventivo riferimento (`quote_ref`).\n    guest_name (str): Stringa o testo per ospite nome (`guest_name`).\n    customer_email (Optional[str]): Parametro relativo a cliente email (`customer_email`).\n    customer_phone (Optional[str]): Parametro relativo a cliente telefono (`customer_phone`).\n    headless (bool): Se `True`, esegue il browser Chromium in modalità invisibile (headless).\n    operation_id (Optional[str]): Identificativo univoco relativo a operazione (`operation_id`)."
       },
+      "CreditCardOcrRequestSchema": {
+        "properties": {
+          "ocr_mode": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "ai"
+            ],
+            "title": "Ocr Mode",
+            "default": "classic"
+          }
+        },
+        "type": "object",
+        "title": "CreditCardOcrRequestSchema",
+        "description": "Richiesta di riesecuzione OCR sulla carta di credito salvata (`CreditCardOcrRequestSchema`).\n\nAttributes:\n    ocr_mode (Literal['classic', 'ai']): Motore OCR richiesto (`'classic'` o `'ai'`)."
+      },
       "DbBackupJobRequest": {
         "properties": {
           "output_dir": {
@@ -9130,6 +10301,22 @@
         "type": "object",
         "title": "DbBackupJobRequest",
         "description": "Schema Pydantic `DbBackupJobRequest` per la validazione e serializzazione di database backup job schedulato richiesta (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    output_dir (Optional[str]): Directory di output in cui salvare gli artefatti o gli script generati.\n    retention_days (int): Parametro relativo a retention giorni (`retention_days`).\n    delivery_channel (Optional[str]): Canale di recapito selezionato per l'invio del report.\n    recipients (Optional[str]): Lista o stringa di destinatari (indirizzi email o numeri telefonici).\n    whatsapp_recipients (Optional[str]): Elenco dei numeri di telefono destinatari per l'invio tramite WhatsApp.\n    trigger_source (str): Origine che ha innescato l'esecuzione del job (es. `'scheduler'`, `'manual_ui'`, `'cli'`)."
+      },
+      "DeviceRenameRequestSchema": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "DeviceRenameRequestSchema",
+        "description": "Richiesta di rinomina di un dispositivo iPad/smartphone associato (`DeviceRenameRequestSchema`).\n\nAttributes:\n    label (str): Nuova etichetta leggibile (1-64 caratteri)."
       },
       "EmailConfigReadSchema": {
         "properties": {
@@ -9517,6 +10704,147 @@
         "title": "EmailTestConnectionRequestSchema",
         "description": "Schema Pydantic `EmailTestConnectionRequestSchema` per la validazione e serializzazione di email test connessione richiesta schema (del servizio Email SMTP/IMAP e firme operatore).\n\nAttributes:\n    mode (str): Modalità operativa selezionata (es. Individuale, Gruppo, Meeting).\n    config (Optional[EmailConfigWriteSchema]): Oggetto di configurazione del servizio (Email, PMS, Teya o App)."
       },
+      "GuaranteeMetaUpdateSchema": {
+        "properties": {
+          "guarantee_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CREDIT_CARD",
+                  "CASH_DEPOSIT",
+                  "NONE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guarantee Mode"
+          },
+          "deposit_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit Amount"
+          },
+          "car_option": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Car Option"
+          },
+          "selected_rooms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Rooms"
+          },
+          "signer_slot_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signer Slot Index"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "it",
+                  "en",
+                  "fr",
+                  "es",
+                  "de",
+                  "ru",
+                  "ar"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "cc_num": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cc Num"
+          },
+          "cc_cvv": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cc Cvv"
+          },
+          "cc_holder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cc Holder"
+          },
+          "cc_exp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cc Exp"
+          },
+          "clear_card_data": {
+            "type": "boolean",
+            "title": "Clear Card Data",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "GuaranteeMetaUpdateSchema",
+        "description": "Aggiornamento delle impostazioni pre-firma e/o correzione manuale campi carta in RAM (`GuaranteeMetaUpdateSchema`).\n\nAttributes:\n    guarantee_mode (Optional[Literal['CREDIT_CARD', 'CASH_DEPOSIT', 'NONE']]): Modalità garanzia attiva.\n    deposit_amount (Optional[str]): Importo deposito contanti (€) se `CASH_DEPOSIT`.\n    car_option (Optional[str]): Opzione auto selezionata (es. `'1 Auto'`).\n    selected_rooms (Optional[list[str]]): Camere coperte dal modulo.\n    signer_slot_index (Optional[int]): Indice 1-based dell'ospite firmatario.\n    language (Optional[Literal['it', 'en', 'fr', 'es', 'de', 'ru', 'ar']]): Lingua selezionata del modulo.\n    cc_num (Optional[str]): Numero carta corretto manualmente (salvato solo in RAM effimera).\n    cc_cvv (Optional[str]): CVV corretto manualmente (salvato solo in RAM effimera).\n    cc_holder (Optional[str]): Intestatario corretto manualmente (salvato solo in RAM effimera).\n    cc_exp (Optional[str]): Scadenza corretta manualmente (salvata solo in RAM effimera).\n    clear_card_data (bool): Se `True`, svuota i dati carta dalla cache RAM effimera."
+      },
       "GuaranteeUploadRequestSchema": {
         "properties": {
           "front_image_b64": {
@@ -9540,11 +10868,25 @@
               }
             ],
             "title": "Back Image B64"
+          },
+          "run_ocr": {
+            "type": "boolean",
+            "title": "Run Ocr",
+            "default": true
+          },
+          "ocr_mode": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "ai"
+            ],
+            "title": "Ocr Mode",
+            "default": "classic"
           }
         },
         "type": "object",
         "title": "GuaranteeUploadRequestSchema",
-        "description": "Payload JSON con foto Base64 fronte e/o retro della garanzia Carta di Credito (Fase 1) (`GuaranteeUploadRequestSchema`).\n\nAttributes:\n    front_image_b64 (Optional[str]): Foto fronte carta di credito in Base64.\n    back_image_b64 (Optional[str]): Foto retro carta di credito in Base64."
+        "description": "Payload JSON con foto Base64 fronte e/o retro della garanzia Carta di Credito (`GuaranteeUploadRequestSchema`).\n\nAttributes:\n    front_image_b64 (Optional[str]): Foto fronte carta di credito in Base64.\n    back_image_b64 (Optional[str]): Foto retro carta di credito in Base64.\n    run_ocr (bool): Se `True` (default), esegue l'OCR locale sulla carta per precompilare il modulo.\n    ocr_mode (Literal['classic', 'ai']): Motore OCR da utilizzare (`'classic'` o `'ai'`)."
       },
       "GuestPatchRequestSchema": {
         "properties": {
@@ -9581,11 +10923,38 @@
               }
             ],
             "title": "Is Minor Without Document"
+          },
+          "without_document": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Document"
+          },
+          "without_document_member_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Document Member Type"
+          },
+          "copy_from_guarantor": {
+            "type": "boolean",
+            "title": "Copy From Guarantor",
+            "default": false
           }
         },
         "type": "object",
         "title": "GuestPatchRequestSchema",
-        "description": "Payload di modifica manuale campi anagrafici o toggle minore senza documento (`GuestPatchRequestSchema`).\n\nAttributes:\n    data (Optional[dict[str, Any]]): Campi anagrafici modificati dall'operatore.\n    guest_type (Optional[str]): Tipo ospite esplicito (`SINGLE_GUEST`, `HEAD_OF_FAMILY`, `FAMILY`, `GROUP_HEAD`, `GROUP_MEMBER`).\n    is_minor_without_document (Optional[bool]): Se valorizzato, attiva/disattiva lo switch rapido `Membro famiglia`."
+        "description": "Payload di modifica manuale campi anagrafici, switch senza documento o copia da Ospite 1 (`GuestPatchRequestSchema`).\n\nAttributes:\n    data (Optional[dict[str, Any]]): Campi anagrafici modificati dall'operatore.\n    guest_type (Optional[str]): Tipo ospite esplicito (`SINGLE_GUEST`, `HEAD_OF_FAMILY`, `FAMILY`, `GROUP_HEAD`, `GROUP_MEMBER`).\n    is_minor_without_document (Optional[bool]): Alias retrocompatibile di `without_document` per `FAMILY`.\n    without_document (Optional[bool]): Se valorizzato, attiva/disattiva lo switch rapido senza documento (`FAMILY` o `GROUP_MEMBER`).\n    without_document_member_type (Optional[str]): `'FAMILY'` oppure `'GROUP_MEMBER'` (solo gruppi).\n    copy_from_guarantor (bool): Se `True`, copia Cognome/Cittadinanza/Residenza dal garante (`Ospite 1`)."
       },
       "GuestPayloadSchema": {
         "properties": {
@@ -9633,8 +11002,14 @@
       "GuestScanRequestSchema": {
         "properties": {
           "front_image_b64": {
-            "type": "string",
-            "minLength": 16,
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Front Image B64"
           },
           "back_image_b64": {
@@ -9670,11 +11045,8 @@
           }
         },
         "type": "object",
-        "required": [
-          "front_image_b64"
-        ],
         "title": "GuestScanRequestSchema",
-        "description": "Payload JSON con foto Base64 fronte (e opzionale retro) di un documento ospite (`GuestScanRequestSchema`).\n\nAttributes:\n    front_image_b64 (str): Immagine fronte in Base64 (accetta eventuale prefisso `data:image/...;base64,`).\n    back_image_b64 (Optional[str]): Immagine retro opzionale in Base64.\n    hint_document_type (Optional[str]): Suggerimento opzionale sul tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`).\n    ocr_mode (Literal['classic', 'ai']): Modalità OCR richiesta (`'classic'` di default senza LLM, oppure `'ai'` on-demand)."
+        "description": "Payload JSON con foto Base64 fronte e/o retro di un documento ospite (`GuestScanRequestSchema`).\n\nAttributes:\n    front_image_b64 (Optional[str]): Immagine fronte in Base64 (obbligatoria al primo invio; opzionale se il fronte è già salvato sul server e si sta caricando il retro).\n    back_image_b64 (Optional[str]): Immagine retro opzionale in Base64.\n    hint_document_type (Optional[str]): Suggerimento opzionale sul tipo documento (`'IDELE'`, `'PASOR'`, `'PATEN'`, `'IDENT'`).\n    ocr_mode (Literal['classic', 'ai']): Modalità OCR richiesta (`'classic'` di default senza LLM, oppure `'ai'` on-demand)."
       },
       "HTTPValidationError": {
         "properties": {
@@ -10415,6 +11787,74 @@
         "title": "LanguagePayloadSchema",
         "description": "Schema Pydantic `LanguagePayloadSchema` per creare o aggiornare una lingua supportata (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    code (str): Codice ISO maiuscolo a 2-5 caratteri (es. `'IT'`, `'EN'`).\n    name (str): Nome leggibile della lingua.\n    sort_order (int): Ordine di visualizzazione in UI.\n    is_default (bool): Indica se la lingua è predefinita.\n    previous_code (Optional[str]): Eventuale codice precedente in caso di rinomina della lingua."
       },
+      "LeaseHeartbeatRequestSchema": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "RECEPTION",
+                  "GUEST_SIGNING"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "title": "LeaseHeartbeatRequestSchema",
+        "description": "Richiesta di rinnovo lease camera da parte di un iPad/smartphone (`LeaseHeartbeatRequestSchema`).\n\nAttributes:\n    mode (Optional[Literal['RECEPTION', 'GUEST_SIGNING']]): Eventuale cambio modalità operativa del lease."
+      },
+      "LiveProbeRequestSchema": {
+        "properties": {
+          "frame_image_b64": {
+            "type": "string",
+            "minLength": 32,
+            "title": "Frame Image B64"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back"
+            ],
+            "title": "Side",
+            "default": "front"
+          },
+          "previous_doc_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Doc Signature"
+          },
+          "hint_document_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Document Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "frame_image_b64"
+        ],
+        "title": "LiveProbeRequestSchema",
+        "description": "Richiesta di analisi rapida live su un fotogramma dello Scanner Continuo (`LiveProbeRequestSchema`).\n\nAttributes:\n    frame_image_b64 (str): Fotogramma corrente codificato in Base64 (`data:image/jpeg;base64,...` o raw).\n    side (Literal['front', 'back']): Lato atteso (`'front'` oppure `'back'`).\n    previous_doc_signature (Optional[str]): Firma dell'ultimo documento acquisito per prevenzione duplicati.\n    hint_document_type (Optional[str]): Eventuale tipo documento suggerito."
+      },
       "LockActionRequestSchema": {
         "properties": {
           "session_id": {
@@ -11003,11 +12443,23 @@
             "minimum": 30.0,
             "title": "Ttl Seconds",
             "default": 300
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
           }
         },
         "type": "object",
         "title": "PairingCodeCreateRequestSchema",
-        "description": "Richiesta di generazione codice QR di pairing dallo schermo Desktop (`PairingCodeCreateRequestSchema`).\n\nAttributes:\n    server_url (Optional[str]): URL base esplicito del Server (se omesso rileva automaticamente IPv4 VLAN + porta).\n    ttl_seconds (int): Validità del codice monouso in secondi (default `300`)."
+        "description": "Richiesta di generazione codice QR di pairing dallo schermo Desktop (`PairingCodeCreateRequestSchema`).\n\nAttributes:\n    server_url (Optional[str]): URL base esplicito del Server (se omesso rileva automaticamente IPv4 VLAN + porta).\n    ttl_seconds (int): Validità del codice monouso in secondi (default `300`).\n    device_label (Optional[str]): Nome suggerito opzionale per l'iPad/dispositivo (es. `'iPad Bancone 1'`)."
       },
       "PairingCodeCreateResponseSchema": {
         "properties": {
@@ -11026,6 +12478,17 @@
           "ttl_seconds": {
             "type": "integer",
             "title": "Ttl Seconds"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
           }
         },
         "type": "object",
@@ -11036,7 +12499,7 @@
           "ttl_seconds"
         ],
         "title": "PairingCodeCreateResponseSchema",
-        "description": "Risposta contenente il codice monouso e l'URL completo da codificare nel QR Code (`PairingCodeCreateResponseSchema`).\n\nAttributes:\n    code (str): Codice alfanumerico formattato (es. `'AB3D-7K9P'`).\n    pairing_url (str): URL completo `/checkin/pair?code=...`.\n    checkin_url (str): URL diretto della PWA `/checkin`.\n    ttl_seconds (int): Durata residua in secondi."
+        "description": "Risposta contenente il codice monouso e l'URL completo da codificare nel QR Code (`PairingCodeCreateResponseSchema`).\n\nAttributes:\n    code (str): Codice alfanumerico formattato (es. `'AB3D-7K9P'`).\n    pairing_url (str): URL completo `/checkin/pair?code=...`.\n    checkin_url (str): URL diretto della PWA `/checkin`.\n    ttl_seconds (int): Durata residua in secondi.\n    device_label (Optional[str]): Nome suggerito associato al ticket QR."
       },
       "PairingExchangeRequestSchema": {
         "properties": {
@@ -11044,6 +12507,18 @@
             "type": "string",
             "minLength": 6,
             "title": "Code"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
           }
         },
         "type": "object",
@@ -11051,7 +12526,7 @@
           "code"
         ],
         "title": "PairingExchangeRequestSchema",
-        "description": "Richiesta dallo smartphone per scambiare il codice OTP monouso con il cookie sessione `HttpOnly` (`PairingExchangeRequestSchema`).\n\nAttributes:\n    code (str): Codice pairing letto dal QR Code o digitato manualmente."
+        "description": "Richiesta dallo smartphone per scambiare il codice OTP monouso con il cookie sessione `HttpOnly` (`PairingExchangeRequestSchema`).\n\nAttributes:\n    code (str): Codice pairing letto dal QR Code o digitato manualmente.\n    device_label (Optional[str]): Nome opzionale scelto sull'iPad al momento dell'associazione."
       },
       "PaymentConfigReadSchema": {
         "properties": {
@@ -12520,6 +13995,69 @@
         "title": "PmsOptionExpirationItemResultSchema",
         "description": "Schema Pydantic `PmsOptionExpirationItemResultSchema` per la validazione e serializzazione di PMS TeamSystem opzione scadenza elemento risultato schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    pms_code (str): Codice identificativo della prenotazione assegnato da TeamSystem PMS.\n    document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).\n    previous_status (str): Parametro relativo a precedente stato (`previous_status`).\n    new_status (str): Parametro relativo a nuovo stato (`new_status`).\n    success (bool): Parametro relativo a success (`success`).\n    message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.\n    document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.\n    pms_reservation_id (Optional[str]): Identificativo univoco relativo a PMS TeamSystem prenotazione (`pms_reservation_id`).\n    check_in (Optional[str]): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (Optional[str]): Data di partenza (check-out) prevista per il soggiorno.\n    expiration_date (Optional[str]): Data di scadenza dell'opzione o dell'offerta.\n    expiration_time (Optional[str]): Orario di scadenza dell'opzione nel formato `HH:MM`."
       },
+      "PmsPaymentMethodSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "payment_type_code": {
+            "type": "string",
+            "title": "Payment Type Code",
+            "default": ""
+          },
+          "sign": {
+            "type": "integer",
+            "title": "Sign",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "PmsPaymentMethodSchema",
+        "description": "Schema Pydantic `PmsPaymentMethodSchema` per una modalità di pagamento attiva nel PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    id (str): Identificativo univoco lato PMS (`paymentActiveId`).\n    name (str): Denominazione leggibile della modalità di pagamento (es. `'Mastercard'`, `'Bonifico Bper'`, `'Contanti'`).\n    payment_type_code (str): Codice tipologia pagamento esposto dal PMS (es. `'MASTERCARD'`, `'BANK_TRANSFER'`, `'CASH'`).\n    sign (int): Segno contabile del metodo di pagamento (`1` per incassi)."
+      },
+      "PmsPaymentMethodsResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": "teamsystem"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "layer1"
+          },
+          "payment_methods": {
+            "items": {
+              "$ref": "#/components/schemas/PmsPaymentMethodSchema"
+            },
+            "type": "array",
+            "title": "Payment Methods"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PmsPaymentMethodsResponseSchema",
+        "description": "Schema Pydantic `PmsPaymentMethodsResponseSchema` per la risposta dell'endpoint `GET /api/v1/pms/payment-methods` (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    ok (bool): Indica se l'interrogazione è stata completata senza errori bloccanti.\n    provider (str): Identificativo del provider PMS attivo.\n    source (str): Provenienza dei dati (`'layer1'`, `'cache'`, `'fallback'`).\n    payment_methods (list[PmsPaymentMethodSchema]): Elenco delle modalità di pagamento PMS disponibili.\n    message (str): Eventuale nota diagnostica (es. sessione Layer 1 non attiva)."
+      },
       "PmsProviderSummarySchema": {
         "properties": {
           "provider": {
@@ -12796,6 +14334,44 @@
             "title": "Operator Confirmed Fiscal Emission",
             "default": false
           },
+          "is_group": {
+            "type": "boolean",
+            "title": "Is Group",
+            "default": false
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "deposit_payment_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit Payment Method"
+          },
+          "deposit_payment_method_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposit Payment Method Id"
+          },
           "headless": {
             "anyOf": [
               {
@@ -12829,7 +14405,71 @@
           "rooms"
         ],
         "title": "PmsReservationRequestSchema",
-        "description": "Schema Pydantic `PmsReservationRequestSchema` per la validazione e serializzazione di PMS TeamSystem prenotazione richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.\n    document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).\n    source_quote_hash (Optional[str]): Codice hash del preventivo originario da cui deriva la conferma.\n    first_name (str): Stringa o testo per primo nome (`first_name`).\n    last_name (str): Stringa o testo per ultimo nome (`last_name`).\n    email (str): Parametro relativo a email (`email`).\n    phone (str): Parametro relativo a telefono (`phone`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    rooms (list[PmsRoomReservationItemSchema]): Parametro relativo a camere (`rooms`).\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).\n    deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale)."
+        "description": "Schema Pydantic `PmsReservationRequestSchema` per la validazione e serializzazione di PMS TeamSystem prenotazione richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.\n    document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).\n    source_quote_hash (Optional[str]): Codice hash del preventivo originario da cui deriva la conferma.\n    first_name (str): Stringa o testo per primo nome (`first_name`).\n    last_name (str): Stringa o testo per ultimo nome (`last_name`).\n    email (str): Parametro relativo a email (`email`).\n    phone (str): Parametro relativo a telefono (`phone`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    rooms (list[PmsRoomReservationItemSchema]): Parametro relativo a camere (`rooms`).\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).\n    deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).\n    is_group (bool): Flag prenotazione di Gruppo su TeamSystem (`isGroup=true`).\n    group_name (Optional[str]): Nome del gruppo inviato nel campo `group` di TeamSystem.\n    deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta manualmente per la caparra (es. `'Bonifico Bper'`, `'Contanti'`, `'Visa'`).\n    deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem selezionato per la caparra."
+      },
+      "PmsResourceTypeItemSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "default": ""
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "PmsResourceTypeItemSchema",
+        "description": "Singola tipologia camera configurata su TeamSystem PMS (`PmsResourceTypeItemSchema`).\n\nAttributes:\n    id (str): ID GraphQL della tipologia camera su TeamSystem (vuoto per voci fallback locali).\n    code (str): Codice univoco PMS (es. `'STD_MAT'`, `'DLX_MAT'`).\n    name (str): Nome leggibile esposto nel PMS.\n    description (str): Descrizione estesa della tipologia PMS."
+      },
+      "PmsResourceTypesResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "live"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PmsResourceTypeItemSchema"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "title": "PmsResourceTypesResponseSchema",
+        "description": "Risposta strutturata dell'endpoint `GET /api/v1/pms/resource-types` (`PmsResourceTypesResponseSchema`).\n\nAttributes:\n    ok (bool): Esito positivo della richiesta.\n    source (str): Provenienza del catalogo (`'live'` dal PMS oppure `'fallback'` dal profilo struttura).\n    items (list[PmsResourceTypeItemSchema]): Elenco tipologie camera PMS disponibili.\n    warning (Optional[str]): Eventuale avviso diagnostico in caso di fallback offline."
       },
       "PmsRoomReservationItemSchema": {
         "properties": {
@@ -12917,6 +14557,11 @@
             "type": "string",
             "title": "Meal Note",
             "default": ""
+          },
+          "pms_room_code": {
+            "type": "string",
+            "title": "Pms Room Code",
+            "default": ""
           }
         },
         "type": "object",
@@ -12931,7 +14576,7 @@
           "agreed_total_price"
         ],
         "title": "PmsRoomReservationItemSchema",
-        "description": "Schema Pydantic `PmsRoomReservationItemSchema` per la validazione e serializzazione di PMS TeamSystem camera prenotazione elemento schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    room_name (str): Stringa o testo per camera nome (`room_name`).\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    board_basis_name (str): Stringa o testo per trattamento nome (`board_basis_name`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    adults (int): Parametro relativo a adulti (`adults`).\n    children (int): Parametro relativo a bambini (`children`).\n    infants (int): Parametro relativo a neonati (`infants`).\n    quantity (int): Parametro relativo a quantità (`quantity`).\n    list_total_price (float): Importo o valore economico per elenco totale prezzo (`list_total_price`).\n    agreed_total_price (float): Importo o valore economico per agreed totale prezzo (`agreed_total_price`).\n    room_type_id (Optional[int]): Identificativo univoco relativo a camera tipo (`room_type_id`)."
+        "description": "Schema Pydantic `PmsRoomReservationItemSchema` per la validazione e serializzazione di PMS TeamSystem camera prenotazione elemento schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    room_name (str): Stringa o testo per camera nome (`room_name`).\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    board_basis_name (str): Stringa o testo per trattamento nome (`board_basis_name`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    adults (int): Parametro relativo a adulti (`adults`).\n    children (int): Parametro relativo a bambini (`children`).\n    infants (int): Parametro relativo a neonati (`infants`).\n    quantity (int): Parametro relativo a quantità (`quantity`).\n    list_total_price (float): Importo o valore economico per elenco totale prezzo (`list_total_price`).\n    agreed_total_price (float): Importo o valore economico per agreed totale prezzo (`agreed_total_price`).\n    room_type_id (Optional[int]): Identificativo univoco relativo a camera tipo (`room_type_id`).\n    pms_room_code (str): Eventuale codice tipologia camera PMS esplicito (es. `'STD_MAT'`, `'DLX_MAT'`)."
       },
       "PmsSessionStatusSchema": {
         "properties": {
@@ -14542,6 +16187,30 @@
         "title": "SendTemplateRequestSchema",
         "description": "Schema Pydantic `SendTemplateRequestSchema` per l'invio di un template WhatsApp approvato via Meta Cloud API (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    recipient (str): Numero destinatario.\n    template_name (str): Nome del template approvato Meta.\n    template_language (str): Lingua del template (default `'it'`).\n    parameters (list[str]): Parametri posizionali da sostituire nel corpo template.\n    fallback_text (str): Eventuale testo di fallback se il server usa `desktop_bridge`.\n    default_prefix (Optional[str]): Prefisso internazionale predefinito."
       },
+      "SessionPurgeRequestSchema": {
+        "properties": {
+          "session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Session Ids"
+          },
+          "only_synced": {
+            "type": "boolean",
+            "title": "Only Synced",
+            "default": false
+          },
+          "delete_all": {
+            "type": "boolean",
+            "title": "Delete All",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SessionPurgeRequestSchema",
+        "description": "Criteri espliciti di eliminazione manuale di sessioni check-in (e relative foto) dal Server (`SessionPurgeRequestSchema`).\n\nAttributes:\n    session_ids (list[str]): Elenco esplicito di UUID sessione da eliminare.\n    only_synced (bool): Se `True`, elimina solo le sessioni già inviate a TeamSystem (`SYNCED_TO_PMS`).\n    delete_all (bool): Se `True`, elimina tutte le sessioni check-in presenti sul Server."
+      },
       "SessionRegisterRequestSchema": {
         "properties": {
           "machine_name": {
@@ -14582,6 +16251,53 @@
         "title": "SessionRegisterRequestSchema",
         "description": "Schema Pydantic `SessionRegisterRequestSchema` per registrare una postazione client attiva sul Server (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    machine_name (Optional[str]): Hostname della postazione client.\n    user_name (Optional[str]): Utente operatore loggato sul client.\n    session_id (Optional[str]): Eventuale session_id esistente da rinnovare."
       },
+      "StandaloneAuthFormRenderRequestSchema": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "it",
+              "en",
+              "fr",
+              "es",
+              "de",
+              "ru",
+              "ar"
+            ],
+            "title": "Language",
+            "default": "it"
+          },
+          "selected_rooms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selected Rooms"
+          },
+          "car_option": {
+            "type": "string",
+            "title": "Car Option",
+            "default": ""
+          },
+          "text_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Text Fields"
+          },
+          "handwriting_images": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Handwriting Images"
+          }
+        },
+        "type": "object",
+        "title": "StandaloneAuthFormRenderRequestSchema",
+        "description": "Payload di rendering offline per il Modulo Libero fuori prenotazione PMS (`StandaloneAuthFormRenderRequestSchema`).\n\nAttributes:\n    language (Literal['it', 'en', 'fr', 'es', 'de', 'ru', 'ar']): Lingua del modulo.\n    selected_rooms (list[str]): Camere selezionate.\n    car_option (str): Opzione auto selezionata.\n    text_fields (dict[str, str]): Eventuali campi testuali.\n    handwriting_images (dict[str, str]): Tracce PNG scritte a mano dall'ospite."
+      },
       "SubmitPmsRequestSchema": {
         "properties": {
           "operation_id": {
@@ -14599,11 +16315,21 @@
             "type": "boolean",
             "title": "Upload Guarantee",
             "default": true
+          },
+          "upload_documents": {
+            "type": "boolean",
+            "title": "Upload Documents",
+            "default": true
+          },
+          "upload_auth_form": {
+            "type": "boolean",
+            "title": "Upload Auth Form",
+            "default": true
           }
         },
         "type": "object",
         "title": "SubmitPmsRequestSchema",
-        "description": "Parametri opzionali per l'invio di una sessione check-in a TeamSystem (`SubmitPmsRequestSchema`).\n\nAttributes:\n    operation_id (Optional[str]): Identificativo opzionale per polling progress bar live (`/api/v1/pms/operations/{id}/progress`).\n    upload_guarantee (bool): Se `True` (default), carica anche le foto garanzia nel tab `Allegati`."
+        "description": "Parametri opzionali per l'invio di una sessione check-in a TeamSystem (`SubmitPmsRequestSchema`).\n\nAttributes:\n    operation_id (Optional[str]): Identificativo opzionale per polling progress bar live (`/api/v1/pms/operations/{id}/progress`).\n    upload_guarantee (bool): Se `True` (default), carica le foto garanzia nel tab `Allegati`.\n    upload_documents (bool): Se `True` (default), carica anche le foto fronte/retro dei documenti ospiti nel tab `Allegati`.\n    upload_auth_form (bool): Se `True` (default), carica anche il Modulo Autorizzazione firmato nel tab `Allegati`."
       },
       "SystemAdminUpdateSchema": {
         "properties": {

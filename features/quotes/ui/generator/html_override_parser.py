@@ -8,7 +8,6 @@ from typing import Any, Optional, Sequence
 
 import lxml.html
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.document import Document
 from features.quotes.domain.line_items import SectionLineItem
@@ -884,19 +883,9 @@ def _load_catalog_sections_map(session: Any, section_ids: set[int]) -> dict[int,
     if not section_ids:
         return {}
     out: dict[int, Any] = {}
-    if session is None or is_http_thin_client():
-        for sec_dto in CatalogHttpCache.get_items("template_sections"):
-            if sec_dto.id in section_ids:
-                out[sec_dto.id] = sec_dto
-    else:
-        from features.quotes.persistence.models import TemplateSection
-
-        for db_sec in (
-            session.query(TemplateSection)
-            .filter(TemplateSection.id.in_(section_ids))
-            .all()
-        ):
-            out[db_sec.id] = db_sec
+    for sec_dto in CatalogHttpCache.get_items("template_sections"):
+        if sec_dto.id in section_ids:
+            out[sec_dto.id] = sec_dto
     return out
 
 

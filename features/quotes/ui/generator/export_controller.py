@@ -1,15 +1,16 @@
 """Modulo `features/quotes/ui/generator/export_controller.py` dedicato a esportazione controller (del modulo Preventivi e Conferme)."""
+from __future__ import annotations
+
 import html
 import logging
 import os
 import tempfile
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt6.QtCore import QMimeData
 from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.remote_mapper import (
     RemoteConfigurationRepository,
@@ -44,74 +45,6 @@ from services.email import (
 from services.whatsapp import get_messaging_registry
 
 logger = logging.getLogger(__name__)
-
-
-def get_session():
-    """Restituisce una sessione SQLAlchemy locale per la modalità stand-alone/Server (`get_session`).
-
-    Returns:
-        Any: Sessione database SQLAlchemy aperta tramite `core.db.engine.get_session`.
-    """
-    from core.db.engine import get_session as _real_get_session
-
-    return _real_get_session()
-
-
-def SQLAlchemyDocumentRepository(session):
-    """Istanzia in modo lazy il repository SQLAlchemy dei documenti preventivi (`SQLAlchemyDocumentRepository`).
-
-    Args:
-        session: Sessione database SQLAlchemy attiva.
-
-    Returns:
-        Any: Istanza di `SQLAlchemyDocumentRepository`.
-    """
-    from features.quotes.persistence.repository import SQLAlchemyDocumentRepository as _Repo
-
-    return _Repo(session)
-
-
-def SQLAlchemyConfigurationRepository(session):
-    """Istanzia in modo lazy il repository SQLAlchemy di configurazione preventivi (`SQLAlchemyConfigurationRepository`).
-
-    Args:
-        session: Sessione database SQLAlchemy attiva.
-
-    Returns:
-        Any: Istanza di `SQLAlchemyConfigurationRepository`.
-    """
-    from features.quotes.persistence.repository import SQLAlchemyConfigurationRepository as _ConfigRepo
-
-    return _ConfigRepo(session)
-
-
-def DocumentApplicationService(repo, config=None):
-    """Istanzia in modo lazy il servizio applicativo dei documenti (`DocumentApplicationService`).
-
-    Args:
-        repo: Repository persistenza documenti.
-        config: Repository opzionale delle configurazioni.
-
-    Returns:
-        Any: Istanza di `DocumentApplicationService`.
-    """
-    from features.quotes.service import DocumentApplicationService as _Service
-
-    return _Service(repo, config) if config is not None else _Service(repo)
-
-
-def DocumentRenderingService(config):
-    """Istanzia in modo lazy il servizio locale di rendering HTML/WhatsApp (`DocumentRenderingService`).
-
-    Args:
-        config: Repository configurazioni utilizzato dal motore di rendering.
-
-    Returns:
-        Any: Istanza di `DocumentRenderingService`.
-    """
-    from features.quotes.rendering import DocumentRenderingService as _Renderer
-
-    return _Renderer(config)
 
 
 class GeneratorExportMixin:
@@ -279,77 +212,11 @@ class GeneratorExportMixin:
                 return False
         return True
 
-    def _persist_generated_document(self, session, app_service, doc) -> bool:
-        """Salva in modo persistente generato documento (`_persist_generated_document`) di `GeneratorExportMixin`.
-
-        Args:
-            session: Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-            app_service: Parametro relativo a applicazione servizio (`app_service`).
-            doc: Istanza del documento o del modello ORM associato.
-
-        Returns:
-            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
-        """
-        from features.quotes.persistence.models import DocumentModel
-
-        try:
-            app_service.create_document(doc)
-            if (
-                getattr(self, "is_manual_preview_editing", False)
-                or getattr(self, "has_manual_preview_override", False)
-            ) and doc.hash_id:
-                self.patch_preview_document_reference(doc.hash_id)
-                doc.custom_preview_html = self.current_preview_html
-                if doc.id is not None:
-                    saved_model = session.get(DocumentModel, doc.id)
-                    if saved_model is not None:
-                        saved_model.custom_preview_html = self.current_preview_html
-            session.commit()
-            return True
-        except Exception as db_err:
-            session.rollback()
-            QMessageBox.critical(
-                self,
-                self.tr("Database Error"),
-                self.tr("Impossibile salvare il documento nel database:\n{error}").format(error=str(db_err)),
-            )
-            return False
-
-    def _archive_generated_docx(self, app_service, config, doc) -> None:
-        """Esegue l'operazione di archivio generato documento Word DOCX (`_archive_generated_docx`) di `GeneratorExportMixin`.
-
-        Args:
-            app_service: Parametro relativo a applicazione servizio (`app_service`).
-            config: Oggetto di configurazione del servizio (Email, PMS, Teya o App).
-            doc: Istanza del documento o del modello ORM associato.
-        """
-        try:
-            renderer = DocumentRenderingService(config)
-            primary_file, _ = app_service.archive_document(
-                doc,
-                renderer,
-                resource_path("templates/base_template.docx"),
-            )
-            QMessageBox.information(
-                self,
-                self.tr("Success"),
-                self.tr("Document generated and archived!\nSaved to:\n{path}").format(path=primary_file),
-            )
-        except Exception as export_err:
-            QMessageBox.warning(
-                self,
-                self.tr("Avviso Archiviazione Word"),
-                self.tr(
-                    "Il documento è stato salvato nel database (Rif: {ref}), "
-                    "ma non è stato possibile generare il file Word:\n{error}"
-                ).format(ref=doc.hash_id or f"#{doc.id}", error=str(export_err)),
-            )
-
-    def _archive_generated_docx_http(self, sdk: PaoloSoftApiClient, doc) -> None:
+    def _archive_generated_docx_http(self, sdk: Any, doc) -> None:
         """Genera tramite servizio remoto il DOCX e lo archivia sul Server (`_archive_generated_docx_http`).
 
         Args:
-            sdk (PaoloSoftApiClient): Client SDK HTTP autenticato verso il Server.
+            sdk (Any): Client SDK HTTP (`PaoloSoftApiClient`) autenticato verso il Server.
             doc: Documento di dominio persistito completo di progressivo e `hash_id`.
         """
         try:
@@ -423,7 +290,7 @@ class GeneratorExportMixin:
             payload["kind"] = "C"
 
         sid, machine, user_name = ensure_remote_session_identity()
-        sdk = PaoloSoftApiClient.from_active_config()
+        sdk = get_shared_api_client()
         try:
             saved_dict = sdk.core.save_quote(
                 payload,
@@ -476,8 +343,6 @@ class GeneratorExportMixin:
                 self.tr("Impossibile salvare il documento sul Server:\n{error}").format(error=str(api_err)),
             )
             return
-        finally:
-            sdk.close()
         self.update_preview()
 
     def generate_document(self) -> None:
@@ -501,48 +366,7 @@ class GeneratorExportMixin:
         if not self._validate_before_generate(mode):
             return
 
-        if is_http_thin_client():
-            self._generate_document_http(mode, is_quote_to_conf=is_quote_to_conf)
-            return
-
-        from core.db.engine import get_concurrency_manager
-
-        session = get_session()
-        try:
-            doc = self.build_domain_document(session, for_preview=False)
-            if not self._confirm_caparra_if_needed(mode, doc):
-                return
-            if not doc.rooms:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Validation Error"),
-                    self.tr("Please select a valid room type."),
-                )
-                return
-
-            repo = SQLAlchemyDocumentRepository(session)
-            config = SQLAlchemyConfigurationRepository(session)
-            app_service = DocumentApplicationService(repo, config)
-            if not self._persist_generated_document(session, app_service, doc):
-                return
-
-            self.loaded_document_id = doc.id
-            self.loaded_document_hash = doc.hash_id
-            self.loaded_document_type = doc.kind.value
-            if doc.kind.value == "Q" and doc.hash_id:
-                self.source_quote_hash = doc.hash_id
-            if getattr(self, "has_manual_preview_override", False) and hasattr(self, "_sync_section_states_from_preview_html"):
-                self._sync_section_states_from_preview_html()
-            self.set_dirty(False)
-            try:
-                get_concurrency_manager().acquire_document_lock(doc.id)
-            except Exception as exc:
-                logger.debug("Unable to acquire document lock for doc %s: %s", doc.id, exc)
-            self._notify_dashboard_refresh()
-            self._archive_generated_docx(app_service, config, doc)
-        finally:
-            session.close()
-        self.update_preview()
+        self._generate_document_http(mode, is_quote_to_conf=is_quote_to_conf)
 
     def ensure_document_saved_for_send(self, action_name: str) -> bool:
         """Verifica e valida documento salvato per invio (`ensure_document_saved_for_send`) di `GeneratorExportMixin`.
@@ -745,96 +569,44 @@ class GeneratorExportMixin:
             self.email_edit.setFocus()
             return
 
-        if is_http_thin_client():
-            try:
-                email_cfg = get_email_service_client().load_email_config()
-                imap_missing = bool(email_cfg.imap_append_sent and not email_cfg.imap_host)
-                if not email_cfg.smtp_host or not email_cfg.sender_email or imap_missing:
-                    res = QMessageBox.question(
-                        self,
-                        self.tr("Configurazione Email Incompleta"),
-                        self.tr(
-                            "I parametri SMTP e IMAP per l'invio email non sono ancora configurati.\n\n"
-                            "Vuoi aprire la scheda Impostazioni Email adesso per configurarli?"
-                        ),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    )
-                    if res == QMessageBox.StandardButton.Yes:
-                        open_settings_section(self, "email")
-                    return
-
-                doc_ref = self.loaded_document_hash or f"#{self.loaded_document_id}"
-                is_conf = self.loaded_document_type == "C"
-                if not self.loaded_document_hash and self.loaded_document_id is not None:
-                    sdk = PaoloSoftApiClient.from_active_config()
-                    try:
-                        doc_data = sdk.core.get_quote(int(self.loaded_document_id))
-                    finally:
-                        sdk.close()
-                    if doc_data:
-                        doc_ref = str(doc_data.get("hash_id") or doc_ref)
-                        is_conf = str(doc_data.get("kind") or "") == "C"
-
-                if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-                    self.sync_live_preview_html()
-                    self.patch_preview_document_reference(doc_ref)
-                elif not self.current_preview_html or "-- (" in self.current_preview_html:
-                    self.update_preview()
-            except Exception as e:
-                QMessageBox.warning(
+        try:
+            email_cfg = get_email_service_client().load_email_config()
+            imap_missing = bool(email_cfg.imap_append_sent and not email_cfg.imap_host)
+            if not email_cfg.smtp_host or not email_cfg.sender_email or imap_missing:
+                res = QMessageBox.question(
                     self,
-                    self.tr("Errore Email"),
-                    self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(e)),
+                    self.tr("Configurazione Email Incompleta"),
+                    self.tr(
+                        "I parametri SMTP e IMAP per l'invio email non sono ancora configurati.\n\n"
+                        "Vuoi aprire la scheda Impostazioni Email adesso per configurarli?"
+                    ),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
+                if res == QMessageBox.StandardButton.Yes:
+                    open_settings_section(self, "email")
                 return
-            session_factory = None
-        else:
-            from features.quotes.persistence.models import DocumentModel
 
-            session = get_session()
-            try:
-                email_cfg = get_email_service_client().load_email_config()
+            doc_ref = self.loaded_document_hash or f"#{self.loaded_document_id}"
+            is_conf = self.loaded_document_type == "C"
+            if not self.loaded_document_hash and self.loaded_document_id is not None:
+                doc_data = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
+                if doc_data:
+                    doc_ref = str(doc_data.get("hash_id") or doc_ref)
+                    is_conf = str(doc_data.get("kind") or "") == "C"
 
-                imap_missing = bool(email_cfg.imap_append_sent and not email_cfg.imap_host)
-                if not email_cfg.smtp_host or not email_cfg.sender_email or imap_missing:
-                    res = QMessageBox.question(
-                        self,
-                        self.tr("Configurazione Email Incompleta"),
-                        self.tr(
-                            "I parametri SMTP e IMAP per l'invio email non sono ancora configurati.\n\n"
-                            "Vuoi aprire la scheda Impostazioni Email adesso per configurarli?"
-                        ),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    )
-                    if res == QMessageBox.StandardButton.Yes:
-                        open_settings_section(self, "email")
-                    return
-
-                doc_model = session.get(DocumentModel, self.loaded_document_id)
-                doc_ref = (
-                    doc_model.document_hash_id
-                    if doc_model and doc_model.document_hash_id
-                    else f"#{self.loaded_document_id}"
-                )
-                is_conf = doc_model.document_type == "C" if doc_model else False
-
-                if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-                    self.sync_live_preview_html()
-                    self.patch_preview_document_reference(doc_ref)
-                else:
-                    if not self.current_preview_html or "-- (" in self.current_preview_html:
-                        self.update_preview()
-            except Exception as e:
-                session.rollback()
-                QMessageBox.warning(
-                    self,
-                    self.tr("Errore Email"),
-                    self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(e)),
-                )
-                return
-            finally:
-                session.close()
-            session_factory = get_session
+            if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
+                self.sync_live_preview_html()
+                self.patch_preview_document_reference(doc_ref)
+            elif not self.current_preview_html or "-- (" in self.current_preview_html:
+                self.update_preview()
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                self.tr("Errore Email"),
+                self.tr("Impossibile preparare l'invio email:\n{error}").format(error=str(e)),
+            )
+            return
+        session_factory = None
 
         doc_lang = str(self.lang_combo.currentData() or "IT").strip().upper() if hasattr(self, "lang_combo") else "IT"
         dlg = create_email_send_dialog(
@@ -870,27 +642,6 @@ class GeneratorExportMixin:
                 error_prefix=self.tr("Impossibile aggiornare lo stato di invio email:\n"),
             )
 
-    def copy_preview_to_clipboard(self) -> None:
-        """Esegue l'operazione di copia anteprima a Appunti di sistema (`copy_preview_to_clipboard`) di `GeneratorExportMixin`.
-        """
-        if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-            self.sync_live_preview_html()
-        if self.current_preview_html:
-            clipboard = QApplication.clipboard()
-            mime_data = QMimeData()
-            mime_data.setHtml(self.current_preview_html)
-            mime_data.setText(html_to_plain_clipboard_text(self.current_preview_html))
-            clipboard.setMimeData(mime_data)
-            QMessageBox.information(
-                self,
-                self.tr("Copied"),
-                self.tr("Preview formatted content copied to clipboard!"),
-            )
-        else:
-            QMessageBox.warning(
-                self, self.tr("Warning"), self.tr("No preview available to copy.")
-            )
-
     @staticmethod
     def _decorate_whatsapp_line_with_icon(line: str) -> str:
         """Esegue l'operazione di decorate whatsapp riga con icona (`_decorate_whatsapp_line_with_icon`) di `GeneratorExportMixin`.
@@ -919,59 +670,6 @@ class GeneratorExportMixin:
 
         return _convert(html_text)
 
-    def copy_preview_to_whatsapp(self) -> None:
-        """Esegue l'operazione di copia anteprima a whatsapp (`copy_preview_to_whatsapp`) di `GeneratorExportMixin`.
-        """
-        session = None
-        try:
-            if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-                self.sync_live_preview_html()
-                wa_text = self.html_to_whatsapp_text(self.current_preview_html)
-            elif is_http_thin_client():
-                doc = self.build_domain_document(None, for_preview=True)
-                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
-                wa_text = get_document_service_client().render_whatsapp_text(ctx)
-            else:
-                session = get_session()
-                doc = self.build_domain_document(session, for_preview=True)
-                config = SQLAlchemyConfigurationRepository(session)
-                renderer = DocumentRenderingService(config)
-                wa_text = renderer.render_whatsapp(doc)
-
-            email_client = get_email_service_client()
-            last_msg_sig_id = get_last_messaging_signature_id()
-            target_sig = (
-                email_client.get_signature(last_msg_sig_id)
-                if last_msg_sig_id
-                else None
-            )
-            if target_sig is None:
-                sigs = email_client.list_signatures()
-                target_sig = next((s for s in sigs if s.is_default), None) or (sigs[0] if sigs else None)
-            if target_sig:
-                wa_text = compose_markdown_with_signature(
-                    wa_text,
-                    target_sig.operator_name,
-                    target_sig.department,
-                )
-
-            clipboard = QApplication.clipboard()
-            clipboard.setText(wa_text)
-            QMessageBox.information(
-                self,
-                self.tr("Copied"),
-                self.tr("WhatsApp formatted content copied to clipboard!"),
-            )
-        except Exception as e:
-            QMessageBox.warning(
-                self,
-                self.tr("Warning"),
-                self.tr("Could not generate WhatsApp text: {error}").format(error=str(e)),
-            )
-        finally:
-            if session is not None:
-                session.close()
-
     def send_preview_to_messaging(self, provider_id: str = "whatsapp") -> None:
         """Invia o notifica anteprima a messaggistica istantanea (`send_preview_to_messaging`) di `GeneratorExportMixin`.
 
@@ -994,90 +692,40 @@ class GeneratorExportMixin:
             self.phone_edit.setFocus()
             return
 
-        if is_http_thin_client():
-            try:
-                provider = get_messaging_registry().get(provider_id)
-                if not provider:
-                    raise UnknownMessagingProviderError(f"Unknown messaging provider: {provider_id}")
+        try:
+            provider = get_messaging_registry().get(provider_id)
+            if not provider:
+                raise UnknownMessagingProviderError(f"Unknown messaging provider: {provider_id}")
 
-                doc_ref = self.loaded_document_hash or f"#{self.loaded_document_id}"
-                doc = None
-                if self.loaded_document_id is not None:
-                    sdk = PaoloSoftApiClient.from_active_config()
-                    try:
-                        doc_data = sdk.core.get_quote(int(self.loaded_document_id))
-                    finally:
-                        sdk.close()
-                    if doc_data:
-                        doc_ref = str(doc_data.get("hash_id") or doc_ref)
-                        doc = api_payload_to_document(doc_data)
+            doc_ref = self.loaded_document_hash or f"#{self.loaded_document_id}"
+            doc = None
+            if self.loaded_document_id is not None:
+                doc_data = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
+                if doc_data:
+                    doc_ref = str(doc_data.get("hash_id") or doc_ref)
+                    doc = api_payload_to_document(doc_data)
 
-                if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-                    self.sync_live_preview_html()
-                    self.patch_preview_document_reference(doc_ref)
-                    msg_text = self.html_to_whatsapp_text(self.current_preview_html)
-                else:
-                    if doc is None:
-                        doc = self.build_domain_document(None, for_preview=True)
-                    ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
-                    msg_text = get_document_service_client().render_whatsapp_text(ctx)
+            if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
+                self.sync_live_preview_html()
+                self.patch_preview_document_reference(doc_ref)
+                msg_text = self.html_to_whatsapp_text(self.current_preview_html)
+            else:
+                if doc is None:
+                    doc = self.build_domain_document(None, for_preview=True)
+                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
+                msg_text = get_document_service_client().render_whatsapp_text(ctx)
 
-                clipboard = QApplication.clipboard()
-                clipboard.setText(msg_text)
-                default_prefix = str(get_messaging_service_client().load_settings().get("default_country_prefix") or "39")
-            except Exception as e:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Warning"),
-                    self.tr("Could not open messaging client: {error}").format(error=str(e)),
-                )
-                return
-            session_factory = None
-        else:
-            from features.quotes.persistence.models import DocumentModel
-
-            session = get_session()
-            try:
-                provider = get_messaging_registry().get(provider_id)
-                if not provider:
-                    raise UnknownMessagingProviderError(f"Unknown messaging provider: {provider_id}")
-
-                doc_model = session.get(DocumentModel, self.loaded_document_id)
-                doc_ref = (
-                    doc_model.document_hash_id
-                    if doc_model and doc_model.document_hash_id
-                    else f"#{self.loaded_document_id}"
-                )
-
-                repo = SQLAlchemyDocumentRepository(session)
-                config = SQLAlchemyConfigurationRepository(session)
-
-                if getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False):
-                    self.sync_live_preview_html()
-                    self.patch_preview_document_reference(doc_ref)
-                    msg_text = self.html_to_whatsapp_text(self.current_preview_html)
-                else:
-                    doc = repo.get_by_id(self.loaded_document_id)
-                    if not doc:
-                        doc = self.build_domain_document(session, for_preview=True)
-                    renderer = DocumentRenderingService(config)
-                    msg_text = renderer.render_whatsapp(doc)
-
-                clipboard = QApplication.clipboard()
-                clipboard.setText(msg_text)
-
-                default_prefix = str(get_messaging_service_client().load_settings().get("default_country_prefix") or "39")
-            except Exception as e:
-                session.rollback()
-                QMessageBox.warning(
-                    self,
-                    self.tr("Warning"),
-                    self.tr("Could not open messaging client: {error}").format(error=str(e)),
-                )
-                return
-            finally:
-                session.close()
-            session_factory = get_session
+            clipboard = QApplication.clipboard()
+            clipboard.setText(msg_text)
+            default_prefix = str(get_messaging_service_client().load_settings().get("default_country_prefix") or "39")
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                self.tr("Warning"),
+                self.tr("Could not open messaging client: {error}").format(error=str(e)),
+            )
+            return
+        session_factory = None
 
         dlg = create_messaging_send_dialog(
             provider=provider,

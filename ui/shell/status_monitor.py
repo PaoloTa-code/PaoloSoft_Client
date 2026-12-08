@@ -7,12 +7,11 @@ from typing import Any, Optional
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QLabel
 
-from api_sdk.client import PaoloSoftApiClient
+from api_sdk.client import get_shared_api_client
 from api_sdk.client_config import (
     ensure_remote_session_identity as _shared_ensure_remote_session_identity,
     get_active_server_profile,
     get_remote_client_session_id,
-    is_http_thin_client,
     set_remote_client_session_id,
 )
 from core.config import is_local_service_url
@@ -47,68 +46,6 @@ def ensure_remote_session_identity() -> tuple[str, str, str]:
     if _REMOTE_SESSION_ID:
         set_remote_client_session_id(_REMOTE_SESSION_ID)
     return _shared_ensure_remote_session_identity()
-
-
-def get_active_database_path() -> str:
-    """Wrapper lazy per compatibilità test locali (`get_active_database_path`).
-
-    Returns:
-        str: Percorso database locale attivo.
-    """
-    from core.db.engine import get_active_database_path as _fn
-
-    return _fn()
-
-
-def is_using_custom_database() -> bool:
-    """Wrapper lazy per compatibilità test locali (`is_using_custom_database`).
-
-    Returns:
-        bool: `True` se è configurato un target DB personalizzato.
-    """
-    from core.db.engine import is_using_custom_database as _fn
-
-    return _fn()
-
-
-def get_concurrency_manager():
-    """Wrapper lazy per il gestore sessioni DB locale (`get_concurrency_manager`).
-
-    Returns:
-        Any: Istanza concurrency manager.
-    """
-    from core.db.engine import get_concurrency_manager as _fn
-
-    return _fn()
-
-
-def checkpoint_active_database() -> None:
-    """Wrapper lazy per checkpoint database locale (`checkpoint_active_database`)."""
-    from core.db.engine import checkpoint_active_database as _fn
-
-    _fn()
-
-
-def get_engine():
-    """Wrapper lazy per ottenere l'engine SQLAlchemy locale (`get_engine`).
-
-    Returns:
-        Any: Engine SQLAlchemy attivo.
-    """
-    from core.db.engine import get_engine as _fn
-
-    return _fn()
-
-
-def launch_background_backup(active_db: str) -> None:
-    """Wrapper lazy per il backup locale in uscita (`launch_background_backup`).
-
-    Args:
-        active_db (str): Percorso o target DB attivo.
-    """
-    from core.db.backup import launch_background_backup as _fn
-
-    _fn(active_db)
 
 
 class StatusMonitor:
@@ -166,37 +103,25 @@ class StatusMonitor:
         """
         global _REMOTE_SESSION_ID
         profile = get_active_server_profile()
-        if is_http_thin_client():
-            sdk = PaoloSoftApiClient.from_profile(profile)
-            try:
-                compat = sdk.check_compatibility(timeout=3.0)
-                machine = socket.gethostname()
-                user_name = os.environ.get("USERNAME") or os.environ.get("USER") or "Client"
-                if _REMOTE_SESSION_ID is None:
-                    existing_sid = get_remote_client_session_id()
-                    reg = sdk.core.register_session(
-                        machine_name=machine,
-                        user_name=user_name,
-                        session_id=existing_sid,
-                    )
-                    _REMOTE_SESSION_ID = str(reg.get("session_id") or existing_sid or "")
-                    set_remote_client_session_id(_REMOTE_SESSION_ID)
-                elif send_heartbeat and _REMOTE_SESSION_ID:
-                    sdk.core.heartbeat_session(_REMOTE_SESSION_ID)
-                sessions = sdk.core.list_active_sessions()
-                hotel = str(compat.get("hotel_name") or "").strip() or profile.server_url
-                backend = str(compat.get("db_backend") or "firebird")
-                return f"http://{hotel} ({backend})", True, f"{machine} ({user_name})", sessions
-            finally:
-                sdk.close()
-
-        active_path = get_active_database_path()
-        using_custom = is_using_custom_database()
-        cm = get_concurrency_manager()
-        if send_heartbeat:
-            cm.heartbeat()
-        active_sessions = cm.get_active_sessions()
-        return active_path, using_custom, cm.user_display, active_sessions
+        sdk = get_shared_api_client()
+        compat = sdk.check_compatibility(timeout=3.0)
+        machine = socket.gethostname()
+        user_name = os.environ.get("USERNAME") or os.environ.get("USER") or "Client"
+        if _REMOTE_SESSION_ID is None:
+            existing_sid = get_remote_client_session_id()
+            reg = sdk.core.register_session(
+                machine_name=machine,
+                user_name=user_name,
+                session_id=existing_sid,
+            )
+            _REMOTE_SESSION_ID = str(reg.get("session_id") or existing_sid or "")
+            set_remote_client_session_id(_REMOTE_SESSION_ID)
+        elif send_heartbeat and _REMOTE_SESSION_ID:
+            sdk.core.heartbeat_session(_REMOTE_SESSION_ID)
+        sessions = sdk.core.list_active_sessions()
+        hotel = str(compat.get("hotel_name") or "").strip() or profile.server_url
+        backend = str(compat.get("db_backend") or "firebird")
+        return f"http://{hotel} ({backend})", True, f"{machine} ({user_name})", sessions
 
     def _on_refresh_finished(self, snapshot: Any) -> None:
         """Gestisce l'evento o il callback relativo a aggiornamento completato (`_on_refresh_finished`) di `StatusMonitor`.
@@ -315,41 +240,10 @@ class StatusMonitor:
         self._refresh_worker = stop_background_task(self._refresh_worker)
 
         global _REMOTE_SESSION_ID
-        profile = get_active_server_profile()
-        if is_http_thin_client():
-            if _REMOTE_SESSION_ID:
-                try:
-                    sdk = PaoloSoftApiClient.from_profile(profile)
-                    try:
-                        sdk.core.unregister_session(_REMOTE_SESSION_ID)
-                    finally:
-                        sdk.close()
-                except Exception:
-                    pass
-                _REMOTE_SESSION_ID = None
-                set_remote_client_session_id(None)
-            return
-
-        try:
-            active_db = get_active_database_path()
-        except Exception:
-            active_db = ""
-
-        try:
-            cm = get_concurrency_manager()
-            cm.release_all_locks()
-            cm.unregister()
-        except Exception:
-            pass
-
-        try:
-            checkpoint_active_database()
-            get_engine().dispose()
-        except Exception:
-            pass
-
-        if active_db:
+        if _REMOTE_SESSION_ID:
             try:
-                launch_background_backup(active_db)
+                get_shared_api_client().core.unregister_session(_REMOTE_SESSION_ID)
             except Exception:
                 pass
+            _REMOTE_SESSION_ID = None
+            set_remote_client_session_id(None)

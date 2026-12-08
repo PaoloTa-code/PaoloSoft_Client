@@ -31,10 +31,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
 from core.paths import resource_path
+from core.progress_utils import compute_clamped_step_progress
 from core.property_profile import get_property_profile
-from core.ui_ports import create_background_task
+from core.ui_ports import create_background_task, stop_background_task
 from features.quotes.domain.pms import (
     DEFAULT_PMS_PAYMENT_METHODS,
     PMS_RESERVATION_STATUSES,
@@ -88,14 +88,7 @@ class PmsInsertDialog(QDialog):
         """
         super().__init__(parent)
         self.request = request
-        if pms_service is not None:
-            self.pms_service = pms_service
-        elif is_http_thin_client():
-            self.pms_service = get_pms_service_client()
-        else:
-            from features.quotes.pms_service import PmsApplicationService
-
-            self.pms_service = PmsApplicationService()
+        self.pms_service = pms_service if pms_service is not None else get_pms_service_client()
         self.initial_headless = initial_headless
         self.already_inserted_at = already_inserted_at
         self.already_inserted_notes = already_inserted_notes
@@ -150,20 +143,10 @@ class PmsInsertDialog(QDialog):
             str: Template personalizzato configurato oppure stringa vuota.
         """
         try:
-            if is_http_thin_client():
-                from api_sdk.remote_catalogs import CatalogHttpCache
+            from api_sdk.remote_catalogs import CatalogHttpCache
 
-                settings = CatalogHttpCache.get_system_settings()
-                return str(getattr(settings, "pms_option_release_note_template", None) or "").strip()
-            from core.db.engine import get_session
-            from core.db.models import SystemSettings
-
-            session = get_session()
-            try:
-                settings = session.query(SystemSettings).first()
-                return str(getattr(settings, "pms_option_release_note_template", None) or "").strip()
-            finally:
-                session.close()
+            settings = CatalogHttpCache.get_system_settings()
+            return str(getattr(settings, "pms_option_release_note_template", None) or "").strip()
         except Exception:
             return ""
 
@@ -1682,16 +1665,10 @@ class PmsInsertDialog(QDialog):
         if hasattr(self.pms_service, "as_pms_client"):
             client = self.pms_service.as_pms_client(headless_override=headless_mode)
         else:
-            from core.db.engine import get_session
-
-            session = get_session()
-            try:
-                client = self.pms_service.get_client(
-                    session=session,
-                    headless_override=headless_mode,
-                )
-            finally:
-                session.close()
+            client = self.pms_service.get_client(
+                session=None,
+                headless_override=headless_mode,
+            )
 
         if not self._run_async:
             res = client.insert_reservation(
@@ -1733,15 +1710,11 @@ class PmsInsertDialog(QDialog):
             total (int): Numero totale di passi previsti per l'operazione.
             message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.
         """
-        if total > 0 and self.progress_bar.maximum() != total:
-            self.progress_bar.setMaximum(total)
-        clamped_step = max(0, min(step, self.progress_bar.maximum()))
-        # Keep progress bar at max-1 until final completion finishes so 100% truly means saved!
-        display_val = (
-            min(clamped_step, max(1, self.progress_bar.maximum() - 1))
-            if clamped_step >= self.progress_bar.maximum()
-            else clamped_step
+        effective_max, display_val = compute_clamped_step_progress(
+            step, total, self.progress_bar.maximum()
         )
+        if self.progress_bar.maximum() != effective_max:
+            self.progress_bar.setMaximum(effective_max)
         self.progress_bar.setValue(display_val)
         self.current_step_lbl.setText(
             self.tr("⏳ Fase {step}/{total}: {msg}").format(
@@ -1811,23 +1784,6 @@ class PmsInsertDialog(QDialog):
             for w in result.warnings:
                 self._append_log(f"⚠️ Avviso: {w}")
 
-            if self.request.document_id is not None and not is_http_thin_client() and not hasattr(self.pms_service, "as_pms_client"):
-                from core.db.engine import get_session
-
-                session = get_session()
-                try:
-                    self.pms_service.record_pms_insertion(
-                        session=session,
-                        document_id=self.request.document_id,
-                        result=result,
-                        request=getattr(self, "_active_request", self.request),
-                    )
-                except Exception as db_exc:
-                    session.rollback()
-                    self._append_log(f"⚠️ Impossibile registrare timestamp PMS locale: {db_exc}")
-                finally:
-                    session.close()
-
             self.close_btn.setText(self.tr("Chiudi"))
             self.start_btn.setVisible(False)
 
@@ -1860,16 +1816,10 @@ class PmsInsertDialog(QDialog):
             )
 
     def _stop_payment_methods_worker(self) -> None:
-        """Arresto pulito di un eventuale caricamento in background delle modalità di pagamento (`_stop_payment_methods_worker`)."""
+        """Arresto pulito e non bloccante di un eventuale caricamento in background delle modalità di pagamento (`_stop_payment_methods_worker`)."""
         worker = getattr(self, "_payment_methods_worker", None)
         if worker is not None:
-            try:
-                worker.result_ready.disconnect(self._on_payment_methods_loaded)
-            except Exception:
-                pass
-            if worker.isRunning():
-                worker.quit()
-                worker.wait(1000)
+            stop_background_task(worker)
             self._payment_methods_worker = None
 
     def reject(self) -> None:

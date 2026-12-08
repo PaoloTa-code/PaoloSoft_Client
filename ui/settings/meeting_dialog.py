@@ -23,8 +23,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QTableWidgetItem,
 )
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
 from .common import _get_supported_languages
 from .layout_dialog import LayoutEditDialog
@@ -206,90 +205,42 @@ class MeetingRoomDialog(QDialog):
         self.load_data()
 
     def load_data(self):
-        """Carica e inizializza dati (`load_data`) di `MeetingRoomDialog`."""
+        """Carica i dati della sala meeting e dei relativi layout dal Server HTTP (`load_data`)."""
         default_seeds = [
             ("a Platea", "Theater", 30, True),
             ("a Ferro di Cavallo", "U-Shape", 18, False),
             ("Banchi di Scuola", "Classroom", 20, False),
             ("Tavolo Unico", "Boardroom", 14, False),
         ]
-        if is_http_thin_client():
-            rooms = CatalogHttpCache.get_items("meeting_rooms", force_refresh=True)
-            if self.item_id:
-                room = next((r for r in rooms if r.id == self.item_id), None)
-                if room:
-                    self.order_input.setValue(room.sort_order or 0)
-                    self.net_rate_input.setValue(room.default_net_rate or 400.0)
-                    self.max_pax_input.setValue(room.max_occupancy or 30)
-                    for code, inp in self.name_inputs.items():
-                        inp.setText(room.get_raw_localized("name", code))
-                    for code, inp in self.desc_inputs.items():
-                        inp.setPlainText(room.get_raw_localized("description", code))
-                    for lay in sorted(room.layouts, key=lambda l: (l.sort_order, l.id or 0)):
-                        self.layouts_data.append({
-                            "id": lay.id,
-                            "translations": extract_item_translations(lay),
-                            "max_occupancy": lay.max_occupancy or 30,
-                            "is_default": bool(lay.is_default),
-                            "sort_order": lay.sort_order,
-                        })
-            else:
-                self.order_input.setValue(len(rooms))
-                for i, (it, en, pax, is_def) in enumerate(default_seeds):
+        rooms = CatalogHttpCache.get_items("meeting_rooms", force_refresh=True)
+        if self.item_id:
+            room = next((r for r in rooms if r.id == self.item_id), None)
+            if room:
+                self.order_input.setValue(room.sort_order or 0)
+                self.net_rate_input.setValue(room.default_net_rate or 400.0)
+                self.max_pax_input.setValue(room.max_occupancy or 30)
+                for code, inp in self.name_inputs.items():
+                    inp.setText(room.get_raw_localized("name", code))
+                for code, inp in self.desc_inputs.items():
+                    inp.setPlainText(room.get_raw_localized("description", code))
+                for lay in sorted(room.layouts, key=lambda l: (l.sort_order, l.id or 0)):
                     self.layouts_data.append({
-                        "id": None,
-                        "translations": {"name": {"IT": it, "EN": en}},
-                        "max_occupancy": pax,
-                        "is_default": is_def,
-                        "sort_order": i,
+                        "id": lay.id,
+                        "translations": extract_item_translations(lay),
+                        "max_occupancy": lay.max_occupancy or 30,
+                        "is_default": bool(lay.is_default),
+                        "sort_order": lay.sort_order,
                     })
-            self.refresh_layouts_table()
-            return
-
-        from core.db.engine import get_session
-
-        room_model, layout_model = _resolve_meeting_models()
-        session = get_session()
-        try:
-            if self.item_id:
-                room = session.get(self.model_class or room_model, self.item_id)
-                if room:
-                    self.order_input.setValue(room.sort_order or 0)
-                    self.net_rate_input.setValue(room.default_net_rate or 400.0)
-                    self.max_pax_input.setValue(room.max_occupancy or 30)
-                    for code, inp in self.name_inputs.items():
-                        inp.setText(room.get_raw_localized("name", code))
-                    for code, inp in self.desc_inputs.items():
-                        inp.setPlainText(room.get_raw_localized("description", code))
-
-                    db_layouts = (
-                        session.query(layout_model)
-                        .filter_by(meeting_room_id=room.id)
-                        .order_by(layout_model.sort_order.asc(), layout_model.id.asc())
-                        .all()
-                    )
-                    for l in db_layouts:
-                        self.layouts_data.append({
-                            "id": l.id,
-                            "translations": l._load_translations(),
-                            "max_occupancy": l.max_occupancy or 30,
-                            "is_default": bool(l.is_default),
-                            "sort_order": l.sort_order,
-                        })
-            else:
-                max_order = session.query(self.model_class or room_model).count()
-                self.order_input.setValue(max_order)
-                for i, (it, en, pax, is_def) in enumerate(default_seeds):
-                    self.layouts_data.append({
-                        "id": None,
-                        "translations": {"name": {"IT": it, "EN": en}},
-                        "max_occupancy": pax,
-                        "is_default": is_def,
-                        "sort_order": i,
-                    })
-        finally:
-            session.close()
-
+        else:
+            self.order_input.setValue(len(rooms))
+            for i, (it, en, pax, is_def) in enumerate(default_seeds):
+                self.layouts_data.append({
+                    "id": None,
+                    "translations": {"name": {"IT": it, "EN": en}},
+                    "max_occupancy": pax,
+                    "is_default": is_def,
+                    "sort_order": i,
+                })
         self.refresh_layouts_table()
 
     def refresh_layouts_table(self):
@@ -425,86 +376,36 @@ class MeetingRoomDialog(QDialog):
         if not def_l and self.layouts_data:
             self.layouts_data[0]["is_default"] = True
 
-        if is_http_thin_client():
-            translations = {
-                "name": {code: inp.text().strip() for code, inp in self.name_inputs.items()},
-                "description": {code: inp.toPlainText() for code, inp in self.desc_inputs.items()},
-            }
-            payload = {
-                "sort_order": self.order_input.value(),
-                "default_net_rate": self.net_rate_input.value(),
-                "max_occupancy": self.max_pax_input.value(),
-                "translations": translations,
-                "layouts": [
-                    {
-                        "translations": l_item.get("translations") or {},
-                        "max_occupancy": l_item.get("max_occupancy", 30),
-                        "sort_order": idx,
-                        "is_default": bool(l_item.get("is_default", False)),
-                    }
-                    for idx, l_item in enumerate(self.layouts_data)
-                ],
-            }
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                if self.item_id:
-                    sdk.core.update_catalog_item("meeting_rooms", int(self.item_id), payload)
-                else:
-                    sdk.core.create_catalog_item("meeting_rooms", payload)
-                CatalogHttpCache.invalidate()
-                super().accept()
-            except Exception as e:
-                QMessageBox.critical(
-                    self,
-                    self.tr("Errore"),
-                    self.tr("Impossibile salvare la sala meeting: {error}").format(error=str(e)),
-                )
-            finally:
-                sdk.close()
-            return
-
-        from core.db.engine import get_session
-
-        room_model, layout_model = _resolve_meeting_models()
-        target_model = self.model_class or room_model
-        session = get_session()
+        translations = {
+            "name": {code: inp.text().strip() for code, inp in self.name_inputs.items()},
+            "description": {code: inp.toPlainText() for code, inp in self.desc_inputs.items()},
+        }
+        payload = {
+            "sort_order": self.order_input.value(),
+            "default_net_rate": self.net_rate_input.value(),
+            "max_occupancy": self.max_pax_input.value(),
+            "translations": translations,
+            "layouts": [
+                {
+                    "translations": l_item.get("translations") or {},
+                    "max_occupancy": l_item.get("max_occupancy", 30),
+                    "sort_order": idx,
+                    "is_default": bool(l_item.get("is_default", False)),
+                }
+                for idx, l_item in enumerate(self.layouts_data)
+            ],
+        }
+        sdk = get_shared_api_client()
         try:
             if self.item_id:
-                room = session.get(target_model, self.item_id)
+                sdk.core.update_catalog_item("meeting_rooms", int(self.item_id), payload)
             else:
-                room = target_model()
-                session.add(room)
-
-            for code, inp in self.name_inputs.items():
-                room.set_localized("name", code, inp.text().strip())
-            for code, inp in self.desc_inputs.items():
-                room.set_localized("description", code, inp.toPlainText())
-
-            room.sort_order = self.order_input.value()
-            room.default_net_rate = self.net_rate_input.value()
-            room.max_occupancy = self.max_pax_input.value()
-
-            session.flush()
-
-            session.query(layout_model).filter_by(meeting_room_id=room.id).delete()
-            for idx, l_item in enumerate(self.layouts_data):
-                layout_obj = layout_model(
-                    meeting_room_id=room.id,
-                    translations=l_item.get("translations") or {},
-                    max_occupancy=l_item.get("max_occupancy", 30),
-                    sort_order=idx,
-                    is_default=bool(l_item.get("is_default", False)),
-                )
-                session.add(layout_obj)
-
-            session.commit()
+                sdk.core.create_catalog_item("meeting_rooms", payload)
+            CatalogHttpCache.invalidate()
             super().accept()
         except Exception as e:
-            session.rollback()
             QMessageBox.critical(
                 self,
                 self.tr("Errore"),
                 self.tr("Impossibile salvare la sala meeting: {error}").format(error=str(e)),
             )
-        finally:
-            session.close()

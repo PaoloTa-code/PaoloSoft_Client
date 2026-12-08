@@ -3,9 +3,7 @@ from __future__ import annotations
 
 
 def register_settings_page_adapters() -> None:
-    """Avvia, configura o prepara impostazioni pagina adattatori (`register_settings_page_adapters`) (della shell principale PyQt6).
-    """
-    from api_sdk.client_config import is_http_thin_client
+    """Registra gli adattatori delle pagine Impostazioni per il Thin Client HTTP (`register_settings_page_adapters`)."""
     from features.breakfast.ui.breakfast_settings import register_breakfast_settings_tab
     from features.housekeeping.ui.housekeeping_settings import register_housekeeping_settings_tab
     from features.quotes.domain.pms import DEFAULT_OPTION_EXPIRED_TEMPLATES
@@ -23,24 +21,11 @@ def register_settings_page_adapters() -> None:
     from ui.settings.registry import CrudModelHook, PmsSettingsPort, SettingsPageRegistry
 
     register_quotes_settings_adapters(SettingsPageRegistry, hook_cls=CrudModelHook)
-    if not is_http_thin_client():
-        from features.quotes.option_expiration_store import OptionExpirationStore
-        from features.quotes.option_expirations import OptionExpirationService
-        from features.quotes.pms_service import PmsApplicationService
-
-        pms_cls = PmsApplicationService
-        opt_svc_cls = OptionExpirationService
-        opt_store = OptionExpirationStore
-    else:
-        pms_cls = PmsServiceClient
-        opt_svc_cls = None
-        opt_store = None
-
     SettingsPageRegistry.register_pms_port(
         PmsSettingsPort(
-            pms_service_cls=pms_cls,
-            option_expiration_service_cls=opt_svc_cls,
-            option_expiration_store=opt_store,
+            pms_service_cls=PmsServiceClient,
+            option_expiration_service_cls=None,
+            option_expiration_store=None,
             default_option_expired_templates=DEFAULT_OPTION_EXPIRED_TEMPLATES,
             note_engine=PmsNoteTemplateEngine,
             note_context_cls=PmsNoteContext,

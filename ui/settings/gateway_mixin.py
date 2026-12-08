@@ -19,9 +19,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMessageBox,
 )
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
-from core.config import is_local_service_url
 from core.exceptions import ConfigurationFormatError
 from core.paths import resource_path
 from microservices.clients.payments_client import PaymentsServiceClient
@@ -78,13 +76,7 @@ class SettingsGatewayMixin:
         except Exception:
             pass
         if self.gw_provider_combo.count() == 0:
-            try:
-                from services.teya.factory import PaymentGatewayFactory
-
-                for pid, disp in PaymentGatewayFactory.get_supported_providers():
-                    self.gw_provider_combo.addItem(f"{disp} ({pid})", pid)
-            except ImportError:
-                self.gw_provider_combo.addItem("Teya Business (teya)", "teya")
+            self.gw_provider_combo.addItem("Teya Business (teya)", "teya")
         gw_layout.addRow(self.tr("Provider Gateway:"), self.gw_provider_combo)
 
         self.teya_url_input = QLineEdit()
@@ -357,46 +349,10 @@ class SettingsGatewayMixin:
             import logging
 
             logging.getLogger(__name__).warning(
-                "Payments service unreachable during settings load, falling back to local DB: %s",
+                "Payments service unreachable during settings load: %s",
                 exc,
             )
-
-        from api_sdk.client_config import get_active_server_profile, is_http_thin_client
-
-        if is_http_thin_client() or not is_local_service_url(get_active_server_profile().server_url):
             return
-
-        from core.db.engine import get_session
-        from core.db.models import SystemSettings
-
-        self._has_saved_teya_password = False
-        session = get_session()
-        try:
-            settings = session.query(SystemSettings).first()
-            if settings:
-                active_provider = getattr(settings, "payment_gateway_provider", "teya") or "teya"
-                idx = self.gw_provider_combo.findData(active_provider)
-                if idx >= 0:
-                    self.gw_provider_combo.setCurrentIndex(idx)
-                self.teya_url_input.setText(getattr(settings, "teya_url", "https://business.teya.com") or "https://business.teya.com")
-                self.teya_username_input.setText(getattr(settings, "teya_username", "") or "")
-                self.teya_password_input.setText(getattr(settings, "teya_password", "") or "")
-                self.teya_template_input.setText(
-                    getattr(settings, "teya_default_description_template", "")
-                    or DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE
-                )
-                self._update_teya_template_preview()
-                tgt = getattr(settings, "payment_link_default_target", "total") or "total"
-                idx = self.teya_default_target_combo.findData(tgt)
-                if idx >= 0:
-                    self.teya_default_target_combo.setCurrentIndex(idx)
-                self.teya_default_enabled_cb.setChecked(bool(getattr(settings, "payment_link_enabled_by_default", False)))
-            if hasattr(self, "teya_headers_editor"):
-                from services.browser_headers_store import get_provider_request_headers
-
-                self.teya_headers_editor.set_headers(get_provider_request_headers("teya"))
-        finally:
-            session.close()
 
     def save_payment_gateway_settings(self):
         """Salva in modo persistente pagamento gateway di pagamento impostazioni (`save_payment_gateway_settings`) di `SettingsGatewayMixin`.
@@ -490,7 +446,7 @@ class SettingsGatewayMixin:
         self.gw_status_lbl.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 11px;")
         self.test_teya_btn.setEnabled(False)
 
-        use_unattended = is_http_thin_client()
+        use_unattended = True
         if not self._run_verify_async:
             ok, msg = client.verify_session(
                 headless=True,
@@ -539,7 +495,7 @@ class SettingsGatewayMixin:
             self.gw_status_lbl.setText(self.tr("❌ Verifica fallita"))
             self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
             low_msg = str(msg or "").lower()
-            if is_http_thin_client() and any(
+            if any(
                 k in low_msg for k in ("teya_interactive_login_required", "captcha", "verifica interattiva", "409")
             ):
                 reply = QMessageBox.question(

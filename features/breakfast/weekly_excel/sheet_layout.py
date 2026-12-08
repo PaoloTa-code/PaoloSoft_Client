@@ -7,13 +7,13 @@ import re
 from datetime import date, timedelta
 from typing import Any, List, Optional
 
-try:
-    import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
+# Il Thin Client delega ogni generazione/modifica .xlsx al microservizio `document` del Server.
+openpyxl: Any = None
+Alignment: Any = None
+Font: Any = None
+PatternFill: Any = None
+get_column_letter: Any = None
+HAS_OPENPYXL = False
 
 logger = logging.getLogger(__name__)
 

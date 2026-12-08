@@ -6,60 +6,29 @@ from PyQt6.QtWidgets import QApplication
 
 
 def _get_supported_languages(session: Any = None) -> list[tuple[str, str]]:
-    """Recupera le lingue supportate via API HTTP Server (o sessione passata esplicitamente) (`_get_supported_languages`).
+    """Recupera le lingue supportate dal Server tramite API HTTP (`_get_supported_languages`).
 
     Args:
-        session (Any): Eventuale sessione ORM legacy opzionale; se `None` interroga il Server HTTP.
+        session (Any): Parametro ignorato nel Thin Client HTTP (mantenuto per firma compatibile).
 
     Returns:
         list[tuple[str, str]]: Elenco coppie `(codice, descrizione)` delle lingue configurate.
     """
-    from api_sdk.client_config import is_http_thin_client
-
-    if session is None:
-        try:
-            from api_sdk.client import PaoloSoftApiClient
-
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                rows = sdk.core.list_languages()
-            finally:
-                sdk.close()
-            result = [
-                (str(r.get("code") or "").strip().upper(), str(r.get("name") or r.get("code") or "").strip())
-                for r in rows
-                if isinstance(r, dict) and r.get("code")
-            ]
-            if result:
-                return result
-        except Exception:
-            if is_http_thin_client():
-                return [("IT", "Italiano"), ("EN", "English")]
-
-    if is_http_thin_client() and session is None:
-        return [("IT", "Italiano"), ("EN", "English")]
-
-    from core.db.engine import get_session
-    from core.db.models import SupportedLanguage
-
-    own_session = session is None
-    if own_session:
-        session = get_session()
+    _ = session
     try:
-        rows = (
-            session.query(SupportedLanguage)
-            .order_by(SupportedLanguage.sort_order.asc(), SupportedLanguage.id.asc())
-            .all()
-        )
+        from api_sdk.client import get_shared_api_client
+
+        rows = get_shared_api_client().core.list_languages()
         result = [
-            (r.code.strip().upper(), r.name or r.code.strip().upper())
+            (str(r.get("code") or "").strip().upper(), str(r.get("name") or r.get("code") or "").strip())
             for r in rows
-            if r.code
+            if isinstance(r, dict) and r.get("code")
         ]
-        return result if result else [("IT", "Italiano"), ("EN", "English")]
-    finally:
-        if own_session:
-            session.close()
+        if result:
+            return result
+    except Exception:
+        pass
+    return [("IT", "Italiano"), ("EN", "English")]
 
 
 def _notify_generator_refresh() -> None:

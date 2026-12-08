@@ -1,17 +1,9 @@
-"""Modulo `features/quotes/availability.py` dedicato a disponibilità (del modulo Preventivi e Conferme)."""
+"""Modulo `features/quotes/availability.py` dedicato al matching cataloghi disponibilità sul Thin Client."""
+from __future__ import annotations
+
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Optional
-
-from features.quotes.domain.scraping import (
-    AvailabilityQuery,
-    ScrapedAvailabilityResult,
-    ScrapedRoomOffer,
-)
-
-if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
-    from features.quotes.scraping.base import BaseBookingScraper
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -86,16 +78,9 @@ class CatalogMatcher:
             board_bases (Optional[list[Any]]): Lista opzionale trattamenti (ORM o DTO).
         """
         self._session = session
-        if room_types is None or rate_plans is None or board_bases is None:
-            from features.quotes.persistence.models import BoardBasis, RatePlan, RoomType
-
-            self._room_types = room_types if room_types is not None else session.query(RoomType).all()
-            self._rate_plans = rate_plans if rate_plans is not None else session.query(RatePlan).all()
-            self._board_bases = board_bases if board_bases is not None else session.query(BoardBasis).all()
-        else:
-            self._room_types = list(room_types)
-            self._rate_plans = list(rate_plans)
-            self._board_bases = list(board_bases)
+        self._room_types = list(room_types or [])
+        self._rate_plans = list(rate_plans or [])
+        self._board_bases = list(board_bases or [])
 
         # Precompute O(1) exact maps + small cached lists (OPT-06)
         self._rt_exact: dict[str, int] = {}
@@ -270,69 +255,3 @@ class CatalogMatcher:
             return self._bb_ro_id
 
         return None
-
-
-class WebAvailabilityService:
-    """Classe `WebAvailabilityService` che rappresenta e gestisce web disponibilità servizio (del modulo Preventivi e Conferme).
-
-    Attributes:
-        _scraper: Parametro relativo a scraper web (`_scraper`).
-    """
-
-    def __init__(self, scraper: Optional["BaseBookingScraper"] = None) -> None:
-        """Inizializza una nuova istanza di `WebAvailabilityService` configurando lo stato interno e le dipendenze.
-
-        Args:
-            scraper (Optional[BaseBookingScraper]): Parametro relativo a scraper web (`scraper`).
-        """
-        if scraper is None:
-            from features.quotes.scraping.factory import BookingScraperFactory
-
-            scraper = BookingScraperFactory.get_scraper()
-        self._scraper = scraper
-
-    def fetch_and_match(
-        self, query: AvailabilityQuery, session: Session
-    ) -> ScrapedAvailabilityResult:
-        """Recupera e restituisce e corrispondenza (`fetch_and_match`) di `WebAvailabilityService`.
-
-        Args:
-            query (AvailabilityQuery): Oggetto query contenente i criteri di ricerca, importo o stato pagamento.
-            session (Session): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-
-        Returns:
-            ScrapedAvailabilityResult: Istanza di `ScrapedAvailabilityResult` risultante dall'esecuzione.
-        """
-        result = self._scraper.fetch_availability(query)
-        matcher = CatalogMatcher(session)
-
-        matched_offers: list[ScrapedRoomOffer] = []
-        for offer in result.offers:
-            matched_rt_id = matcher.match_room_type_id(offer.raw_room_name)
-            matched_rp_id = matcher.match_rate_plan_id(offer.raw_rate_plan_name, offer.cancellation_summary)
-            matched_bb_id = matcher.match_board_basis_id(offer.raw_board_name)
-
-            matched_offers.append(
-                ScrapedRoomOffer(
-                    raw_room_name=offer.raw_room_name,
-                    raw_rate_plan_name=offer.raw_rate_plan_name,
-                    raw_board_name=offer.raw_board_name,
-                    price=offer.price,
-                    rate_type=offer.rate_type,
-                    nights=offer.nights,
-                    matched_room_type_id=matched_rt_id,
-                    matched_rate_plan_id=matched_rp_id,
-                    matched_board_basis_id=matched_bb_id,
-                    currency=offer.currency,
-                    cancellation_summary=offer.cancellation_summary,
-                    metadata=offer.metadata,
-                )
-            )
-
-        return ScrapedAvailabilityResult(
-            query=result.query,
-            offers=tuple(matched_offers),
-            source_provider=result.source_provider,
-            raw_response_info=result.raw_response_info,
-            error_message=getattr(result, "error_message", None),
-        )

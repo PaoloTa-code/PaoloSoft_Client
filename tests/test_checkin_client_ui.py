@@ -15,13 +15,41 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from core.exceptions import CheckinValidationError
-from features.checkin.ui.checkin_dialog import CheckinDesktopDialog
+from features.checkin.ui.checkin_dialog import (
+    CheckinDesktopDialog,
+    ManualMediaPurgeDialog,
+    _MunicipalityPickerWidget,
+)
 from features.checkin.ui.pairing_dialog import SmartphonePairingDialog, render_qr_pixmap
+from features.checkin.ui.photo_viewer import CheckinPhotoViewerWidget
 from features.checkin.ui.qr_encoder import encode_qr_matrix
 from microservices.clients.checkin_client import CheckinServiceClient
 from microservices.clients.factory import ServiceClientRegistry
 
 _QAPP_REF: QApplication | None = None
+
+
+@pytest.fixture(autouse=True)
+def _sync_checkin_ui_for_deterministic_tests(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Disattiva il threading asincrono nei test unitari sincroni, lasciandolo attivo nei test esplicitamente asincroni (`_sync_checkin_ui_for_deterministic_tests`).
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Fixture pytest per override temporanei.
+        request (pytest.FixtureRequest): Contesto del test corrente.
+    """
+    if "async" in request.node.name:
+        return
+    for cls in (
+        CheckinDesktopDialog,
+        SmartphonePairingDialog,
+        CheckinPhotoViewerWidget,
+        _MunicipalityPickerWidget,
+        ManualMediaPurgeDialog,
+    ):
+        monkeypatch.setattr(cls, "_run_async", False)
 
 
 def _ensure_qapp() -> QApplication:
@@ -1298,6 +1326,105 @@ def test_guest_slot_editor_highlights_yellow_and_red_fields_and_clears_on_edit()
         assert ed.first_name_ed.validator().validate("MÜLLER", 0)[0] == QValidator.State.Acceptable
     finally:
         ed.close()
+
+
+def test_checkin_dialogs_run_http_async_off_main_thread() -> None:
+    """Verifica che `CheckinDesktopDialog`, `CheckinPhotoViewerWidget` e `SmartphonePairingDialog` eseguano le chiamate HTTP fuori dal thread UI Qt quando `_run_async=True` (`test_checkin_dialogs_run_http_async_off_main_thread`)."""
+    import threading
+    import time
+
+    app = _ensure_qapp()
+    main_tid = threading.get_ident()
+    observed_threads: list[tuple[str, int]] = []
+    sample_png = _tiny_png_bytes()
+
+    sess = {
+        "id": "sess-async-1",
+        "room_number": "301",
+        "room_type_label": "SUITE",
+        "arrival_date": "2026-12-08",
+        "departure_date": "2026-12-10",
+        "main_guest_name": "VERDI GIUSEPPE",
+        "status": "QUEUED_FOR_PC",
+        "guarantee_media": [],
+        "guests": [
+            {
+                "id": "g-a1",
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {"last_name": "VERDI", "first_name": "GIUSEPPE"},
+                "media": [
+                    {
+                        "id": "med-async-1",
+                        "media_role": "DOC_FRONT",
+                        "mime_type": "image/png",
+                        "width": 4,
+                        "height": 4,
+                        "file_size_bytes": len(sample_png),
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed_threads.append((request.url.path, threading.get_ident()))
+        p = request.url.path
+        if p == "/api/v1/checkin/status":
+            return httpx.Response(200, json={"ok": True, "ollama_reachable": True, "vlm_model_available": True, "vlm_model": "qwen2.5vl:7b"})
+        if p == "/api/v1/checkin/pair/code":
+            return httpx.Response(200, json={"code": "ASYN-1234", "pairing_url": "http://192.168.1.2:27400/checkin/pair?code=ASYN-1234", "checkin_url": "http://192.168.1.2:27400/checkin", "ttl_seconds": 300})
+        if p == "/api/v1/checkin/devices":
+            return httpx.Response(200, json={"ok": True, "items": [{"device_id": "d1", "label": "iPad Async", "platform": "iPadOS"}]})
+        if p in ("/api/v1/checkin/lookups/documents", "/api/v1/checkin/lookups/countries"):
+            return httpx.Response(200, json={"ok": True, "items": []})
+        if p == "/api/v1/checkin/sessions":
+            return httpx.Response(200, json={"ok": True, "items": [sess]})
+        if p == "/api/v1/checkin/sessions/sess-async-1":
+            return httpx.Response(200, json={"ok": True, "session": sess})
+        if p == "/api/v1/checkin/media/med-async-1":
+            return httpx.Response(200, content=sample_png, headers={"Content-Type": "image/png"})
+        return httpx.Response(404)
+
+    def _wait_until(predicate: Any, timeout_sec: float = 4.0) -> None:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            app.processEvents()
+            if predicate():
+                return
+            time.sleep(0.01)
+        assert predicate(), "Timeout attesa completamento worker asincroni Check-in"
+
+    reg = ServiceClientRegistry(
+        transports={"core_api": httpx.MockTransport(handler)},
+        unified_base_url="http://test.local",
+        api_token="tok",
+    )
+
+    assert CheckinDesktopDialog._run_async is True
+    assert SmartphonePairingDialog._run_async is True
+    assert CheckinPhotoViewerWidget._run_async is True
+
+    pair_dlg = SmartphonePairingDialog(client=reg.checkin)
+    try:
+        _wait_until(lambda: pair_dlg.code_label.text() == "ASYN-1234" and pair_dlg.devices_table.rowCount() == 1)
+    finally:
+        pair_dlg.close()
+
+    desk_dlg = CheckinDesktopDialog(client=reg.checkin)
+    try:
+        _wait_until(
+            lambda: desk_dlg.queue_table.rowCount() == 1
+            and desk_dlg.photo_viewer.btn_fullscreen.isEnabled()
+            and "AI GPU OK" in desk_dlg.gpu_status_label.text()
+        )
+    finally:
+        desk_dlg.close()
+
+    assert observed_threads, "Attesa almeno una richiesta HTTP asincrona"
+    assert all(tid != main_tid for _path, tid in observed_threads), f"Chiamata HTTP sul thread principale: {observed_threads}"
+
 
 
 

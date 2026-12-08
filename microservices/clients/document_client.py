@@ -92,8 +92,7 @@ def _materialize_binary_if_needed(resp: dict[str, Any], local_output_path: Optio
 
 
 class DocumentServiceClient(BaseServiceClient):
-    """Modello ORM SQLAlchemy `DocumentServiceClient` per la persistenza di documento servizio client (dell'architettura Microservizi FastAPI).
-    """
+    """Client HTTP `DocumentServiceClient` verso il microservizio `document` per il rendering HTML/PDF/DOCX/Excel."""
 
     def __init__(self, **kwargs: Any) -> None:
         """Inizializza una nuova istanza di `DocumentServiceClient` configurando lo stato interno e le dipendenze.

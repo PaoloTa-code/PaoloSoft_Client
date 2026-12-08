@@ -187,6 +187,10 @@ if (-not $SkipShortcut) {
         $sc.TargetPath = Join-Path $ClientDir "Avvia-Client.bat"
         $sc.WorkingDirectory = $ClientDir
         $sc.Description = "PaoloSoft Thin Client — $ProfileName ($ServerUrl)"
+        $icoPath = Join-Path $ClientDir "assets\icon.ico"
+        if (Test-Path $icoPath) {
+            $sc.IconLocation = "$icoPath,0"
+        }
         $sc.Save()
         Write-Host "      [OK] Collegamento Desktop creato: $shortcutPath" -ForegroundColor Green
     } catch {

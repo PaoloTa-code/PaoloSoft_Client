@@ -76,7 +76,7 @@ def shutdown_all_background_tasks(timeout_ms: int = 1500) -> None:
         tasks = list(_ACTIVE_TASKS)
     for worker in tasks:
         try:
-            stop_background_task(worker, timeout_ms=timeout_ms)
+            stop_background_task(worker, timeout_ms=timeout_ms, block=True)
         except Exception:
             pass
 
@@ -153,6 +153,7 @@ class BackgroundTask(QThread):
         self._initial_progress = initial_progress
         self._initial_step = initial_step
         self._cancel_event = threading.Event()
+        self._emit_lock = threading.Lock()
         self._owner_alive = True
         self._owner_ref = weakref.ref(parent) if parent is not None else None
 
@@ -172,7 +173,8 @@ class BackgroundTask(QThread):
         Args:
             *_args (Any): Parametro relativo a argomenti (`_args`).
         """
-        self._owner_alive = False
+        with self._emit_lock:
+            self._owner_alive = False
         self.cancel()
 
     def _on_thread_finished(self) -> None:
@@ -191,12 +193,13 @@ class BackgroundTask(QThread):
         Returns:
             bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
         """
-        if not self._owner_alive:
-            return False
-        if self._owner_ref is not None and self._owner_ref() is None:
-            self._owner_alive = False
-            return False
-        return True
+        with self._emit_lock:
+            if not self._owner_alive:
+                return False
+            if self._owner_ref is not None and self._owner_ref() is None:
+                self._owner_alive = False
+                return False
+            return True
 
     def cancel(self) -> None:
         """Esegue l'operazione di annullamento (`cancel`) di `BackgroundTask`."""
@@ -261,19 +264,31 @@ class BackgroundTask(QThread):
             if self._error_fallback is not None:
                 try:
                     fallback_result = self._error_fallback(exc)
-                    self.result_ready.emit(_enrich_error_fallback_result(fallback_result, exc))
+                    if self._should_emit() and not self._cancel_event.is_set():
+                        self.result_ready.emit(_enrich_error_fallback_result(fallback_result, exc))
                     return
                 except Exception:
-                    pass
-            self.error.emit(formatted_err)
+                    logger.exception("Errore durante l'esecuzione di error_fallback in BackgroundTask")
+            if self._should_emit() and not self._cancel_event.is_set():
+                self.error.emit(formatted_err)
 
 
-def stop_background_task(worker: Optional[BackgroundTask], timeout_ms: int = 2500) -> None:
-    """Chiude, arresta o rilascia in background task asincrono / schedulato (`stop_background_task`) (della shell principale PyQt6).
+def stop_background_task(
+    worker: Optional[BackgroundTask],
+    timeout_ms: int = 2500,
+    *,
+    block: bool = False,
+) -> None:
+    """Chiude, arresta o rilascia un `BackgroundTask` disconnettendo i segnali senza bloccare il thread UI di default (`stop_background_task`).
+
+    Il worker rimane tracciato in `_ACTIVE_TASKS` fino al segnale `finished`, evitando la distruzione
+    prematura del `QThread` in esecuzione senza congelare la UI durante la chiusura delle finestre.
 
     Args:
-        worker (Optional[BackgroundTask]): Parametro relativo a thread worker (`worker`).
-        timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
+        worker (Optional[BackgroundTask]): Thread worker da arrestare.
+        timeout_ms (int): Tempo massimo di attesa in millisecondi quando `block=True`.
+        block (bool): Se `True`, attende la terminazione del thread fino a `timeout_ms`
+            (usato alla chiusura dell'applicazione in `shutdown_all_background_tasks`).
     """
     if worker is None:
         return None
@@ -292,7 +307,8 @@ def stop_background_task(worker: Optional[BackgroundTask], timeout_ms: int = 250
     try:
         if worker.isRunning():
             worker.quit()
-            worker.wait(timeout_ms)
+            if block:
+                worker.wait(timeout_ms)
     except RuntimeError:
         pass
     return None
@@ -397,22 +413,24 @@ class TaskManager(QObject):
         worker.start()
         return worker
 
-    def stop(self, key: str, timeout_ms: int = 2500) -> None:
-        """Esegue l'operazione di arresto (`stop`) di `TaskManager`.
+    def stop(self, key: str, timeout_ms: int = 2500, *, block: bool = False) -> None:
+        """Arresta e rimuove il task identificato da `key` (`stop`).
 
         Args:
-            key (str): Chiave identificativa del parametro, della sezione o dell'elemento.
-            timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
+            key (str): Chiave identificativa del task gestito.
+            timeout_ms (int): Tempo massimo di attesa espresso in millisecondi (solo se `block=True`).
+            block (bool): Se `True`, attende in modo sincrono il termine del worker.
         """
         worker = self._tasks.pop(key, None)
-        stop_background_task(worker, timeout_ms=timeout_ms)
+        stop_background_task(worker, timeout_ms=timeout_ms, block=block)
 
-    def shutdown(self, timeout_ms: int = 2500) -> None:
-        """Esegue l'operazione di arresto (`shutdown`) di `TaskManager`.
+    def shutdown(self, timeout_ms: int = 2500, *, block: bool = False) -> None:
+        """Dismette tutti i task attivi nel gestore senza bloccare il thread UI di default (`shutdown`).
 
         Args:
-            timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
+            timeout_ms (int): Tempo massimo di attesa espresso in millisecondi (solo se `block=True`).
+            block (bool): Se `True`, attende in modo sincrono il termine di ciascun worker.
         """
         self._disposed = True
         for key in list(self._tasks.keys()):
-            self.stop(key, timeout_ms=timeout_ms)
+            self.stop(key, timeout_ms=timeout_ms, block=block)

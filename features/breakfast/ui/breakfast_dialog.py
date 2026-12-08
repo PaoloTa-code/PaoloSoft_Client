@@ -71,10 +71,10 @@ from core.service_ports import (
     get_email_service_client,
     get_pms_service_client,
 )
-from api_sdk.client_config import is_http_thin_client
 from core.paths import app_dir
 from core.property_profile import get_property_profile
 from core.ui_ports import (
+    apply_button_style,
     create_background_task,
     create_email_send_dialog,
     create_messaging_send_dialog,
@@ -90,32 +90,20 @@ from services.whatsapp import (
     parse_and_validate_whatsapp_recipients,
 )
 
-from ui.button_styles import apply_button_style
-
 ReportDispatchStore = None
 
 
 def _get_report_dispatch_store():
-    """Carica in modo lazy `ReportDispatchStore` solo su runtime locale (`_get_report_dispatch_store`).
+    """Restituisce l'eventuale store sostitutivo iniettato nei test (`_get_report_dispatch_store`).
 
     Returns:
-        Any: Classe `ReportDispatchStore` oppure `None` in modalità Thin Client HTTP.
+        Any: Eventuale mock iniettato oppure `None` nel Thin Client HTTP.
     """
-    global ReportDispatchStore
-    if ReportDispatchStore is not None:
-        return ReportDispatchStore
-    if is_http_thin_client():
-        return None
-    try:
-        from core.db.report_dispatches import ReportDispatchStore as _DbStore
-        ReportDispatchStore = _DbStore
-    except ImportError:
-        return None
     return ReportDispatchStore
 
 
 def get_hotel_name(default: str = "") -> str:
-    """Restituisce il nome struttura via HTTP su Thin Client o bridge DB locale (`get_hotel_name`).
+    """Restituisce il nome struttura dalla cache HTTP di sistema (`get_hotel_name`).
 
     Args:
         default (str): Valore di fallback se il nome hotel non è configurato.
@@ -123,17 +111,13 @@ def get_hotel_name(default: str = "") -> str:
     Returns:
         str: Nome dell'hotel configurato oppure `default`.
     """
-    if is_http_thin_client():
-        try:
-            from api_sdk.remote_catalogs import CatalogHttpCache
+    try:
+        from api_sdk.remote_catalogs import CatalogHttpCache
 
-            name = (CatalogHttpCache.get_system_settings().hotel_name or "").strip()
-            return name or default
-        except Exception:
-            return default
-    from core.db.settings_bridge import get_hotel_name as _db_get_hotel
-
-    return _db_get_hotel(default=default)
+        name = (CatalogHttpCache.get_system_settings().hotel_name or "").strip()
+        return name or default
+    except Exception:
+        return default
 
 logger = logging.getLogger(__name__)
 
@@ -1459,7 +1443,7 @@ class BreakfastReportDialog(QDialog):
         Returns:
             tuple[bool, bool]: Tupla contenente l'esito booleano dell'operazione e i relativi dettagli o messaggi.
         """
-        if is_http_thin_client() and file_path and not os.path.exists(file_path):
+        if file_path and not os.path.exists(file_path):
             return True, False
         ignore_orphans = False
         while True:
@@ -1491,37 +1475,17 @@ class BreakfastReportDialog(QDialog):
             Optional[str]: Stringa formattata o percorso risultante dall'elaborazione.
         """
         path = get_breakfast_excel_path()
-        if is_http_thin_client():
-            if path:
-                return path
-            QMessageBox.warning(
-                self,
-                self.tr("Percorso File Excel sul Server Mancante"),
-                self.tr(
-                    "In modalità Client remoto il file Excel settimanale è gestito sul Server.\n"
-                    "Configura prima il percorso del file Excel lato Server in Impostazioni → PMS: Report Colazioni."
-                ),
-            )
-            return None
-        if path and os.path.exists(path):
+        if path:
             return path
-        desktop_candidate = os.path.join(os.path.expanduser("~"), "Desktop", "Copia di Colazionii.xlsx")
-        if os.path.isfile(desktop_candidate):
-            set_breakfast_excel_path(desktop_candidate)
-            return desktop_candidate
-        if not path or not os.path.exists(os.path.dirname(os.path.abspath(path))):
-            chosen, _ = QFileDialog.getSaveFileName(
-                self,
-                self.tr("Seleziona percorso file Excel Settimanale"),
-                path or "Copia di Colazionii.xlsx",
-                self.tr("File Excel (*.xlsx);;File CSV (*.csv);;Tutti i file (*.*)"),
-                options=QFileDialog.Option.DontConfirmOverwrite,
-            )
-            if not chosen:
-                return None
-            set_breakfast_excel_path(chosen)
-            return chosen
-        return path
+        QMessageBox.warning(
+            self,
+            self.tr("Percorso File Excel sul Server Mancante"),
+            self.tr(
+                "In modalità Client remoto il file Excel settimanale è gestito sul Server.\n"
+                "Configura prima il percorso del file Excel lato Server in Impostazioni → PMS: Report Colazioni."
+            ),
+        )
+        return None
 
     def _prompt_monday_turnover_email(self, rep: BreakfastDayReport) -> tuple[Optional[bool], str]:
         """Esegue l'operazione di finestra di conferma lunedì turnover email (`_prompt_monday_turnover_email`) di `BreakfastReportDialog`.
@@ -1639,7 +1603,7 @@ class BreakfastReportDialog(QDialog):
 
         hotel_name = get_hotel_name()
         is_monday_turnover = BreakfastWeeklyExcelManager.needs_weekly_turnover(path, rep.service_date)
-        if (not is_monday_turnover) and is_http_thin_client() and rep.service_date.weekday() == 0:
+        if (not is_monday_turnover) and rep.service_date.weekday() == 0:
             is_monday_turnover = True
         send_turnover_mail = False
         turnover_recipients = ""
@@ -1706,7 +1670,7 @@ class BreakfastReportDialog(QDialog):
         """Avvia, configura o prepara oppure invio settimanale riepilogo (`show_or_send_weekly_summary`) di `BreakfastReportDialog`.
         """
         path = get_breakfast_excel_path()
-        if not path or (not is_http_thin_client() and not os.path.isfile(path)):
+        if not path:
             QMessageBox.warning(
                 self,
                 self.tr("File Non Trovato"),

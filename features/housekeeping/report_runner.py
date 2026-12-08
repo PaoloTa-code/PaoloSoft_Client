@@ -9,7 +9,7 @@ from core.property_profile import get_property_profile
 
 
 def get_hotel_name(default: str = "") -> str:
-    """Restituisce il nome hotel via HTTP su Thin Client o DB locale (`get_hotel_name`).
+    """Restituisce il nome struttura tramite la cache HTTP di sistema (`get_hotel_name`).
 
     Args:
         default (str): Valore predefinito se non configurato.
@@ -18,23 +18,12 @@ def get_hotel_name(default: str = "") -> str:
         str: Denominazione della struttura.
     """
     try:
-        from api_sdk.client_config import is_http_thin_client
+        from api_sdk.remote_catalogs import CatalogHttpCache
 
-        use_http = is_http_thin_client()
-    except ImportError:
-        use_http = False
-
-    if use_http:
-        try:
-            from api_sdk.remote_catalogs import CatalogHttpCache
-
-            val = str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "").strip()
-            return val or default
-        except Exception:
-            return default
-    from core.db.settings_bridge import get_hotel_name as _db_get_hotel
-
-    return _db_get_hotel(default=default)
+        val = str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "").strip()
+        return val or default
+    except Exception:
+        return default
 from features.housekeeping.config import (
     get_housekeeping_email_recipients,
     get_housekeeping_email_subject,

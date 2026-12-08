@@ -9,7 +9,6 @@ from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
-from api_sdk.client_config import is_http_thin_client
 from core.config import (
     get_service_endpoint,
     get_tray_notifications_config,
@@ -86,8 +85,9 @@ class TrayNotificationController(QObject):
     def _init_tray_icon(self) -> None:
         """Avvia, configura o prepara System Tray icona (`_init_tray_icon`) di `TrayNotificationController`.
         """
-        icon_path = resource_path("assets/icon.jpg")
-        icon = QIcon(icon_path)
+        from ui.shell.app_icon import load_app_icon
+
+        icon = load_app_icon()
         tray = QSystemTrayIcon(icon, self)
         tray.setToolTip(self.tr("PaoloSoft — Monitoraggio Automazioni"))
 
@@ -97,9 +97,6 @@ class TrayNotificationController(QObject):
         menu.addSeparator()
 
         start_svc_act = None
-        if not is_http_thin_client():
-            start_svc_act = menu.addAction(self.tr("▶ Avvia Servizi PaoloSoft2 ora"))
-            start_svc_act.triggered.connect(self._on_start_services_now)
 
         if self._on_open_app is not None:
             open_act = menu.addAction(self.tr("Apri PaoloSoft"))
@@ -178,23 +175,8 @@ class TrayNotificationController(QObject):
             self._on_open_app()
 
     def _on_start_services_now(self) -> None:
-        """Gestisce l'evento o il callback relativo a avvio servizi immediatamente (`_on_start_services_now`) di `TrayNotificationController`.
-        """
-        if is_http_thin_client():
-            return
-        if self._service_start_worker is not None and self._service_start_worker.isRunning():
-            return
-        from services.scheduler.supervisor import LocalServicesSupervisor
-
-        worker = BackgroundTask(
-            lambda: LocalServicesSupervisor.ensure_running(wait_ready=True, start_tray_agent=False),
-            error_fallback=lambda exc: {"ok": False, "error": str(exc)},
-            parent=self,
-        )
-        worker.result_ready.connect(self._on_start_services_finished)
-        worker.finished.connect(worker.deleteLater)
-        self._service_start_worker = worker
-        worker.start()
+        """No-op nel Thin Client HTTP: la gestione dei processi di servizio è responsabilità del Server (`_on_start_services_now`)."""
+        return None
 
     def _on_start_services_finished(self, res: dict[str, Any]) -> None:
         """Gestisce l'evento o il callback relativo a avvio servizi completato (`_on_start_services_finished`) di `TrayNotificationController`.
@@ -233,7 +215,6 @@ class TrayNotificationController(QObject):
         Returns:
             list[dict[str, Any]]: Dizionario strutturato con i dati risultanti dall'operazione.
         """
-        local_core = (not is_http_thin_client()) and is_local_service_url(get_service_endpoint("core_api"))
         try:
             return CoreApiClient().list_job_runs(
                 limit=15,
@@ -241,14 +222,7 @@ class TrayNotificationController(QObject):
                 include_success_notifications=include_success,
             )
         except Exception:
-            if not local_core:
-                return []
-            from core.db.job_runs import JobRunStore
-
-            return JobRunStore.list_unacknowledged_notifications(
-                include_success=include_success,
-                limit=15,
-            )
+            return []
 
     @classmethod
     def fetch_health_and_outbox_snapshot(cls) -> dict[str, Any]:
@@ -257,7 +231,6 @@ class TrayNotificationController(QObject):
         Returns:
             dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
         """
-        local_core = (not is_http_thin_client()) and is_local_service_url(get_service_endpoint("core_api"))
         local_msg = is_local_service_url(get_service_endpoint("messaging"))
         health_ok = True
         messaging_ok = True
@@ -272,21 +245,12 @@ class TrayNotificationController(QObject):
                 messaging_ok = False
             outbox_items = client.list_pending_deliveries(status="PENDING,FAILED_EXPIRED", limit=50)
         except Exception:
-            if local_core:
-                health_ok = False
-                try:
-                    from core.db.delivery_outbox import DeliveryOutboxStore
-
-                    outbox_items = DeliveryOutboxStore.list_items(status="PENDING,FAILED_EXPIRED", limit=50)
-                except Exception:
-                    outbox_items = []
-            else:
-                outbox_items = []
+            outbox_items = []
 
         return {
             "health_ok": health_ok,
             "messaging_ok": messaging_ok,
-            "local_core": local_core,
+            "local_core": False,
             "outbox_items": outbox_items,
         }
 
@@ -311,38 +275,6 @@ class TrayNotificationController(QObject):
         worker.finished.connect(worker.deleteLater)
         self._worker = worker
         worker.start()
-
-    def poll_sync(self, *, check_health_and_outbox: bool = False) -> list[dict[str, Any]]:
-        """Esegue l'operazione di interrogazione periodica sincronizzazione (`poll_sync`) di `TrayNotificationController`.
-
-        Args:
-            check_health_and_outbox (bool): Parametro relativo a verifica stato di salute (/health) e coda di invio outbox (`check_health_and_outbox`).
-
-        Returns:
-            list[dict[str, Any]]: Dizionario strutturato con i dati risultanti dall'operazione.
-        """
-        cfg = get_tray_notifications_config()
-        if not cfg["tray_enabled"]:
-            return []
-        runs = self.fetch_unacknowledged_runs(include_success=bool(cfg["notify_on_success"]))
-        self._process_polled_runs(runs)
-        if check_health_and_outbox:
-            snap = self.fetch_health_and_outbox_snapshot()
-            self._process_health_and_outbox(snap, debounce=False)
-        return runs
-
-    def poll_health_and_outbox(self, *, debounce: bool = False) -> dict[str, Any]:
-        """Esegue l'operazione di interrogazione periodica stato di salute (/health) e coda di invio outbox (`poll_health_and_outbox`) di `TrayNotificationController`.
-
-        Args:
-            debounce (bool): Parametro relativo a debounce (`debounce`).
-
-        Returns:
-            dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
-        """
-        snap = self.fetch_health_and_outbox_snapshot()
-        self._process_health_and_outbox(snap, debounce=debounce)
-        return snap
 
     def _process_polled_snapshot(self, payload: dict[str, Any]) -> None:
         """Esegue la procedura di polled snapshot (`_process_polled_snapshot`) di `TrayNotificationController`.
@@ -481,16 +413,10 @@ class TrayNotificationController(QObject):
         Returns:
             int: Valore numerico o monetario calcolato.
         """
-        local_core = (not is_http_thin_client()) and is_local_service_url(get_service_endpoint("core_api"))
         try:
             cnt = CoreApiClient().acknowledge_all_job_runs()
         except Exception:
-            if local_core:
-                from core.db.job_runs import JobRunStore
-
-                cnt = JobRunStore.acknowledge_all()
-            else:
-                cnt = 0
+            cnt = 0
         if self._status_action is not None:
             self._status_action.setText(self.tr("PaoloSoft — Monitoraggio attivo"))
         return cnt

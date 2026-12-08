@@ -41,14 +41,14 @@ def test_client_repo_excludes_server_directories() -> None:
     assert present == [], f"Cartelle Server presenti per errore in paolosoft-client: {present}"
 
 
-def test_client_repo_modules_have_no_toplevel_backend_imports() -> None:
-    """Verifica via AST che nessun modulo Client importi librerie Server a livello top-level (`test_client_repo_modules_have_no_toplevel_backend_imports`)."""
+def test_client_repo_modules_have_no_backend_imports() -> None:
+    """Verifica via AST completo che nessun modulo Client importi librerie Server o DB nemmeno localmente (`test_client_repo_modules_have_no_backend_imports`)."""
     violations: list[str] = []
     for py_path in sorted(ROOT.rglob("*.py")):
-        if "tests" in py_path.parts or "venv" in py_path.parts:
+        if "tests" in py_path.parts or "venv" in py_path.parts or ".venv" in py_path.parts:
             continue
-        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
-        for node in tree.body:
+        tree = ast.parse(py_path.read_text(encoding="utf-8-sig"), filename=str(py_path))
+        for node in ast.walk(tree):
             mods = (
                 [a.name for a in node.names]
                 if isinstance(node, ast.Import)
@@ -57,7 +57,25 @@ def test_client_repo_modules_have_no_toplevel_backend_imports() -> None:
             for mod in mods:
                 if any(mod == f or mod.startswith(f"{f}.") for f in _FORBIDDEN_IMPORTS):
                     violations.append(f"{py_path.relative_to(ROOT)}:{node.lineno} imports {mod}")
-    assert violations == [], f"Import Server top-level presenti in Client: {violations}"
+    assert violations == [], f"Import Server/DB presenti in Client: {violations}"
+
+
+def test_client_features_respect_hexagonal_ui_ports_boundary() -> None:
+    """Verifica via AST completo che nessun modulo in `features/` importi direttamente `ui.*` (`test_client_features_respect_hexagonal_ui_ports_boundary`)."""
+    violations: list[str] = []
+    features_dir = ROOT / "features"
+    for py_path in sorted(features_dir.rglob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8-sig"), filename=str(py_path))
+        for node in ast.walk(tree):
+            mods = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else ([node.module] if isinstance(node, ast.ImportFrom) and node.module else [])
+            )
+            for mod in mods:
+                if mod == "ui" or mod.startswith("ui."):
+                    violations.append(f"{py_path.relative_to(ROOT)}:{node.lineno} imports {mod}")
+    assert violations == [], f"Violazioni architettura esagonale (`features/` -> `ui.*`): {violations}"
 
 
 def test_client_core_packages_import_cleanly() -> None:

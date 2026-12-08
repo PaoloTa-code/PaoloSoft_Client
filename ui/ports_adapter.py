@@ -22,19 +22,20 @@ def _create_background_task(task_fn: Any, *args: Any, **kwargs: Any) -> Any:
     return BackgroundTask(task_fn, *args, **kwargs)
 
 
-def _stop_background_task(worker: Any, timeout_ms: int = 2500) -> Any:
+def _stop_background_task(worker: Any, timeout_ms: int = 2500, *, block: bool = False) -> Any:
     """Chiude, arresta o rilascia in background task asincrono / schedulato (`_stop_background_task`) (dell'interfaccia grafica PyQt6).
 
     Args:
         worker (Any): Parametro relativo a thread worker (`worker`).
         timeout_ms (int): Tempo massimo di attesa espresso in millisecondi.
+        block (bool): Se `True`, attende in modo sincrono la terminazione del worker.
 
     Returns:
         Istanza di `Any` risultante dall'esecuzione.
     """
     from ui.shell.async_runner import stop_background_task
 
-    return stop_background_task(worker, timeout_ms=timeout_ms)
+    return stop_background_task(worker, timeout_ms=timeout_ms, block=block)
 
 
 def _create_task_manager(owner: Any = None) -> Any:
@@ -145,6 +146,27 @@ def register_qt_print_port_adapters() -> None:
     _wire_qt_print_ports()
 
 
+def _apply_button_style(*args: Any, **kwargs: Any) -> Any:
+    """Adattatore port per `ui.button_styles.apply_button_style` (`_apply_button_style`)."""
+    from ui.button_styles import apply_button_style
+
+    return apply_button_style(*args, **kwargs)
+
+
+def _extract_clipboard_plain_text(*args: Any, **kwargs: Any) -> str:
+    """Adattatore port per `ui.clipboard_utils.extract_clipboard_plain_text` (`_extract_clipboard_plain_text`)."""
+    from ui.clipboard_utils import extract_clipboard_plain_text
+
+    return extract_clipboard_plain_text(*args, **kwargs)
+
+
+def _install_global_clipboard_paste_support(*args: Any, **kwargs: Any) -> Any:
+    """Adattatore port per `ui.clipboard_utils.install_global_clipboard_paste_support` (`_install_global_clipboard_paste_support`)."""
+    from ui.clipboard_utils import install_global_clipboard_paste_support
+
+    return install_global_clipboard_paste_support(*args, **kwargs)
+
+
 def register_ui_ports_defaults() -> None:
     """Avvia, configura o prepara interfaccia utente (UI) porte applicative valori predefiniti (`register_ui_ports_defaults`) (dell'interfaccia grafica PyQt6).
     """
@@ -158,4 +180,7 @@ def register_ui_ports_defaults() -> None:
         last_messaging_signature_id_getter=_get_last_messaging_signature_id,
         payment_link_dialog_factory=_create_payment_link_dialog,
         teya_auth_dialog_factory=_create_teya_auth_dialog,
+        button_style_applier=_apply_button_style,
+        clipboard_plain_text_extractor=_extract_clipboard_plain_text,
+        clipboard_paste_installer=_install_global_clipboard_paste_support,
     )

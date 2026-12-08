@@ -18,36 +18,23 @@ from microservices.common.http_client import ServiceHttpClient
 def _resolve_thin_client_profile_settings(
     service_key: str,
 ) -> tuple[Optional[str], Optional[str], Optional[bool]]:
-    """Risolve URL, token API e verifica TLS dal profilo Thin Client se attivo (`_resolve_thin_client_profile_settings`).
+    """Risolve URL, token API e verifica TLS dal profilo Thin Client attivo (`_resolve_thin_client_profile_settings`).
 
     Args:
         service_key (str): Chiave identificativa del microservizio (es. `'core_api'`, `'pms'`, `'email'`).
 
     Returns:
-        tuple[Optional[str], Optional[str], Optional[bool]]: Tupla `(server_url_override, api_token, verify_tls)` o `(None, None, None)` se non in modalità Thin Client.
+        tuple[Optional[str], Optional[str], Optional[bool]]: Tupla `(server_url_override, api_token, verify_tls)`.
     """
-    try:
-        from api_sdk.client_config import (
-            _has_module_spec,
-            _is_local_http_url,
-            get_active_server_profile,
-            get_client_config_path,
-            is_http_thin_client,
-        )
-    except ImportError:
-        return None, None, None
-
-    if not is_http_thin_client():
-        return None, None, None
+    from api_sdk.client_config import get_active_server_profile
 
     profile = get_active_server_profile()
     env_url = (os.environ.get(f"PAOLOSOFT_{service_key.upper()}_URL") or "").strip().rstrip("/")
-    cfg_exists = os.path.isfile(get_client_config_path())
-    has_local_runtime = _has_module_spec("sqlalchemy") and _has_module_spec("core.db.engine")
-    url_override: Optional[str] = None
-    if not env_url and profile.server_url:
-        if cfg_exists or (not has_local_runtime) or (not _is_local_http_url(profile.server_url)):
-            url_override = profile.server_url.strip().rstrip("/")
+    url_override: Optional[str] = (
+        profile.server_url.strip().rstrip("/")
+        if (not env_url and profile.server_url)
+        else None
+    )
     tok_override: Optional[str] = (profile.api_token or "").strip() or None
     return url_override, tok_override, bool(profile.verify_tls)
 

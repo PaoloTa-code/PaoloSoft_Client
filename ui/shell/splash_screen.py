@@ -343,6 +343,9 @@ class StartupSplashScreen(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFixedSize(540, 320)
+        from ui.shell.app_icon import apply_window_app_icon, get_app_icon_png_path
+
+        apply_window_app_icon(self)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
@@ -374,15 +377,16 @@ class StartupSplashScreen(QWidget):
         brand_row.addStretch(1)
 
         logo_lbl = QLabel()
-        icon_path = resource_path("assets/icon.jpg")
-        if os.path.isfile(icon_path):
+        icon_path = get_app_icon_png_path()
+        if icon_path and os.path.isfile(icon_path):
             pix = QPixmap(icon_path).scaled(
-                56,
-                56,
+                58,
+                58,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
             logo_lbl.setPixmap(pix)
+            logo_lbl.setStyleSheet("background: transparent;")
         else:
             logo_lbl.setText("🏨")
             logo_lbl.setStyleSheet("font-size: 38px; background: transparent;")

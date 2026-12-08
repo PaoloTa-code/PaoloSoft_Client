@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from api_sdk.client_config import is_http_thin_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 
@@ -105,88 +104,18 @@ class CatalogSnapshot:
         )
 
     @classmethod
-    def load(cls, session: Any, ui_lang: str | None = None) -> "CatalogSnapshot":
-        """Esegue l'operazione di caricamento (`load`) di `CatalogSnapshot`.
+    def load(cls, session: Any = None, ui_lang: str | None = None) -> "CatalogSnapshot":
+        """Carica lo snapshot cataloghi tramite la cache HTTP remota (`load`).
 
         Args:
-            session (Any): Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-            ui_lang (str | None): Parametro relativo a interfaccia utente (UI) lingua (`ui_lang`).
+            session (Any): Parametro ignorato nel Thin Client HTTP.
+            ui_lang (str | None): Lingua UI richiesta.
 
         Returns:
-            'CatalogSnapshot': Istanza di `'CatalogSnapshot'` risultante dall'esecuzione.
+            'CatalogSnapshot': Snapshot popolato dai cataloghi del Server.
         """
-        if session is None or is_http_thin_client():
-            return cls.load_remote(ui_lang=ui_lang)
-
-        from features.quotes.persistence.models import (
-            BoardBasis,
-            MeetingRoom,
-            MeetingRoomLayout,
-            RatePlan,
-            RoomType,
-        )
-
-        eff_ui_lang = ui_lang or get_ui_lang_code()
-
-        rts = tuple(
-            (rt.id, rt.get_localized("name", eff_ui_lang))
-            for rt in session.query(RoomType)
-            .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
-            .all()
-        )
-        rps = tuple(
-            (rp.id, rp.get_localized("name", eff_ui_lang))
-            for rp in session.query(RatePlan).order_by(RatePlan.id.asc()).all()
-        )
-
-        bbs_list: list[tuple[int, str]] = []
-        bb_name_map: dict[str, int] = {}
-        for bb in session.query(BoardBasis).all():
-            bbs_list.append((bb.id, bb.get_localized("name", eff_ui_lang)))
-            for val in bb.get_translations_map("name").values():
-                if val:
-                    k = val.strip().lower()
-                    if k:
-                        bb_name_map.setdefault(k, bb.id)
-
-        mrs = tuple(
-            (mr.id, mr.get_localized("name", eff_ui_lang))
-            for mr in session.query(MeetingRoom)
-            .order_by(MeetingRoom.sort_order.asc(), MeetingRoom.id.asc())
-            .all()
-        )
-
-        layouts_map: dict[int, list[dict[str, Any]]] = {}
-        for lay in (
-            session.query(MeetingRoomLayout)
-            .order_by(
-                MeetingRoomLayout.meeting_room_id.asc(),
-                MeetingRoomLayout.sort_order.asc(),
-                MeetingRoomLayout.id.asc(),
-            )
-            .all()
-        ):
-            name_map = lay.get_translations_map("name")
-            layouts_map.setdefault(lay.meeting_room_id, []).append(
-                {
-                    "id": lay.id,
-                    "translations_name": name_map,
-                    "name_it": name_map.get("IT") or "",
-                    "name_en": name_map.get("EN") or "",
-                    "max_occupancy": lay.max_occupancy or 30,
-                    "is_default": bool(lay.is_default),
-                }
-            )
-
-        return cls(
-            ui_lang=eff_ui_lang,
-            room_types=rts,
-            rate_plans=rps,
-            board_bases=tuple(bbs_list),
-            board_name_to_id=bb_name_map,
-            meeting_rooms=mrs,
-            layouts_by_meeting_room=layouts_map,
-        )
+        _ = session
+        return cls.load_remote(ui_lang=ui_lang)
 
     def get_meeting_layouts(self, mr_id: int, doc_lang: str) -> tuple[list[dict[str, Any]], str]:
         """Recupera e restituisce sala meeting allestimenti (`get_meeting_layouts`) di `CatalogSnapshot`.

@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from core.config import app_dir
 from core.ui_ports import (
     create_background_task,
@@ -37,7 +37,7 @@ from core.ui_ports import (
 
 
 def get_hotel_name(default: str = "") -> str:
-    """Restituisce il nome struttura via HTTP su Thin Client o bridge DB locale (`get_hotel_name`).
+    """Restituisce il nome struttura dalla cache HTTP di sistema (`get_hotel_name`).
 
     Args:
         default (str): Fallback se assente.
@@ -45,16 +45,12 @@ def get_hotel_name(default: str = "") -> str:
     Returns:
         str: Nome struttura alberghiera.
     """
-    if is_http_thin_client():
-        try:
-            from api_sdk.remote_catalogs import CatalogHttpCache
+    try:
+        from api_sdk.remote_catalogs import CatalogHttpCache
 
-            return str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "") or default
-        except Exception:
-            return default
-    from core.db.settings_bridge import get_hotel_name as _db_get_hotel
-
-    return _db_get_hotel(default=default)
+        return str(getattr(CatalogHttpCache.get_system_settings(), "hotel_name", "") or "") or default
+    except Exception:
+        return default
 from services.whatsapp import WhatsAppProvider
 
 from features.housekeeping import (
@@ -830,36 +826,18 @@ class HousekeepingReportDialog(QDialog):
             sent_to = dialog.email_input.text().strip() if hasattr(dialog, "email_input") else recipients
             summary_txt = f"Situazione Governante {self._report.report_date:%d/%m/%Y} ({len(self._report.rows)} camere)"
             fp = self._report.content_fingerprint(include_maintenance=self.chk_maintenance.isChecked())
-            if is_http_thin_client():
-                from api_sdk.client import PaoloSoftApiClient
-
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.record_report_dispatch({
-                        "report_key": "housekeeping.daily",
-                        "report_date": self._report.report_date.isoformat(),
-                        "content_hash": fp,
-                        "channel": "email",
-                        "recipients": sent_to,
-                        "trigger_source": "manual_ui",
-                        "summary": summary_txt,
-                    })
-                except Exception:
-                    pass
-                finally:
-                    sdk.close()
-            else:
-                from core.db.report_dispatches import ReportDispatchStore
-
-                ReportDispatchStore.record_dispatch(
-                    report_key="housekeeping.daily",
-                    report_date=self._report.report_date.isoformat(),
-                    content_hash=fp,
-                    channel="email",
-                    recipients=sent_to,
-                    trigger_source="manual_ui",
-                    summary=summary_txt,
-                )
+            try:
+                get_shared_api_client().core.record_report_dispatch({
+                    "report_key": "housekeeping.daily",
+                    "report_date": self._report.report_date.isoformat(),
+                    "content_hash": fp,
+                    "channel": "email",
+                    "recipients": sent_to,
+                    "trigger_source": "manual_ui",
+                    "summary": summary_txt,
+                })
+            except Exception:
+                pass
 
     def open_whatsapp_dialog(self) -> None:
         """Avvia, configura o prepara whatsapp finestra di dialogo (`open_whatsapp_dialog`) di `HousekeepingReportDialog`.
@@ -885,33 +863,15 @@ class HousekeepingReportDialog(QDialog):
             sent_to = dialog.recipient_input.text().strip() if hasattr(dialog, "recipient_input") else raw_recipient
             summary_txt = f"Situazione Governante {rep.report_date:%d/%m/%Y} ({len(rep.rows)} camere)"
             fp = rep.content_fingerprint(include_maintenance=self.chk_maintenance.isChecked())
-            if is_http_thin_client():
-                from api_sdk.client import PaoloSoftApiClient
-
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.record_report_dispatch({
-                        "report_key": "housekeeping.daily",
-                        "report_date": rep.report_date.isoformat(),
-                        "content_hash": fp,
-                        "channel": "whatsapp",
-                        "recipients": sent_to,
-                        "trigger_source": "manual_ui",
-                        "summary": summary_txt,
-                    })
-                except Exception:
-                    pass
-                finally:
-                    sdk.close()
-            else:
-                from core.db.report_dispatches import ReportDispatchStore
-
-                ReportDispatchStore.record_dispatch(
-                    report_key="housekeeping.daily",
-                    report_date=rep.report_date.isoformat(),
-                    content_hash=fp,
-                    channel="whatsapp",
-                    recipients=sent_to,
-                    trigger_source="manual_ui",
-                    summary=summary_txt,
-                )
+            try:
+                get_shared_api_client().core.record_report_dispatch({
+                    "report_key": "housekeeping.daily",
+                    "report_date": rep.report_date.isoformat(),
+                    "content_hash": fp,
+                    "channel": "whatsapp",
+                    "recipients": sent_to,
+                    "trigger_source": "manual_ui",
+                    "summary": summary_txt,
+                })
+            except Exception:
+                pass

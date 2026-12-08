@@ -1,5 +1,4 @@
 """Modulo `features/breakfast/__init__.py` dedicato a inizializzazione (del modulo Report Colazioni)."""
-import importlib.util
 
 from features.breakfast.config import (
     DEFAULT_BREAKFAST_ADULT_PRICE,
@@ -55,45 +54,24 @@ from features.breakfast.domain import (
     compute_guest_age,
     normalize_breakfast_room_key,
 )
-def _has_module_spec(module_name: str) -> bool:
-    """Verifica in sicurezza la presenza di un modulo DB opzionale escludendo namespace residui (`_has_module_spec`).
+BreakfastDailyEntryModel = None  # type: ignore[assignment]
+BreakfastDailyLedgerModel = None  # type: ignore[assignment]
+BreakfastLedgerStore = None  # type: ignore[assignment]
+
+
+def parse_weekly_sheet_monday(*_args, **_kwargs):
+    """Stub Thin Client per `parse_weekly_sheet_monday` quando il layer ORM DB è assente.
 
     Args:
-        module_name (str): Nome del modulo da controllare.
+        *_args: Argomenti posizionali ignorati nello stub Client.
+        **_kwargs: Argomenti nominali ignorati nello stub Client.
 
     Returns:
-        bool: `True` se disponibile come modulo reale nel runtime corrente.
+        None: Nessun parsing Excel locale sul Thin Client.
     """
-    try:
-        spec = importlib.util.find_spec(module_name)
-        return spec is not None and bool(getattr(spec, "origin", None))
-    except (ImportError, ModuleNotFoundError, ValueError):
-        return False
+    return None
 
 
-if _has_module_spec("sqlalchemy") and _has_module_spec("core.db.base"):
-    from features.breakfast.ledger_store import (
-        BreakfastDailyEntryModel,
-        BreakfastDailyLedgerModel,
-        BreakfastLedgerStore,
-        parse_weekly_sheet_monday,
-    )
-else:
-    BreakfastDailyEntryModel = None  # type: ignore[assignment]
-    BreakfastDailyLedgerModel = None  # type: ignore[assignment]
-    BreakfastLedgerStore = None  # type: ignore[assignment]
-
-    def parse_weekly_sheet_monday(*_args, **_kwargs):  # type: ignore[no-redef]
-        """Stub Thin Client per `parse_weekly_sheet_monday` quando il layer ORM DB è assente.
-
-        Args:
-            *_args: Argomenti posizionali ignorati nello stub Client.
-            **_kwargs: Argomenti nominali ignorati nello stub Client.
-
-        Returns:
-            None: Nessun parsing Excel locale sul Thin Client.
-        """
-        return None
 from features.breakfast.excel_manager import (
     BreakfastWeeklyExcelManager,
     CURRENCY_FORMAT,

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any, ClassVar, Optional
 
-from api_sdk.client import PaoloSoftApiClient
+from api_sdk.client import get_shared_api_client
 
 CATALOG_ENTITY_BY_MODEL_NAME: dict[str, str] = {
     "DocStatus": "doc_statuses",
@@ -501,12 +501,9 @@ class _CachedCatalogStore:
         """
         with self._lock:
             if force_refresh or self._bootstrap is None or self._settings is None:
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    boot = sdk.core.get_catalogs_bootstrap()
-                    sys_res = sdk.core.get_system_settings()
-                finally:
-                    sdk.close()
+                sdk = get_shared_api_client()
+                boot = sdk.core.get_catalogs_bootstrap()
+                sys_res = sdk.core.get_system_settings()
                 self._bootstrap = dict(boot or {})
                 if isinstance(sys_res, dict) and isinstance(sys_res.get("settings"), dict):
                     self._settings = dict(sys_res["settings"])

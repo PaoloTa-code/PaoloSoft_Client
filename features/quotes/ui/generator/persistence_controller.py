@@ -5,8 +5,7 @@ from PyQt6.QtWidgets import QMessageBox, QInputDialog
 
 logger = logging.getLogger(__name__)
 
-from api_sdk.client import PaoloSoftApiClient
-from api_sdk.client_config import is_http_thin_client
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.exceptions import QuoteConversionCancelledError
 from core.i18n import get_ui_lang_code
@@ -39,16 +38,7 @@ class GeneratorPersistenceMixin:
         Args:
             preserve_code (str | None): Stringa o testo per conservazione codice (`preserve_code`).
         """
-        if is_http_thin_client():
-            codes, default_code = extract_language_options(None)
-        else:
-            from core.db.engine import get_session
-
-            session = get_session()
-            try:
-                codes, default_code = extract_language_options(session)
-            finally:
-                session.close()
+        codes, default_code = extract_language_options(None)
 
         prev_b = self.lang_combo.blockSignals(True)
         try:
@@ -102,16 +92,8 @@ class GeneratorPersistenceMixin:
 
         if catalog_snapshot is not None:
             row_comp.populate_catalog(session, catalog_snapshot=catalog_snapshot)
-        elif session is not None or is_http_thin_client():
-            row_comp.populate_catalog(session)
         else:
-            from core.db.engine import get_session
-
-            own_session = get_session()
-            try:
-                row_comp.populate_catalog(own_session)
-            finally:
-                own_session.close()
+            row_comp.populate_catalog(session)
 
         row_comp.connect_signals(self._on_room_changed)
         self._update_room_titles()
@@ -244,21 +226,8 @@ class GeneratorPersistenceMixin:
         """
         days_before = getattr(self, "_cached_validity_days_before_checkin", None)
         if days_before is None:
-            if is_http_thin_client():
-                settings = CatalogHttpCache.get_system_settings()
-                days_before = getattr(settings, "validity_days_before_checkin", 0) if settings else 0
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import SystemSettings
-
-                session = get_session()
-                try:
-                    settings = session.query(SystemSettings).first()
-                    days_before = (
-                        getattr(settings, "validity_days_before_checkin", 0) if settings else 0
-                    )
-                finally:
-                    session.close()
+            settings = CatalogHttpCache.get_system_settings()
+            days_before = getattr(settings, "validity_days_before_checkin", 0) if settings else 0
             if days_before is None:
                 days_before = 0
             self._cached_validity_days_before_checkin = int(days_before)
@@ -380,24 +349,10 @@ class GeneratorPersistenceMixin:
         """Aggiorna e sincronizza validità offerta predefinito (`update_validity_default`) di `GeneratorPersistenceMixin`.
         """
         mode = self.current_mode
-        if is_http_thin_client():
-            sec = next(
-                (s for s in CatalogHttpCache.get_items("template_sections") if s.internal_name == "Scadenza Offerta"),
-                None,
-            )
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import TemplateSection
-
-            session = get_session()
-            try:
-                sec = (
-                    session.query(TemplateSection)
-                    .filter_by(internal_name="Scadenza Offerta")
-                    .first()
-                )
-            finally:
-                session.close()
+        sec = next(
+            (s for s in CatalogHttpCache.get_items("template_sections") if s.internal_name == "Scadenza Offerta"),
+            None,
+        )
 
         if sec:
             target_default = mode.is_section_default_enabled(sec)
@@ -427,25 +382,12 @@ class GeneratorPersistenceMixin:
             self.update_validity_default()
             return
 
-        if is_http_thin_client():
-            sec_id_set = set(sec_ids)
-            sec_by_id = {
-                s.id: s
-                for s in CatalogHttpCache.get_items("template_sections")
-                if s.id in sec_id_set
-            }
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import TemplateSection
-
-            session = get_session()
-            try:
-                sec_by_id = {
-                    s.id: s
-                    for s in session.query(TemplateSection).filter(TemplateSection.id.in_(sec_ids)).all()
-                }
-            finally:
-                session.close()
+        sec_id_set = set(sec_ids)
+        sec_by_id = {
+            s.id: s
+            for s in CatalogHttpCache.get_items("template_sections")
+            if s.id in sec_id_set
+        }
 
         for sec_comp in self.sec_items:
             cb = sec_comp.checkbox
@@ -479,17 +421,7 @@ class GeneratorPersistenceMixin:
         if self.loaded_document_id is None:
             return
         mode = self.current_mode
-        if is_http_thin_client():
-            settings = CatalogHttpCache.get_system_settings()
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import SystemSettings
-
-            session = get_session()
-            try:
-                settings = session.query(SystemSettings).first()
-            finally:
-                session.close()
+        settings = CatalogHttpCache.get_system_settings()
         target_rp_id = mode.get_default_rate_plan_id(settings)
         if target_rp_id:
             idx = self.rate_plan_combo.findData(target_rp_id)
@@ -504,17 +436,7 @@ class GeneratorPersistenceMixin:
         """Aggiorna e sincronizza pagamento metodo predefinito (`update_payment_method_default`) di `GeneratorPersistenceMixin`.
         """
         mode = self.current_mode
-        if is_http_thin_client():
-            settings = CatalogHttpCache.get_system_settings()
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import SystemSettings
-
-            session = get_session()
-            try:
-                settings = session.query(SystemSettings).first()
-            finally:
-                session.close()
+        settings = CatalogHttpCache.get_system_settings()
         target_pm_id = mode.get_default_payment_method_id(settings)
         if target_pm_id:
             idx = self.payment_combo.findData(target_pm_id)
@@ -652,21 +574,10 @@ class GeneratorPersistenceMixin:
         """
         if not (getattr(self, "is_manual_preview_editing", False) or getattr(self, "has_manual_preview_override", False)):
             return
-        if is_http_thin_client():
-            try:
-                self.build_domain_document(None, for_preview=True)
-            except Exception as exc:
-                logger.debug("Ignoring preview build error while resetting manual override: %s", exc)
-        else:
-            from core.db.engine import get_session
-
-            session = get_session()
-            try:
-                self.build_domain_document(session, for_preview=True)
-            except Exception as exc:
-                logger.debug("Ignoring preview build error while resetting manual override: %s", exc)
-            finally:
-                session.close()
+        try:
+            self.build_domain_document(None, for_preview=True)
+        except Exception as exc:
+            logger.debug("Ignoring preview build error while resetting manual override: %s", exc)
         self.is_manual_preview_editing = False
         self.has_manual_preview_override = False
         self._web_view_dirty = False
@@ -730,55 +641,43 @@ class GeneratorPersistenceMixin:
                 self.payment_text_edit.clear()
                 return
 
-            session = None
-            try:
-                if is_http_thin_client():
-                    pm = next(
-                        (x for x in CatalogHttpCache.get_items("payment_methods") if x.id == pm_id),
-                        None,
-                    )
-                else:
-                    from core.db.engine import get_session
-                    from features.quotes.persistence.models import PaymentMethod
+            pm = next(
+                (x for x in CatalogHttpCache.get_items("payment_methods") if x.id == pm_id),
+                None,
+            )
+            if pm:
+                lang = self.lang_combo.currentText()
+                text = self.current_mode.get_payment_instructions(pm, lang) or ""
 
-                    session = get_session()
-                    pm = session.get(PaymentMethod, pm_id)
-                if pm:
-                    lang = self.lang_combo.currentText()
-                    text = self.current_mode.get_payment_instructions(pm, lang) or ""
+                ver_info = getattr(self, "_last_payment_verification", None)
+                if not ver_info:
+                    try:
+                        from services.contracts.payments import get_payment_verification
 
-                    ver_info = getattr(self, "_last_payment_verification", None)
-                    if not ver_info:
-                        try:
-                            from services.contracts.payments import get_payment_verification
+                        q_hash = getattr(self, "source_quote_hash", "") or ""
+                        p_url = self.payment_link_url_edit.text().strip() if hasattr(self, "payment_link_url_edit") else ""
+                        ver_info = get_payment_verification(document_hash=q_hash, payment_url=p_url)
+                    except Exception:
+                        ver_info = None
 
-                            q_hash = getattr(self, "source_quote_hash", "") or ""
-                            p_url = self.payment_link_url_edit.text().strip() if hasattr(self, "payment_link_url_edit") else ""
-                            ver_info = get_payment_verification(document_hash=q_hash, payment_url=p_url)
-                        except Exception:
-                            ver_info = None
+                if (
+                    ver_info
+                    and ver_info.get("status") is not None
+                    and (getattr(ver_info.get("status"), "value", "") == "PAID" or str(ver_info.get("status")) == "PAID")
+                    and getattr(self.current_mode, "is_confirmation", False)
+                ):
+                    ver_dt = ver_info.get("verified_at_str", "")
+                    circuit = ver_info.get("card_circuit") or ""
+                    circuit_phrase = f" con carta {circuit}" if circuit else ""
+                    ver_tag = f"(Verificato il {ver_dt})" if ver_dt else "(Pagamento verificato)"
+                    if ver_tag not in text:
+                        text = (
+                            f"{text} {ver_tag}".strip()
+                            if text
+                            else f"Il pagamento è stato completato tramite Link Sicuro{circuit_phrase} {ver_tag}"
+                        )
 
-                    if (
-                        ver_info
-                        and ver_info.get("status") is not None
-                        and (getattr(ver_info.get("status"), "value", "") == "PAID" or str(ver_info.get("status")) == "PAID")
-                        and getattr(self.current_mode, "is_confirmation", False)
-                    ):
-                        ver_dt = ver_info.get("verified_at_str", "")
-                        circuit = ver_info.get("card_circuit") or ""
-                        circuit_phrase = f" con carta {circuit}" if circuit else ""
-                        ver_tag = f"(Verificato il {ver_dt})" if ver_dt else "(Pagamento verificato)"
-                        if ver_tag not in text:
-                            text = (
-                                f"{text} {ver_tag}".strip()
-                                if text
-                                else f"Il pagamento è stato completato tramite Link Sicuro{circuit_phrase} {ver_tag}"
-                            )
-
-                    self.payment_text_edit.setText(text or "")
-            finally:
-                if session is not None:
-                    session.close()
+                self.payment_text_edit.setText(text or "")
         finally:
             self.payment_text_edit.blockSignals(prev_block)
 
@@ -794,25 +693,12 @@ class GeneratorPersistenceMixin:
 
         prev_block = self.ending_combo.blockSignals(True)
         self.ending_combo.clear()
-        session = None
         try:
-            if is_http_thin_client():
-                endings = [
-                    e for e in CatalogHttpCache.get_items("document_endings")
-                    if e.document_type == target_type
-                ]
-                settings = CatalogHttpCache.get_system_settings()
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import DocumentEnding, SystemSettings
-
-                session = get_session()
-                endings = (
-                    session.query(DocumentEnding)
-                    .filter_by(document_type=target_type)
-                    .all()
-                )
-                settings = session.query(SystemSettings).first()
+            endings = [
+                e for e in CatalogHttpCache.get_items("document_endings")
+                if e.document_type == target_type
+            ]
+            settings = CatalogHttpCache.get_system_settings()
 
             for ending in endings:
                 display_name = ending.get_localized("name", lang)
@@ -829,8 +715,6 @@ class GeneratorPersistenceMixin:
                     if idx >= 0:
                         self.ending_combo.setCurrentIndex(idx)
         finally:
-            if session is not None:
-                session.close()
             self.ending_combo.blockSignals(prev_block)
 
     def auto_fill_ending_text(self) -> None:
@@ -843,88 +727,67 @@ class GeneratorPersistenceMixin:
                 self.ending_text_edit.clear()
                 return
 
-            session = None
-            try:
-                if is_http_thin_client():
-                    ending = next(
-                        (e for e in CatalogHttpCache.get_items("document_endings") if e.id == ending_id),
-                        None,
-                    )
-                else:
-                    from core.db.engine import get_session
-                    from features.quotes.persistence.models import DocumentEnding
-
-                    session = get_session()
-                    ending = session.get(DocumentEnding, ending_id)
-                if ending:
-                    lang = self.lang_combo.currentText()
-                    text = ending.get_localized("text", lang)
-                    self.ending_text_edit.setPlainText(text or "")
-            finally:
-                if session is not None:
-                    session.close()
+            ending = next(
+                (e for e in CatalogHttpCache.get_items("document_endings") if e.id == ending_id),
+                None,
+            )
+            if ending:
+                lang = self.lang_combo.currentText()
+                text = ending.get_localized("text", lang)
+                self.ending_text_edit.setPlainText(text or "")
         finally:
             self.ending_text_edit.blockSignals(prev_block)
 
     def load_dynamic_data(self) -> None:
         """Carica e inizializza dinamico dati (`load_dynamic_data`) di `GeneratorPersistenceMixin`."""
-        session = None
-        if not is_http_thin_client():
-            from core.db.engine import get_session
+        ui_lang = get_ui_lang_code()
+        mode = self.current_mode
+        self.add_room_row()
 
-            session = get_session()
-        try:
-            ui_lang = get_ui_lang_code()
-            mode = self.current_mode
-            self.add_room_row()
+        bundle = fetch_catalog_bundle(None, mode)
+        self.rate_plan_combo.clear()
+        self.rate_plan_combo.setPlaceholderText(
+            self.tr("-- Seleziona Piano Tariffario --")
+        )
+        for rp in bundle["rate_plans"]:
+            self.rate_plan_combo.addItem(rp.get_localized("name", ui_lang), rp.id)
+        self.rate_plan_combo.setCurrentIndex(-1)
 
-            bundle = fetch_catalog_bundle(session, mode)
-            self.rate_plan_combo.clear()
-            self.rate_plan_combo.setPlaceholderText(
-                self.tr("-- Seleziona Piano Tariffario --")
+        self.payment_combo.clear()
+        for pm in bundle["payment_methods"]:
+            self.payment_combo.addItem(pm.get_localized("name", ui_lang), pm.id)
+        target_pm_id = bundle["default_payment_method_id"]
+        if target_pm_id:
+            idx = self.payment_combo.findData(target_pm_id)
+            if idx >= 0:
+                self.payment_combo.setCurrentIndex(idx)
+
+        max_supp_qty = bundle["max_supplement_quantity"]
+        for s in bundle["supplements"]:
+            supp_comp = SupplementRowComponent(
+                s,
+                on_change=self.on_user_field_changed,
+                max_quantity=max_supp_qty,
+                on_remove=self.remove_supplement_component,
             )
-            for rp in bundle["rate_plans"]:
-                self.rate_plan_combo.addItem(rp.get_localized("name", ui_lang), rp.id)
-            self.rate_plan_combo.setCurrentIndex(-1)
+            self.supp_layout.addWidget(supp_comp.widget)
+            self.supp_inputs.append(supp_comp)
+            supp_comp.widget.hide()
+        self.update_supp_selector_combo()
 
-            self.payment_combo.clear()
-            for pm in bundle["payment_methods"]:
-                self.payment_combo.addItem(pm.get_localized("name", ui_lang), pm.id)
-            target_pm_id = bundle["default_payment_method_id"]
-            if target_pm_id:
-                idx = self.payment_combo.findData(target_pm_id)
-                if idx >= 0:
-                    self.payment_combo.setCurrentIndex(idx)
-
-            max_supp_qty = bundle["max_supplement_quantity"]
-            for s in bundle["supplements"]:
-                supp_comp = SupplementRowComponent(
-                    s,
-                    on_change=self.on_user_field_changed,
-                    max_quantity=max_supp_qty,
-                    on_remove=self.remove_supplement_component,
-                )
-                self.supp_layout.addWidget(supp_comp.widget)
-                self.supp_inputs.append(supp_comp)
-                supp_comp.widget.hide()
-            self.update_supp_selector_combo()
-
-            for sec in bundle["sections"]:
-                if sec.internal_name == "Scadenza Offerta":
-                    continue
-                target_def = mode.is_section_default_enabled(sec)
-                item = SectionRowComponent(
-                    sec=sec,
-                    is_checked=target_def,
-                    on_change=self._on_section_row_toggled,
-                    on_move=self.move_section_item,
-                    on_reorder=self.reorder_section_items,
-                )
-                self.sec_layout.addWidget(item.widget)
-                self.sec_items.append(item)
-        finally:
-            if session is not None:
-                session.close()
+        for sec in bundle["sections"]:
+            if sec.internal_name == "Scadenza Offerta":
+                continue
+            target_def = mode.is_section_default_enabled(sec)
+            item = SectionRowComponent(
+                sec=sec,
+                is_checked=target_def,
+                on_change=self._on_section_row_toggled,
+                on_move=self.move_section_item,
+                on_reorder=self.reorder_section_items,
+            )
+            self.sec_layout.addWidget(item.widget)
+            self.sec_items.append(item)
 
         self.auto_fill_payment_text()
         self.populate_ending_combo()
@@ -942,34 +805,18 @@ class GeneratorPersistenceMixin:
         self.supp_selector_combo.clear()
         self.supp_selector_combo.addItem(self.tr("-- Seleziona supplemento da aggiungere --"), None)
 
-        session = None
-        supp_map = None
-        if is_http_thin_client():
-            supp_map = {s.id: s for s in CatalogHttpCache.get_items("supplements")}
-        else:
-            from core.db.engine import get_session
-            from features.quotes.persistence.models import Supplement
-
-            session = get_session()
-        try:
-            ui_lang = get_ui_lang_code()
-            for supp_comp in self.supp_inputs:
-                if not supp_comp.checkbox.isChecked():
-                    supp = (
-                        supp_map.get(supp_comp.supplement_id)
-                        if supp_map is not None
-                        else session.get(Supplement, supp_comp.supplement_id)
+        supp_map = {s.id: s for s in CatalogHttpCache.get_items("supplements")}
+        ui_lang = get_ui_lang_code()
+        for supp_comp in self.supp_inputs:
+            if not supp_comp.checkbox.isChecked():
+                supp = supp_map.get(supp_comp.supplement_id)
+                if supp:
+                    s_name = supp.get_localized("name", ui_lang)
+                    price = supp_comp.price_spin.value()
+                    logic_str = supp_comp.pricing_logic.value
+                    self.supp_selector_combo.addItem(
+                        f"{s_name} ({price:.2f} € - {logic_str})", supp_comp.supplement_id
                     )
-                    if supp:
-                        s_name = supp.get_localized("name", ui_lang)
-                        price = supp_comp.price_spin.value()
-                        logic_str = supp_comp.pricing_logic.value
-                        self.supp_selector_combo.addItem(
-                            f"{s_name} ({price:.2f} € - {logic_str})", supp_comp.supplement_id
-                        )
-        finally:
-            if session is not None:
-                session.close()
         self.supp_selector_combo.blockSignals(False)
 
         has_active = any(c.checkbox.isChecked() for c in self.supp_inputs)
@@ -1079,53 +926,22 @@ class GeneratorPersistenceMixin:
             self._sync_section_order_to_preview()
 
     def save_default_section_order(self) -> None:
-        """Salva in modo persistente predefinito sezione documento ordine (`save_default_section_order`) di `GeneratorPersistenceMixin`.
-        """
-        if is_http_thin_client():
-            ordered_ids = [int(item.sec_id) for item in self.sec_items if getattr(item, "sec_id", None) is not None]
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                sdk.core.reorder_catalog_items("template_sections", ordered_ids)
-                CatalogHttpCache.invalidate()
-                QMessageBox.information(
-                    self,
-                    self.tr("Success"),
-                    self.tr("Default section order saved successfully."),
-                )
-            except Exception as e:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Error"),
-                    self.tr("Could not save section order: {error}").format(error=str(e)),
-                )
-            finally:
-                sdk.close()
-            return
-
-        from core.db.engine import get_session
-        from features.quotes.persistence.models import TemplateSection
-
-        session = get_session()
+        """Salva sul Server l'ordine predefinito delle sezioni catalogo (`save_default_section_order`)."""
+        ordered_ids = [int(item.sec_id) for item in self.sec_items if getattr(item, "sec_id", None) is not None]
         try:
-            for order, item in enumerate(self.sec_items):
-                sec = session.get(TemplateSection, item.sec_id)
-                if sec:
-                    sec.sort_order = order
-            session.commit()
+            get_shared_api_client().core.reorder_catalog_items("template_sections", ordered_ids)
+            CatalogHttpCache.invalidate()
             QMessageBox.information(
                 self,
                 self.tr("Success"),
                 self.tr("Default section order saved successfully."),
             )
         except Exception as e:
-            session.rollback()
             QMessageBox.warning(
                 self,
                 self.tr("Error"),
                 self.tr("Could not save section order: {error}").format(error=str(e)),
             )
-        finally:
-            session.close()
 
     def _reload_rate_plans_and_payments(self, session, catalog_snapshot, mode, ui_lang: str) -> None:
         """Aggiorna e sincronizza tariffa piani tariffari e pagamenti (`_reload_rate_plans_and_payments`) di `GeneratorPersistenceMixin`.
@@ -1146,14 +962,8 @@ class GeneratorPersistenceMixin:
 
         prev_pm = self.payment_combo.currentData()
         self.payment_combo.clear()
-        if session is None or is_http_thin_client():
-            payment_methods = CatalogHttpCache.get_items("payment_methods")
-            settings = CatalogHttpCache.get_system_settings()
-        else:
-            from features.quotes.persistence.models import PaymentMethod, SystemSettings
-
-            payment_methods = session.query(PaymentMethod).all()
-            settings = session.query(SystemSettings).first()
+        payment_methods = CatalogHttpCache.get_items("payment_methods")
+        settings = CatalogHttpCache.get_system_settings()
         for pm in payment_methods:
             self.payment_combo.addItem(pm.get_localized("name", ui_lang), pm.id)
         default_pm_id = mode.get_default_payment_method_id(settings)
@@ -1185,12 +995,7 @@ class GeneratorPersistenceMixin:
         self.supp_inputs.clear()
         max_supp_qty = getattr(settings, "max_supplement_quantity", None) or 20
 
-        if session is None or is_http_thin_client():
-            supplements = CatalogHttpCache.get_items("supplements")
-        else:
-            from features.quotes.persistence.models import Supplement
-
-            supplements = session.query(Supplement).all()
+        supplements = CatalogHttpCache.get_items("supplements")
 
         for s in supplements:
             supp_comp = SupplementRowComponent(
@@ -1226,19 +1031,10 @@ class GeneratorPersistenceMixin:
             it.widget.deleteLater()
         self.sec_items.clear()
 
-        if session is None or is_http_thin_client():
-            all_db_secs = sorted(
-                CatalogHttpCache.get_items("template_sections"),
-                key=lambda s: (int(s.sort_order or 0), int(s.id or 0)),
-            )
-        else:
-            from features.quotes.persistence.models import TemplateSection
-
-            all_db_secs = (
-                session.query(TemplateSection)
-                .order_by(TemplateSection.sort_order.asc(), TemplateSection.id.asc())
-                .all()
-            )
+        all_db_secs = sorted(
+            CatalogHttpCache.get_items("template_sections"),
+            key=lambda s: (int(s.sort_order or 0), int(s.id or 0)),
+        )
         if order_map:
             all_db_secs.sort(key=lambda s: (order_map.get(s.id, 999), s.sort_order, s.id))
 
@@ -1275,29 +1071,16 @@ class GeneratorPersistenceMixin:
             self._populate_language_combo(preserve_code=prev_lang)
             mode = self.current_mode
             ui_lang = get_ui_lang_code()
-            session = None
-            try:
-                if is_http_thin_client():
-                    catalog_snapshot = CatalogSnapshot.load_remote(ui_lang, force_refresh=True)
-                    settings = CatalogHttpCache.get_system_settings()
-                else:
-                    from core.db.engine import get_session
-                    from features.quotes.persistence.models import SystemSettings
-
-                    session = get_session()
-                    catalog_snapshot = CatalogSnapshot.load(session, ui_lang)
-                    settings = session.query(SystemSettings).first()
-                self._reload_rate_plans_and_payments(session, catalog_snapshot, mode, ui_lang)
-                for r_inp in self.room_inputs:
-                    r_inp.refresh_catalog(session, settings, catalog_snapshot=catalog_snapshot)
-                for m_inp in self.meeting_inputs:
-                    m_inp.refresh_catalog(session, preserve_custom=True, catalog_snapshot=catalog_snapshot)
-                self._reload_supplements_list(session, settings)
-                self._reload_template_sections_list(session, mode)
-                prev_ending_id = self.ending_combo.currentData()
-            finally:
-                if session is not None:
-                    session.close()
+            catalog_snapshot = CatalogSnapshot.load_remote(ui_lang, force_refresh=True)
+            settings = CatalogHttpCache.get_system_settings()
+            self._reload_rate_plans_and_payments(None, catalog_snapshot, mode, ui_lang)
+            for r_inp in self.room_inputs:
+                r_inp.refresh_catalog(None, settings, catalog_snapshot=catalog_snapshot)
+            for m_inp in self.meeting_inputs:
+                m_inp.refresh_catalog(None, preserve_custom=True, catalog_snapshot=catalog_snapshot)
+            self._reload_supplements_list(None, settings)
+            self._reload_template_sections_list(None, mode)
+            prev_ending_id = self.ending_combo.currentData()
 
             self.populate_ending_combo(preserve_ending_id=prev_ending_id)
             self.auto_fill_ending_text()
@@ -1310,61 +1093,34 @@ class GeneratorPersistenceMixin:
         self.update_preview()
 
     def _acquire_document_lock_for_load(self, doc_id: int) -> None:
-        """Avvia, configura o prepara documento lock di concorrenza per caricamento (`_acquire_document_lock_for_load`) di `GeneratorPersistenceMixin`.
+        """Acquisisce il lock remoto del documento via API HTTP rilasciando l'eventuale precedente (`_acquire_document_lock_for_load`).
 
         Args:
-            doc_id (int): Identificativo univoco relativo a documento (`doc_id`).
+            doc_id (int): Identificativo univoco del documento da aprire.
         """
-        if is_http_thin_client():
-            from api_sdk.client_config import ensure_remote_session_identity
+        from api_sdk.client_config import ensure_remote_session_identity
 
-            sid, machine, user_name = ensure_remote_session_identity()
-            sdk = PaoloSoftApiClient.from_active_config()
-            try:
-                if getattr(self, "loaded_document_id", None) and self.loaded_document_id != doc_id:
-                    try:
-                        sdk.core.release_document_lock(
-                            int(self.loaded_document_id),
-                            session_id=sid,
-                            machine_name=machine,
-                            user_name=user_name,
-                        )
-                    except Exception as exc:
-                        logger.debug("Unable to release previous HTTP doc lock (%s): %s", self.loaded_document_id, exc)
-                try:
-                    res = sdk.core.acquire_document_lock(
-                        int(doc_id),
-                        session_id=sid,
-                        machine_name=machine,
-                        user_name=user_name,
-                    )
-                    if not res.get("acquired", True):
-                        locked_by = res.get("locked_by") or self.tr("un altro utente")
-                        QMessageBox.warning(
-                            self,
-                            self.tr("Documento in Uso"),
-                            self.tr(
-                                "Attenzione: il documento #{doc_id} è attualmente aperto in modifica da:\n"
-                                "<b>{user}</b>\n\n"
-                                "È possibile consultarlo, ma eventuali modifiche contemporanee potrebbero sovrascriversi a vicenda."
-                            ).format(doc_id=doc_id, user=locked_by),
-                        )
-                except Exception as exc:
-                    logger.debug("Unable to acquire HTTP document lock for doc %s: %s", doc_id, exc)
-            finally:
-                sdk.close()
-            return
-
-        from core.db.engine import get_concurrency_manager
-
+        sid, machine, user_name = ensure_remote_session_identity()
+        sdk = get_shared_api_client()
         if getattr(self, "loaded_document_id", None) and self.loaded_document_id != doc_id:
             try:
-                get_concurrency_manager().release_document_lock(self.loaded_document_id)
+                sdk.core.release_document_lock(
+                    int(self.loaded_document_id),
+                    session_id=sid,
+                    machine_name=machine,
+                    user_name=user_name,
+                )
             except Exception as exc:
-                logger.debug("Unable to release previous doc lock (%s): %s", self.loaded_document_id, exc)
+                logger.debug("Unable to release previous HTTP doc lock (%s): %s", self.loaded_document_id, exc)
         try:
-            acquired, locked_by = get_concurrency_manager().acquire_document_lock(doc_id)
-            if not acquired:
+            res = sdk.core.acquire_document_lock(
+                int(doc_id),
+                session_id=sid,
+                machine_name=machine,
+                user_name=user_name,
+            )
+            if not res.get("acquired", True):
+                locked_by = res.get("locked_by") or self.tr("un altro utente")
                 QMessageBox.warning(
                     self,
                     self.tr("Documento in Uso"),
@@ -1372,10 +1128,10 @@ class GeneratorPersistenceMixin:
                         "Attenzione: il documento #{doc_id} è attualmente aperto in modifica da:\n"
                         "<b>{user}</b>\n\n"
                         "È possibile consultarlo, ma eventuali modifiche contemporanee potrebbero sovrascriversi a vicenda."
-                    ).format(doc_id=doc_id, user=locked_by or self.tr("un altro utente")),
+                    ).format(doc_id=doc_id, user=locked_by),
                 )
         except Exception as exc:
-            logger.debug("Unable to acquire document lock for doc %s: %s", doc_id, exc)
+            logger.debug("Unable to acquire HTTP document lock for doc %s: %s", doc_id, exc)
 
     def _restore_loaded_preview_and_payment_link(self, doc, is_conf: bool) -> None:
         """Esegue l'operazione di ripristino caricato anteprima e pagamento link (`_restore_loaded_preview_and_payment_link`) di `GeneratorPersistenceMixin`.
@@ -1468,10 +1224,7 @@ class GeneratorPersistenceMixin:
             req: Richiesta associata al documento (ORM o shim).
             raw_doc_dict: Payload JSON grezzo opzionale dal Server per l'estrazione snapshot.
         """
-        if session is None or is_http_thin_client():
-            catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code()) if (doc.rooms or doc.meetings) else None
-        else:
-            catalog_snapshot = CatalogSnapshot.load(session, get_ui_lang_code()) if (doc.rooms or doc.meetings) else None
+        catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code()) if (doc.rooms or doc.meetings) else None
 
         self._clear_dynamic_rows(self.rooms_container_layout, self.room_inputs)
         for dr in doc.rooms:
@@ -1607,49 +1360,15 @@ class GeneratorPersistenceMixin:
         session = None
         raw_doc_dict = None
         try:
-            if is_http_thin_client():
-                CatalogHttpCache.load_all(force_refresh=True)
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    raw_doc_dict = sdk.core.get_quote(int(doc_id))
-                finally:
-                    sdk.close()
-                if not raw_doc_dict:
-                    self.is_loading = False
-                    return
-                self._loaded_quote_meta = dict(raw_doc_dict)
-                doc, req = build_loaded_model_shim_from_api_dict(raw_doc_dict)
-            else:
-                from sqlalchemy.orm import joinedload, selectinload
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import DocumentModel, Request
-
-                session = get_session()
-                doc = (
-                    session.query(DocumentModel)
-                    .options(
-                        joinedload(DocumentModel.status_def),
-                        joinedload(DocumentModel.request).joinedload(Request.guest),
-                        selectinload(DocumentModel.rooms),
-                        selectinload(DocumentModel.meetings),
-                        selectinload(DocumentModel.supplements),
-                        selectinload(DocumentModel.sections),
-                    )
-                    .filter(DocumentModel.id == doc_id)
-                    .first()
-                )
-                if not doc or not doc.request or not doc.request.guest:
-                    self.is_loading = False
-                    session.close()
-                    return
-                req = doc.request
+            CatalogHttpCache.load_all(force_refresh=True)
+            raw_doc_dict = get_shared_api_client().core.get_quote(int(doc_id))
+            if not raw_doc_dict:
+                self.is_loading = False
+                return
+            self._loaded_quote_meta = dict(raw_doc_dict)
+            doc, req = build_loaded_model_shim_from_api_dict(raw_doc_dict)
         except Exception as exc:
             self.is_loading = False
-            if session is not None:
-                try:
-                    session.close()
-                except Exception:
-                    pass
             QMessageBox.warning(
                 self,
                 self.tr("Errore Caricamento Documento"),
@@ -1708,33 +1427,22 @@ class GeneratorPersistenceMixin:
         """Rimuove o azzera caricato stato flag (`_reset_loaded_state_flags`) di `GeneratorPersistenceMixin`.
         """
         if getattr(self, "loaded_document_id", None):
-            if is_http_thin_client():
-                from api_sdk.client_config import ensure_remote_session_identity
+            from api_sdk.client_config import ensure_remote_session_identity
 
-                sid, machine, user_name = ensure_remote_session_identity()
-                sdk = PaoloSoftApiClient.from_active_config()
-                try:
-                    sdk.core.release_document_lock(
-                        int(self.loaded_document_id),
-                        session_id=sid,
-                        machine_name=machine,
-                        user_name=user_name,
-                    )
-                except Exception as exc:
-                    logger.debug(
-                        "Unable to release HTTP document lock on form reset (%s): %s",
-                        self.loaded_document_id,
-                        exc,
-                    )
-                finally:
-                    sdk.close()
-            else:
-                from core.db.engine import get_concurrency_manager
-
-                try:
-                    get_concurrency_manager().release_document_lock(self.loaded_document_id)
-                except Exception as exc:
-                    logger.debug("Unable to release document lock on form reset (%s): %s", self.loaded_document_id, exc)
+            sid, machine, user_name = ensure_remote_session_identity()
+            try:
+                get_shared_api_client().core.release_document_lock(
+                    int(self.loaded_document_id),
+                    session_id=sid,
+                    machine_name=machine,
+                    user_name=user_name,
+                )
+            except Exception as exc:
+                logger.debug(
+                    "Unable to release HTTP document lock on form reset (%s): %s",
+                    self.loaded_document_id,
+                    exc,
+                )
         self.loaded_document_id = None
         self.loaded_document_hash = None
         self.loaded_document_type = None
@@ -1773,54 +1481,37 @@ class GeneratorPersistenceMixin:
             self.set_linked_incoming_email(None, auto_fill_guest=False)
 
     def _apply_clear_defaults_from_db(self, mode) -> None:
-        """Esegue la procedura di azzeramento valori predefiniti da database (`_apply_clear_defaults_from_db`) di `GeneratorPersistenceMixin`.
+        """Applica i valori predefiniti dai cataloghi HTTP al reset del modulo (`_apply_clear_defaults_from_db`).
 
         Args:
             mode: Modalità operativa selezionata (es. Individuale, Gruppo, Meeting).
         """
-        session = None
-        try:
-            if is_http_thin_client():
-                db_secs = sorted(
-                    CatalogHttpCache.get_items("template_sections"),
-                    key=lambda s: (int(s.sort_order or 0), int(s.id or 0)),
-                )
-                settings = CatalogHttpCache.get_system_settings()
-            else:
-                from core.db.engine import get_session
-                from features.quotes.persistence.models import SystemSettings, TemplateSection
+        db_secs = sorted(
+            CatalogHttpCache.get_items("template_sections"),
+            key=lambda s: (int(s.sort_order or 0), int(s.id or 0)),
+        )
+        settings = CatalogHttpCache.get_system_settings()
 
-                session = get_session()
-                db_secs = (
-                    session.query(TemplateSection)
-                    .order_by(TemplateSection.sort_order.asc(), TemplateSection.id.asc())
-                    .all()
-                )
-                settings = session.query(SystemSettings).first()
+        sec_by_id = {s.id: s for s in db_secs}
+        sec_order_map = {s.id: idx for idx, s in enumerate(db_secs)}
+        self.sec_items.sort(key=lambda it: sec_order_map.get(it.sec_id, 999))
+        self._refresh_section_layout_order()
 
-            sec_by_id = {s.id: s for s in db_secs}
-            sec_order_map = {s.id: idx for idx, s in enumerate(db_secs)}
-            self.sec_items.sort(key=lambda it: sec_order_map.get(it.sec_id, 999))
-            self._refresh_section_layout_order()
+        for sec_comp in self.sec_items:
+            sec = sec_by_id.get(sec_comp.sec_id)
+            sec_comp.checkbox.setChecked(mode.is_section_default_enabled(sec) if sec else False)
 
-            for sec_comp in self.sec_items:
-                sec = sec_by_id.get(sec_comp.sec_id)
-                sec_comp.checkbox.setChecked(mode.is_section_default_enabled(sec) if sec else False)
+        self.rate_plan_combo.setPlaceholderText(self.tr("-- Seleziona Piano Tariffario --"))
+        self.rate_plan_combo.setCurrentIndex(-1)
 
-            self.rate_plan_combo.setPlaceholderText(self.tr("-- Seleziona Piano Tariffario --"))
-            self.rate_plan_combo.setCurrentIndex(-1)
+        target_pm_id = mode.get_default_payment_method_id(settings)
+        pm_idx = self.payment_combo.findData(target_pm_id) if target_pm_id else -1
+        if pm_idx >= 0:
+            self.payment_combo.setCurrentIndex(pm_idx)
+        elif self.payment_combo.count() > 0:
+            self.payment_combo.setCurrentIndex(0)
 
-            target_pm_id = mode.get_default_payment_method_id(settings)
-            pm_idx = self.payment_combo.findData(target_pm_id) if target_pm_id else -1
-            if pm_idx >= 0:
-                self.payment_combo.setCurrentIndex(pm_idx)
-            elif self.payment_combo.count() > 0:
-                self.payment_combo.setCurrentIndex(0)
-
-            self.multi_option_check.setChecked(bool(getattr(settings, "default_quote_multi_option", False)))
-        finally:
-            if session is not None:
-                session.close()
+        self.multi_option_check.setChecked(bool(getattr(settings, "default_quote_multi_option", False)))
 
     def clear_form(self, force: bool = False) -> None:
         """Rimuove o azzera modulo UI (`clear_form`) di `GeneratorPersistenceMixin`.
