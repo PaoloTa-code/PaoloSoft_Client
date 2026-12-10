@@ -644,11 +644,14 @@ class CreditCardExtractedData:
         card_holder (Optional[str]): Nome intestatario stampato sulla carta. Mai persistito su DB.
         card_expiry (Optional[str]): Scadenza normalizzata `MM/YY`. Mai persistita su DB.
         card_cvv (Optional[str]): Codice CVV/CVC (3-4 cifre). Mai persistito su DB.
-        card_brand (Optional[str]): Circuito rilevato (`VISA`, `MASTERCARD`, `AMEX`, `DISCOVER`, `DINERS`, `UNKNOWN`).
+        card_brand (Optional[str]): Circuito rilevato (`VISA`, `MASTERCARD`, `AMEX`, `DINERS`, `DISCOVER`, `JCB`, `UNIONPAY`, `RUPAY`, `ELO`, `MAESTRO`, `VPAY`, `PAGOBANCOMAT`, `UNKNOWN`).
         card_last4 (Optional[str]): Ultime 4 cifre della carta per visualizzazione sicura.
         luhn_valid (bool): `True` se il numero carta supera il controllo Luhn.
-        ocr_engine (str): Motore utilizzato (`'classic'`, `'ai'`, `'manual'`).
+        ocr_engine (str): Motore utilizzato (`'classic'`, `'ai'`, `'classic+ai'`, `'manual'`).
         warnings (list[str]): Avvisi operativi leggibili in italiano.
+        cvv_candidates (list[str]): Eventuali codici di sicurezza candidati su carte multifunzione (solo RAM).
+        is_bancomat_only (bool): `True` se la carta risulta solo Bancomat/PagoBANCOMAT senza circuito di credito/debito internazionale.
+        holder_auto_filled (bool): `True` se l'intestatario è stato precompilato automaticamente dal firmatario/Ospite 1.
     """
 
     card_number: Optional[str] = None
@@ -660,6 +663,9 @@ class CreditCardExtractedData:
     luhn_valid: bool = False
     ocr_engine: str = "classic"
     warnings: list[str] = field(default_factory=list)
+    cvv_candidates: list[str] = field(default_factory=list)
+    is_bancomat_only: bool = False
+    holder_auto_filled: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serializza tutti i campi estratti della carta per uso esclusivo in RAM (`to_dict`).
@@ -684,6 +690,9 @@ class CreditCardExtractedData:
             "has_cvv": bool(self.card_cvv),
             "has_expiry": bool(self.card_expiry),
             "has_holder": bool(self.card_holder),
+            "cvv_candidates_count": len(self.cvv_candidates),
+            "is_bancomat_only": bool(self.is_bancomat_only),
+            "holder_auto_filled": bool(self.holder_auto_filled),
             "warnings": list(self.warnings),
         }
 
@@ -700,6 +709,7 @@ class CreditCardExtractedData:
         if not isinstance(data, dict):
             return cls()
         raw_warnings = data.get("warnings")
+        raw_cvv_cands = data.get("cvv_candidates")
         return cls(
             card_number=data.get("card_number"),
             card_holder=data.get("card_holder"),
@@ -710,4 +720,7 @@ class CreditCardExtractedData:
             luhn_valid=bool(data.get("luhn_valid", False)),
             ocr_engine=str(data.get("ocr_engine") or "classic"),
             warnings=[str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else [],
+            cvv_candidates=[str(c) for c in raw_cvv_cands if str(c).strip()] if isinstance(raw_cvv_cands, list) else [],
+            is_bancomat_only=bool(data.get("is_bancomat_only", False)),
+            holder_auto_filled=bool(data.get("holder_auto_filled", False)),
         )
