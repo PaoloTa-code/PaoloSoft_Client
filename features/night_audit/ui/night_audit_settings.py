@@ -592,9 +592,10 @@ class NightAuditSettingsPanel:
             """Invoca in background la sincronizzazione del Catalogo POS sul Server (`_run`)."""
             return get_pms_service_client().sync_pos_catalog()
 
-        worker = create_background_task(_run)
-        worker.finished.connect(self._on_sync_pos_done)
+        worker = create_background_task(_run, parent=self._widget or self.host)
+        worker.result_ready.connect(self._on_sync_pos_done)
         worker.error.connect(self._on_sync_pos_err)
+        worker.finished.connect(worker.deleteLater)
         self._worker = worker
         worker.start()
 

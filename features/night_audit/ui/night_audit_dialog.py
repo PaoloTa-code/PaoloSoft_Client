@@ -635,11 +635,11 @@ class NightAuditDialog(QDialog):
         self.progress_lbl.setText(self.tr("Connessione a TeamSystem PMS..."))
         self.progress_lbl.setVisible(True)
 
-        def _task(progress_callback=None) -> dict[str, Any]:
+        def _task(progress_cb=None) -> dict[str, Any]:
             """Esegue in background la chiamata HTTP di sincronizzazione PMS (`_task`).
 
             Args:
-                progress_callback: Callback opzionale `(step, total, message)` iniettata da `BackgroundTask`.
+                progress_cb: Callback opzionale `(step, total, message)` iniettata da `BackgroundTask`.
 
             Returns:
                 dict[str, Any]: Payload sessione sincronizzata.
@@ -648,14 +648,18 @@ class NightAuditDialog(QDialog):
                 target,
                 headless=True,
                 unattended=False,
-                progress_cb=progress_callback,
+                progress_cb=progress_cb,
             )
 
-        worker = create_background_task(_task)
-        if hasattr(worker, "progress"):
-            worker.progress.connect(self._on_sync_progress)
-        worker.finished.connect(self._on_sync_finished)
+        worker = create_background_task(
+            _task,
+            pass_progress_cb=True,
+            parent=self,
+        )
+        worker.step_progress.connect(self._on_sync_progress)
+        worker.result_ready.connect(self._on_sync_finished)
         worker.error.connect(self._on_sync_error)
+        worker.finished.connect(worker.deleteLater)
         self._active_worker = worker
         worker.start()
 

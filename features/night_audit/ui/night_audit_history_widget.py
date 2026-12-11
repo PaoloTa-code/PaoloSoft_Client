@@ -202,9 +202,10 @@ class NightAuditHistoryWidget(QWidget):
                 limit=365,
             )
 
-        worker = create_background_task(_fetch)
-        worker.finished.connect(self._on_loaded)
+        worker = create_background_task(_fetch, parent=self)
+        worker.result_ready.connect(self._on_loaded)
         worker.error.connect(self._on_load_error)
+        worker.finished.connect(worker.deleteLater)
         self._worker = worker
         worker.start()
 
