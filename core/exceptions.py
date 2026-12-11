@@ -1240,6 +1240,48 @@ class CheckinParkingConfirmationRequiredError(PaoloSoftRuntimeError):
     )
 
 
+class NightAuditError(PaoloSoftRuntimeError):
+    """Errore operativo del modulo Controllo Addebiti Bar & Ristorante / Night Audit (Codice errore: `PS-AUD-001`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-AUD-001`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-AUD-001"
+    description: str = (
+        "Errore operativo durante la sincronizzazione o l'elaborazione del controllo addebiti notturno."
+    )
+
+
+class NightAuditValidationError(PaoloSoftValidationError):
+    """Errore di validazione sui dati o filtri del controllo addebiti notturno (Codice errore: `PS-AUD-002`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-AUD-002`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-AUD-002"
+    description: str = (
+        "Parametri, importi, date o configurazione del controllo addebiti notturno non validi."
+    )
+
+
+class NightAuditNotFoundError(PaoloSoftLookupError):
+    """Sessione, riga addebito o biglietto anomalo del controllo notturno non trovato (Codice errore: `PS-AUD-003`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-AUD-003`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-AUD-003"
+    description: str = (
+        "La sessione, la riga addebito o il biglietto anomalo richiesto nel controllo notturno non esiste."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1314,6 +1356,9 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     CheckinAuthFormRenderError,
     CheckinSessionLockedError,
     CheckinParkingConfirmationRequiredError,
+    NightAuditError,
+    NightAuditValidationError,
+    NightAuditNotFoundError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

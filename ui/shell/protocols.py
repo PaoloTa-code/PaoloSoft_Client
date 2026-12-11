@@ -101,6 +101,10 @@ class AppShellProtocol(Protocol):
         """Apre la finestra Desktop per la coda Check-in da Smartphone, pairing QR e pulizia foto (`show_checkin_mobile`)."""
         ...
 
+    def show_night_audit_dialog(self) -> None:
+        """Apre la finestra operativa Controllo Addebiti Bar & Ristorante per il portiere di notte (`show_night_audit_dialog`)."""
+        ...
+
     def open_settings_section(self, section_key: str) -> None:
         """Avvia, configura o prepara impostazioni sezione documento (`open_settings_section`) di `AppShellProtocol`.
 

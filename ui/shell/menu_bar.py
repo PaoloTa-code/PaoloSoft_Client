@@ -83,6 +83,13 @@ class MenuBarController:
         )
         self._register_menu_action(
             file_menu,
+            "action_night_audit",
+            lambda: tr("🌙 Controllo Addebiti Bar & Ristorante..."),
+            self._window.show_night_audit_dialog,
+            shortcut="Ctrl+E",
+        )
+        self._register_menu_action(
+            file_menu,
             "action_automations",
             lambda: tr("🤖 Automazioni & Task Scheduler..."),
             lambda: self._window.open_settings_section("scheduler"),
@@ -160,6 +167,7 @@ class MenuBarController:
                     ("pms_notify", lambda: tr("📬 Notifiche Rilascio")),
                     ("breakfast", lambda: tr("🥐 Report Colazioni & Pasti")),
                     ("housekeeping", lambda: tr("🧹 Situazione Governante")),
+                    ("night_audit", lambda: tr("🌙 Controllo Addebiti (Night Audit)")),
                 ],
             ),
             (

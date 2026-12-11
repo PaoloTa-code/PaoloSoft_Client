@@ -70,6 +70,9 @@ def test_settings_menubar_contains_all_sidebar_sections_and_activates_them() -> 
         def show_checkin_mobile(self) -> None:
             """Stub azione Check-in Mobile (`show_checkin_mobile`)."""
 
+        def show_night_audit_dialog(self) -> None:
+            """Stub azione Controllo Addebiti Bar & Ristorante (`show_night_audit_dialog`)."""
+
         def open_teya_auth_dialog(self) -> None:
             """Stub azione autenticazione Teya (`open_teya_auth_dialog`)."""
 
@@ -102,6 +105,7 @@ def test_settings_menubar_contains_all_sidebar_sections_and_activates_them() -> 
         assert len(sidebar_keys) >= 25
         assert "pms_pos" in sidebar_keys
         assert "checkin_ai" in sidebar_keys
+        assert "night_audit" in sidebar_keys
         assert sidebar_keys.issubset(menu_keys)
 
         # Verifica attivazione reale delle QAction per pms_pos e checkin_ai

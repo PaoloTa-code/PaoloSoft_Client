@@ -1484,3 +1484,316 @@ class CoreApiClient(BaseServiceClient):
                 "whatsapp_recipients": whatsapp_recipients,
             },
         )
+
+    # ------------------------------------------------------------------
+    # Night Audit / Controllo Addebiti Bar & Ristorante
+    # ------------------------------------------------------------------
+
+    def get_night_audit_config(self) -> dict[str, Any]:
+        """Recupera la configurazione del Controllo Addebiti Bar & Ristorante (`get_night_audit_config`).
+
+        Returns:
+            dict[str, Any]: Mappature reparti, regole keyword e template Email/WhatsApp.
+        """
+        return self._http().get("/api/v1/night-audit/config")
+
+    def save_night_audit_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Salva la configurazione del Controllo Addebiti Bar & Ristorante (`save_night_audit_config`).
+
+        Args:
+            payload (dict[str, Any]): Campi configurazione da persistere sul Server.
+
+        Returns:
+            dict[str, Any]: Configurazione aggiornata.
+        """
+        return self._http().put("/api/v1/night-audit/config", json=payload)
+
+    def auto_detect_night_audit_departments(self) -> dict[str, Any]:
+        """Richiede al Server il rilevamento automatico dei 4 reparti target dal Catalogo POS (`auto_detect_night_audit_departments`).
+
+        Returns:
+            dict[str, Any]: Mappature suggerite `department_category_ids` e `department_category_names`.
+        """
+        return self._http().post("/api/v1/night-audit/config/auto-detect")
+
+    def preview_night_audit_classification(
+        self,
+        *,
+        description: str,
+        charge_category_id: str = "",
+        charge_category_name: str = "",
+        config_override: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Testa in tempo reale la classificazione di una descrizione sul Server (`preview_night_audit_classification`).
+
+        Args:
+            description (str): Descrizione addebito da verificare.
+            charge_category_id (str): ID categoria PMS simulata.
+            charge_category_name (str): Nome categoria PMS simulata.
+            config_override (Optional[dict[str, Any]]): Eventuale configurazione bozza non ancora salvata.
+
+        Returns:
+            dict[str, Any]: Esito classificazione e messaggio avviso.
+        """
+        body: dict[str, Any] = {
+            "description": description,
+            "charge_category_id": charge_category_id,
+            "charge_category_name": charge_category_name,
+        }
+        if config_override is not None:
+            body["config_override"] = config_override
+        return self._http().post("/api/v1/night-audit/classify-preview", json=body)
+
+    def sync_night_audit_session(
+        self,
+        audit_date: date | str,
+        *,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Esegue sync read-only da TeamSystem PMS e riconcilia la sessione Night Audit su Firebird (`sync_night_audit_session`).
+
+        Supporta opzionalmente `progress_cb(step, total, message)` effettuando polling su
+        `/api/v1/pms/operations/{operation_id}/progress` in parallelo alla chiamata di sincronizzazione.
+
+        Args:
+            audit_date (date | str): Data della giornata da controllare (`YYYY-MM-DD`).
+            headless (Optional[bool]): Se `True`, eventuale rinnovo sessione PMS in modalità headless.
+            unattended (bool): Flag modalità non presidiata.
+            progress_cb (Optional[Any]): Callback opzionale `(step, total, message)` per barra avanzamento UI.
+
+        Returns:
+            dict[str, Any]: Sessione sincronizzata completa di righe, anomalie, totali e testo Post-it.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        op_id: Optional[str] = None
+        stop_evt = None
+        poll_thread = None
+        if progress_cb is not None:
+            import threading
+            import uuid
+
+            op_id = f"na-{uuid.uuid4().hex[:12]}"
+            stop_evt = threading.Event()
+            seen_idx = [0]
+
+            def _poll_loop() -> None:
+                """Esegue il polling periodico dell'avanzamento operazione PMS sul Server (`_poll_loop`)."""
+                while not stop_evt.is_set():
+                    try:
+                        pr = self._http().get(
+                            f"/api/v1/pms/operations/{op_id}/progress",
+                            params={"since": seen_idx[0]},
+                            timeout=3.0,
+                        )
+                        events = pr.get("events") or []
+                        for ev in events:
+                            try:
+                                progress_cb(
+                                    int(ev.get("step") or 0),
+                                    int(ev.get("total") or 5),
+                                    str(ev.get("message") or ""),
+                                )
+                            except Exception:
+                                pass
+                        seen_idx[0] = int(pr.get("next_index") or seen_idx[0])
+                        if pr.get("done"):
+                            break
+                    except Exception:
+                        pass
+                    stop_evt.wait(0.25)
+
+            poll_thread = threading.Thread(target=_poll_loop, daemon=True)
+            poll_thread.start()
+
+        try:
+            res = self._http().post(
+                f"/api/v1/night-audit/sessions/{iso}/sync",
+                json={
+                    "headless": headless,
+                    "unattended": unattended,
+                    "operation_id": op_id,
+                },
+                timeout=120.0,
+            )
+            return res.get("session") or res
+        finally:
+            if stop_evt is not None:
+                stop_evt.set()
+            if poll_thread is not None:
+                poll_thread.join(timeout=1.0)
+
+    def get_night_audit_session(self, audit_date: date | str) -> Optional[dict[str, Any]]:
+        """Carica una sessione Night Audit già salvata sul Server senza interrogare il PMS (`get_night_audit_session`).
+
+        Args:
+            audit_date (date | str): Data richiesta (`YYYY-MM-DD`).
+
+        Returns:
+            Optional[dict[str, Any]]: Sessione completa oppure `None` se non ancora presente in DB.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        res = self._http().get(f"/api/v1/night-audit/sessions/{iso}")
+        if not res.get("found"):
+            return None
+        return res.get("session")
+
+    def list_night_audit_sessions(
+        self,
+        *,
+        start_date: Optional[date | str] = None,
+        end_date: Optional[date | str] = None,
+        status: Optional[str] = None,
+        only_with_anomalies: bool = False,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Elenca le sessioni storiche di controllo addebiti (`list_night_audit_sessions`).
+
+        Args:
+            start_date (Optional[date | str]): Data iniziale inclusa.
+            end_date (Optional[date | str]): Data finale inclusa.
+            status (Optional[str]): Filtro stato (`OPEN` o `CLOSED`).
+            only_with_anomalies (bool): Se `True`, filtra solo giornate con anomalie o differenze.
+            limit (int): Numero massimo record.
+
+        Returns:
+            list[dict[str, Any]]: Lista riepilogativa delle sessioni storiche.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if start_date:
+            params["start_date"] = start_date.isoformat() if isinstance(start_date, date) else str(start_date)[:10]
+        if end_date:
+            params["end_date"] = end_date.isoformat() if isinstance(end_date, date) else str(end_date)[:10]
+        if status:
+            params["status"] = status
+        if only_with_anomalies:
+            params["only_with_anomalies"] = True
+        res = self._http().get("/api/v1/night-audit/sessions", params=params)
+        return list(res.get("sessions") or [])
+
+    def update_night_audit_item(
+        self,
+        audit_date: date | str,
+        item_id: int,
+        *,
+        checked: Optional[bool] = None,
+        operator_note: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Salva stato spunta e/o nota operatore per una singola riga addebito (`update_night_audit_item`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            item_id (int): ID locale della riga.
+            checked (Optional[bool]): Nuovo stato spunta.
+            operator_note (Optional[str]): Nota operatore.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con totali ricalcolati.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        body: dict[str, Any] = {}
+        if checked is not None:
+            body["checked"] = bool(checked)
+        if operator_note is not None:
+            body["operator_note"] = str(operator_note)
+        res = self._http().patch(f"/api/v1/night-audit/sessions/{iso}/items/{int(item_id)}", json=body)
+        return res.get("session") or res
+
+    def batch_update_night_audit_items(
+        self,
+        audit_date: date | str,
+        updates: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Aggiorna in blocco spunte/note su più righe della stessa giornata (`batch_update_night_audit_items`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            updates (list[dict[str, Any]]): Elenco dizionari `{item_id, checked?, operator_note?}`.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con totali ricalcolati.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        res = self._http().patch(f"/api/v1/night-audit/sessions/{iso}/items", json={"updates": updates})
+        return res.get("session") or res
+
+    def add_night_audit_unmatched_ticket(
+        self,
+        audit_date: date | str,
+        *,
+        room_number: str,
+        dept_key: str,
+        amount_cents: int,
+        description: str = "",
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Registra un biglietto cartaceo firmato non trovato sul PMS (`add_night_audit_unmatched_ticket`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            room_number (str): Numero camera del biglietto.
+            dept_key (str): Reparto (`bar`, `restaurant`, `pool_bar`, `extra_breakfast`).
+            amount_cents (int): Importo in centesimi interi.
+            description (str): Descrizione breve.
+            note (str): Nota per il turno del mattino.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        res = self._http().post(
+            f"/api/v1/night-audit/sessions/{iso}/unmatched",
+            json={
+                "room_number": room_number,
+                "dept_key": dept_key,
+                "amount_cents": int(amount_cents),
+                "description": description,
+                "note": note,
+            },
+        )
+        return res.get("session") or res
+
+    def delete_night_audit_unmatched_ticket(
+        self,
+        audit_date: date | str,
+        ticket_id: int,
+    ) -> dict[str, Any]:
+        """Rimuove un biglietto cartaceo anomalo registrato nella sessione (`delete_night_audit_unmatched_ticket`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            ticket_id (int): ID del biglietto anomalo.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        res = self._http().delete(f"/api/v1/night-audit/sessions/{iso}/unmatched/{int(ticket_id)}")
+        return res.get("session") or res
+
+    def update_night_audit_session_status(
+        self,
+        audit_date: date | str,
+        *,
+        status: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna stato (`OPEN`/`CLOSED`) e/o note di turno della giornata (`update_night_audit_session_status`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            status (Optional[str]): Nuovo stato (`'OPEN'` o `'CLOSED'`).
+            notes (Optional[str]): Note generali di turno/consegne.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        body: dict[str, Any] = {}
+        if status is not None:
+            body["status"] = status
+        if notes is not None:
+            body["notes"] = notes
+        res = self._http().patch(f"/api/v1/night-audit/sessions/{iso}/status", json=body)
+        return res.get("session") or res

@@ -497,3 +497,87 @@ class DocumentServiceClient(BaseServiceClient):
             return False, str(exc), None
         saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
         return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_night_audit_pdf(
+        self,
+        session_data: dict[str, Any],
+        *,
+        include_other_departments: bool = False,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il PDF A4 del Controllo Addebiti e lo materializza localmente (`generate_night_audit_pdf`).
+
+        Args:
+            session_data (dict[str, Any]): Payload sessione Night Audit.
+            include_other_departments (bool): Se `True`, include anche altri reparti extra non sospetti.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso di salvataggio locale desiderato.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_pdf)`.
+        """
+        audit_compact = str(session_data.get("audit_date") or "").replace("-", "")[:8] or "oggi"
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Controllo_Addebiti_{audit_compact}.pdf")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/night-audit/pdf",
+                json={
+                    "session": session_data,
+                    "include_other_departments": include_other_departments,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_night_audit_excel(
+        self,
+        session_data: dict[str, Any],
+        *,
+        include_other_departments: bool = False,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il file Excel `.xlsx` del Controllo Addebiti e lo salva localmente (`generate_night_audit_excel`).
+
+        Args:
+            session_data (dict[str, Any]): Payload sessione Night Audit.
+            include_other_departments (bool): Se `True`, include anche altri reparti extra non sospetti.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso `.xlsx` di destinazione locale.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_xlsx)`.
+        """
+        audit_compact = str(session_data.get("audit_date") or "").replace("-", "")[:8] or "oggi"
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Controllo_Addebiti_{audit_compact}.xlsx")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/night-audit/excel",
+                json={
+                    "session": session_data,
+                    "include_other_departments": include_other_departments,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes

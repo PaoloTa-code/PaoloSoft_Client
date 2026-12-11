@@ -601,6 +601,641 @@
         }
       }
     },
+    "/api/v1/night-audit/config": {
+      "get": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Get Night Audit Config",
+        "description": "Endpoint HTTP `GET /api/v1/night-audit/config` per leggere configurazione e mappature reparti (`get_night_audit_config`).\n\nReturns:\n    NightAuditConfigSchema: Configurazione completa con eventuale auto-rilevamento reparti POS.",
+        "operationId": "get_night_audit_config_api_v1_night_audit_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NightAuditConfigSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Put Night Audit Config",
+        "description": "Endpoint HTTP `PUT /api/v1/night-audit/config` per salvare mappature reparti, parole chiave e template (`put_night_audit_config`).\n\nArgs:\n    req (NightAuditConfigSchema): Campi configurazione da persistere in `feature_settings`.\n\nReturns:\n    NightAuditConfigSchema: Configurazione aggiornata.",
+        "operationId": "put_night_audit_config_api_v1_night_audit_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditConfigSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NightAuditConfigSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/config/auto-detect": {
+      "post": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Auto Detect Night Audit Departments",
+        "description": "Endpoint HTTP `POST /api/v1/night-audit/config/auto-detect` per suggerire l'associazione dei 4 reparti dai reparti POS (`auto_detect_night_audit_departments`).\n\nReturns:\n    dict[str, Any]: Mappature proposte `department_category_ids` e `department_category_names`.",
+        "operationId": "auto_detect_night_audit_departments_api_v1_night_audit_config_auto_detect_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Auto Detect Night Audit Departments Api V1 Night Audit Config Auto Detect Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/classify-preview": {
+      "post": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Preview Night Audit Classification",
+        "description": "Endpoint HTTP `POST /api/v1/night-audit/classify-preview` per testare in tempo reale una descrizione nelle Impostazioni (`preview_night_audit_classification`).\n\nArgs:\n    req (NightAuditClassifyPreviewRequestSchema): Descrizione, reparto simulato ed eventuale configurazione in bozza.\n\nReturns:\n    dict[str, Any]: Esito classificazione (`assigned_dept_key`, `scope_kind`, `has_mismatch`, `expected_dept_label`, `mismatch_message`).",
+        "operationId": "preview_night_audit_classification_api_v1_night_audit_classify_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditClassifyPreviewRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Preview Night Audit Classification Api V1 Night Audit Classify Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/sync": {
+      "post": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Sync Night Audit Session",
+        "description": "Endpoint HTTP `POST /api/v1/night-audit/sessions/{audit_date}/sync` per scaricare da PMS e riconciliare su DB (`sync_night_audit_session`).\n\nEsegue esclusivamente operazioni di lettura su TeamSystem PMS, applica il classificatore a 2 livelli\n(Catalogo POS + keyword configurabili) e salva su Firebird 5.0 preservando spunte e note esistenti.\n\nArgs:\n    audit_date (date): Data della giornata da controllare.\n    req (Optional[NightAuditSyncRequestSchema]): Opzioni facoltative di sync (`headless`, `unattended`, `operation_id`).\n\nReturns:\n    dict[str, Any]: Sessione sincronizzata completa di righe, anomalie, totali e testo Post-it.",
+        "operationId": "sync_night_audit_session_api_v1_night_audit_sessions__audit_date__sync_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NightAuditSyncRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Sync Night Audit Session Api V1 Night Audit Sessions  Audit Date  Sync Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions": {
+      "get": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "List Night Audit Sessions",
+        "description": "Endpoint HTTP `GET /api/v1/night-audit/sessions` per consultare lo Storico Verifiche (`list_night_audit_sessions`).\n\nArgs:\n    start_date (Optional[date]): Data iniziale inclusa.\n    end_date (Optional[date]): Data finale inclusa.\n    status (Optional[str]): Filtro stato (`OPEN` o `CLOSED`).\n    only_with_anomalies (bool): Se `True`, filtra solo giornate con anomalie o differenze.\n    limit (int): Limite massimo righe restituite.\n\nReturns:\n    dict[str, Any]: Elenco riepilogativo delle sessioni storiche.",
+        "operationId": "list_night_audit_sessions_api_v1_night_audit_sessions_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "only_with_anomalies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Only With Anomalies"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Night Audit Sessions Api V1 Night Audit Sessions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}": {
+      "get": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Get Night Audit Session",
+        "description": "Endpoint HTTP `GET /api/v1/night-audit/sessions/{audit_date}` per caricare una sessione salvata su DB (`get_night_audit_session`).\n\nArgs:\n    audit_date (date): Data richiesta.\n\nReturns:\n    dict[str, Any]: Stato `found` e payload completo della sessione se presente.",
+        "operationId": "get_night_audit_session_api_v1_night_audit_sessions__audit_date__get",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Night Audit Session Api V1 Night Audit Sessions  Audit Date  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/items/{item_id}": {
+      "patch": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Patch Night Audit Item",
+        "description": "Endpoint HTTP `PATCH /api/v1/night-audit/sessions/{audit_date}/items/{item_id}` per salvare spunta/nota (`patch_night_audit_item`).\n\nArgs:\n    audit_date (date): Data della sessione.\n    item_id (int): ID locale della riga addebito.\n    req (NightAuditItemUpdateSchema): Campi `checked` e/o `operator_note`.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata con totali ricalcolati.\n\nRaises:\n    HTTPException: Con codice `404` se la sessione o la riga non esistono.",
+        "operationId": "patch_night_audit_item_api_v1_night_audit_sessions__audit_date__items__item_id__patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditItemUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Night Audit Item Api V1 Night Audit Sessions  Audit Date  Items  Item Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/items": {
+      "patch": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Patch Night Audit Items Batch",
+        "description": "Endpoint HTTP `PATCH /api/v1/night-audit/sessions/{audit_date}/items` per aggiornamento batch spunte (`patch_night_audit_items_batch`).\n\nArgs:\n    audit_date (date): Data della sessione.\n    req (NightAuditBatchItemsUpdateSchema): Elenco modifiche da applicare.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata con totali ricalcolati.\n\nRaises:\n    HTTPException: Con codice `404` se la sessione non esiste.",
+        "operationId": "patch_night_audit_items_batch_api_v1_night_audit_sessions__audit_date__items_patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditBatchItemsUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Night Audit Items Batch Api V1 Night Audit Sessions  Audit Date  Items Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/unmatched": {
+      "post": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Create Night Audit Unmatched Ticket",
+        "description": "Endpoint HTTP `POST /api/v1/night-audit/sessions/{audit_date}/unmatched` per registrare un biglietto non su PMS (`create_night_audit_unmatched_ticket`).\n\nArgs:\n    audit_date (date): Data della sessione.\n    req (NightAuditUnmatchedTicketCreateSchema): Dati del biglietto cartaceo firmato non trovato sul PMS.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.\n\nRaises:\n    HTTPException: Con codice `422` se importo o reparto non sono validi.",
+        "operationId": "create_night_audit_unmatched_ticket_api_v1_night_audit_sessions__audit_date__unmatched_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditUnmatchedTicketCreateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Create Night Audit Unmatched Ticket Api V1 Night Audit Sessions  Audit Date  Unmatched Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/unmatched/{ticket_id}": {
+      "delete": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Delete Night Audit Unmatched Ticket",
+        "description": "Endpoint HTTP `DELETE /api/v1/night-audit/sessions/{audit_date}/unmatched/{ticket_id}` (`delete_night_audit_unmatched_ticket`).\n\nArgs:\n    audit_date (date): Data della sessione.\n    ticket_id (int): ID del biglietto anomalo da rimuovere.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.\n\nRaises:\n    HTTPException: Con codice `404` se la sessione o il biglietto non esistono.",
+        "operationId": "delete_night_audit_unmatched_ticket_api_v1_night_audit_sessions__audit_date__unmatched__ticket_id__delete",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Night Audit Unmatched Ticket Api V1 Night Audit Sessions  Audit Date  Unmatched  Ticket Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/sessions/{audit_date}/status": {
+      "patch": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Patch Night Audit Session Status",
+        "description": "Endpoint HTTP `PATCH /api/v1/night-audit/sessions/{audit_date}/status` per chiudere/riaprire giornata o salvare note (`patch_night_audit_session_status`).\n\nArgs:\n    audit_date (date): Data della sessione.\n    req (NightAuditStatusUpdateSchema): Nuovo stato e/o note di turno.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.\n\nRaises:\n    HTTPException: Con codice `422` se lo stato non è valido.",
+        "operationId": "patch_night_audit_session_status_api_v1_night_audit_sessions__audit_date__status_patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditStatusUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Night Audit Session Status Api V1 Night Audit Sessions  Audit Date  Status Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quotes": {
       "get": {
         "tags": [
@@ -4821,6 +5456,100 @@
         }
       }
     },
+    "/api/v1/pms/daily-charges": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Fetch Daily Charges",
+        "description": "Endpoint HTTP `GET /daily-charges` per l'estrazione read-only degli addebiti extra della giornata dal PMS (`fetch_daily_charges`).\n\nArgs:\n    target_date (Optional[date]): Data di competenza degli addebiti da controllare (default: `hotelDate` PMS o oggi).\n    headless (Optional[bool]): Se `True`, esegue l'eventuale rinnovo sessione in modalità headless.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA senza aprire browser interattivo.\n    operation_id (Optional[str]): ID operazione opzionale per polling avanzamento live.\n\nReturns:\n    RawPmsDailyChargesSnapshotSchema: Istantanea completa degli addebiti non-soggiorno su conti aperti e chiusi.\n\nRaises:\n    HTTPException: Con codice `409` se il PMS richiede una verifica di sicurezza interattiva.",
+        "operationId": "fetch_daily_charges_api_v1_pms_daily_charges_get",
+        "parameters": [
+          {
+            "name": "target_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawPmsDailyChargesSnapshotSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/payments/operations/{operation_id}/progress": {
       "get": {
         "tags": [
@@ -6623,6 +7352,90 @@
         }
       }
     },
+    "/api/v1/documents/night-audit/pdf": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Night Audit Pdf",
+        "description": "Endpoint HTTP `POST /night-audit/pdf` per esportare in PDF A4 il controllo addebiti giornaliero (`generate_night_audit_pdf`).\n\nArgs:\n    req (NightAuditExportRequest): Sessione Night Audit serializzata e opzioni export.\n\nReturns:\n    RenderedBinaryResponse: Risposta con payload Base64 del PDF generato.\n\nRaises:\n    HTTPException: Con codice `500` se il rendering Chromium fallisce.",
+        "operationId": "generate_night_audit_pdf_api_v1_documents_night_audit_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/night-audit/excel": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Night Audit Excel",
+        "description": "Endpoint HTTP `POST /night-audit/excel` per esportare in `.xlsx` il controllo addebiti giornaliero (`generate_night_audit_excel`).\n\nArgs:\n    req (NightAuditExportRequest): Sessione Night Audit serializzata e opzioni export.\n\nReturns:\n    RenderedBinaryResponse: Risposta con payload Base64 del workbook `.xlsx` generato.\n\nRaises:\n    HTTPException: Con codice `500` se la generazione Excel fallisce.",
+        "operationId": "generate_night_audit_excel_api_v1_documents_night_audit_excel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/checkin/pair/code": {
       "post": {
         "tags": [
@@ -7472,7 +8285,7 @@
           "Check-in Smartphone"
         ],
         "summary": "Get Session Detail",
-        "description": "Restituisce lo stato aggiornato in tempo reale di una sessione (slot OCR, dati estratti, media garanzia) (`get_session_detail`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Dettaglio completo della sessione con `active_lease`.",
+        "description": "Restituisce lo stato aggiornato in tempo reale di una sessione (slot OCR, dati estratti, media garanzia) (`get_session_detail`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    sync_pms_guests (bool): Se `True`, importa negli slot ancora vuoti eventuali anagrafiche presenti su TeamSystem.\n\nReturns:\n    dict[str, Any]: Dettaglio completo della sessione con `active_lease`.",
         "operationId": "get_session_detail_api_v1_checkin_sessions__session_id__get",
         "parameters": [
           {
@@ -7482,6 +8295,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "sync_pms_guests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Sync Pms Guests"
             }
           }
         ],
@@ -12520,6 +13343,348 @@
         "title": "MetaTemplatesResponseSchema",
         "description": "Schema Pydantic `MetaTemplatesResponseSchema` per restituire i template disponibili sul Server (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    ok (bool): Esito positivo del recupero template.\n    transport_mode (str): Modalità di trasporto attiva.\n    templates (list[MetaTemplateItemSchema]): Elenco dei template disponibili.\n    message (str): Messaggio diagnostico opzionale."
       },
+      "NightAuditBatchItemEntrySchema": {
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id"
+          },
+          "checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "operator_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "title": "NightAuditBatchItemEntrySchema",
+        "description": "Voce singola di un aggiornamento batch spunte (`NightAuditBatchItemEntrySchema`).\n\nAttributes:\n    item_id (int): ID locale `night_audit_items.id`.\n    checked (Optional[bool]): Stato spunta da applicare.\n    operator_note (Optional[str]): Eventuale nota operatore."
+      },
+      "NightAuditBatchItemsUpdateSchema": {
+        "properties": {
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/NightAuditBatchItemEntrySchema"
+            },
+            "type": "array",
+            "title": "Updates"
+          }
+        },
+        "type": "object",
+        "title": "NightAuditBatchItemsUpdateSchema",
+        "description": "Schema richiesta aggiornamento batch di spunte/note (`NightAuditBatchItemsUpdateSchema`).\n\nAttributes:\n    updates (list[NightAuditBatchItemEntrySchema]): Elenco modifiche da applicare atomicamente."
+      },
+      "NightAuditClassifyPreviewRequestSchema": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "charge_category_name": {
+            "type": "string",
+            "title": "Charge Category Name",
+            "default": ""
+          },
+          "config_override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NightAuditConfigSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "title": "NightAuditClassifyPreviewRequestSchema",
+        "description": "Schema anteprima classificazione descrizione nelle Impostazioni (`NightAuditClassifyPreviewRequestSchema`).\n\nAttributes:\n    description (str): Testo descrizione addebito da testare.\n    charge_category_id (str): ID categoria PMS simulata.\n    charge_category_name (str): Nome categoria PMS simulata.\n    config_override (Optional[NightAuditConfigSchema]): Configurazione non ancora salvata da provare in anteprima."
+      },
+      "NightAuditConfigSchema": {
+        "properties": {
+          "department_category_ids": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Department Category Ids"
+          },
+          "department_category_names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Department Category Names"
+          },
+          "department_keywords": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Department Keywords"
+          },
+          "excluded_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Keywords"
+          },
+          "email_recipients": {
+            "type": "string",
+            "title": "Email Recipients",
+            "default": ""
+          },
+          "email_subject": {
+            "type": "string",
+            "title": "Email Subject",
+            "default": ""
+          },
+          "email_template": {
+            "type": "string",
+            "title": "Email Template",
+            "default": ""
+          },
+          "whatsapp_recipients": {
+            "type": "string",
+            "title": "Whatsapp Recipients",
+            "default": ""
+          },
+          "whatsapp_template": {
+            "type": "string",
+            "title": "Whatsapp Template",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "NightAuditConfigSchema",
+        "description": "Schema Pydantic configurazione Night Audit (`NightAuditConfigSchema`).\n\nAttributes:\n    department_category_ids (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.id]`.\n    department_category_names (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.name]`.\n    department_keywords (dict[str, list[str]]): Parole chiave per ciascuno dei 4 reparti.\n    excluded_keywords (list[str]): Parole/frasi neutre escluse dal check keyword.\n    email_recipients (str): Destinatari email predefiniti.\n    email_subject (str): Template oggetto email.\n    email_template (str): Template corpo email.\n    whatsapp_recipients (str): Destinatari WhatsApp predefiniti.\n    whatsapp_template (str): Template testo WhatsApp."
+      },
+      "NightAuditExportRequest": {
+        "properties": {
+          "session": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Session"
+          },
+          "include_other_departments": {
+            "type": "boolean",
+            "title": "Include Other Departments",
+            "default": false
+          },
+          "hotel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Name"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "title": "NightAuditExportRequest",
+        "description": "Schema Pydantic `NightAuditExportRequest` per l'esportazione PDF/Excel di una sessione Controllo Addebiti (`NightAuditExportRequest`).\n\nAttributes:\n    session (dict[str, Any]): Payload serializzato della sessione Night Audit (con `audit_date`, `totals`, `items`, `unmatched_tickets`).\n    include_other_departments (bool): Se `True`, include anche gli addebiti di altri reparti extra non sospetti.\n    hotel_name (Optional[str]): Nome struttura opzionale per l'intestazione documento.\n    output_path (Optional[str]): Percorso di salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto binario codificato Base64 nella risposta."
+      },
+      "NightAuditItemUpdateSchema": {
+        "properties": {
+          "checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "operator_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Note"
+          }
+        },
+        "type": "object",
+        "title": "NightAuditItemUpdateSchema",
+        "description": "Schema aggiornamento singolo addebito in verifica (`NightAuditItemUpdateSchema`).\n\nAttributes:\n    checked (Optional[bool]): Nuovo stato spunta (`True`/`False`).\n    operator_note (Optional[str]): Nota operatore sulla riga."
+      },
+      "NightAuditStatusUpdateSchema": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "NightAuditStatusUpdateSchema",
+        "description": "Schema aggiornamento stato giornata e note turno (`NightAuditStatusUpdateSchema`).\n\nAttributes:\n    status (Optional[str]): Nuovo stato (`'OPEN'` o `'CLOSED'`).\n    notes (Optional[str]): Note generali di turno e consegne per il mattino."
+      },
+      "NightAuditSyncRequestSchema": {
+        "properties": {
+          "headless": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headless",
+            "default": true
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": false
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "type": "object",
+        "title": "NightAuditSyncRequestSchema",
+        "description": "Schema richiesta sincronizzazione read-only da TeamSystem PMS (`NightAuditSyncRequestSchema`).\n\nAttributes:\n    headless (Optional[bool]): Sovrascrittura opzionale modalità headless per eventuale rinnovo token.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA.\n    operation_id (Optional[str]): ID operazione opzionale per polling avanzamento su `/api/v1/pms/operations/{id}/progress`."
+      },
+      "NightAuditUnmatchedTicketCreateSchema": {
+        "properties": {
+          "room_number": {
+            "type": "string",
+            "title": "Room Number",
+            "default": ""
+          },
+          "dept_key": {
+            "type": "string",
+            "title": "Dept Key",
+            "default": "bar"
+          },
+          "amount_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Cents"
+          },
+          "amount_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Eur"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "NightAuditUnmatchedTicketCreateSchema",
+        "description": "Schema inserimento biglietto cartaceo firmato non trovato sul PMS (`NightAuditUnmatchedTicketCreateSchema`).\n\nAttributes:\n    room_number (str): Numero camera o riferimento riportato sul biglietto.\n    dept_key (str): Reparto (`bar`, `restaurant`, `pool_bar`, `extra_breakfast`).\n    amount_cents (Optional[int]): Importo in centesimi interi (alternativo ad `amount_eur`).\n    amount_eur (Optional[float]): Importo in Euro (convertito in centesimi se `amount_cents` omesso).\n    description (str): Descrizione breve del biglietto.\n    note (str): Nota per il turno del mattino."
+      },
       "NormalizeMessageRequestSchema": {
         "properties": {
           "provider_id": {
@@ -16009,6 +17174,222 @@
         ],
         "title": "RawHousekeepingSnapshotSchema",
         "description": "Schema Pydantic `RawHousekeepingSnapshotSchema` per la validazione e serializzazione di grezzo Situazione Governante snapshot schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    query_date (date): Data di interrogazione del Cruscotto o del Planning PMS.\n    hotel_name (str): Denominazione della struttura alberghiera.\n    active_hotel_date (Optional[date]): Data o timestamp di riferimento per attivo hotel data (`active_hotel_date`).\n    raw_reserved_resources (list[dict[str, Any]]): Parametro relativo a grezzo riservate risorse / camere (`raw_reserved_resources`).\n    raw_cleaning_resources (list[dict[str, Any]]): Parametro relativo a grezzo pulizia risorse / camere (`raw_cleaning_resources`).\n    raw_resource_types (list[dict[str, Any]]): Parametro relativo a grezzo risorsa / camera tipi (`raw_resource_types`).\n    raw_planning_resources (list[dict[str, Any]]): Parametro relativo a grezzo Planning PMS risorse / camere (`raw_planning_resources`).\n    source (str): Parametro relativo a sorgente (`source`).\n    execution_time_sec (float): Parametro relativo a esecuzione orario secondi / sezione (`execution_time_sec`).\n    error_message (Optional[str]): Parametro relativo a errore messaggio (`error_message`)."
+      },
+      "RawPmsDailyChargeSchema": {
+        "properties": {
+          "production_id": {
+            "type": "string",
+            "title": "Production Id"
+          },
+          "bill_id": {
+            "type": "string",
+            "title": "Bill Id",
+            "default": ""
+          },
+          "bill_category": {
+            "type": "string",
+            "title": "Bill Category",
+            "default": ""
+          },
+          "bill_description": {
+            "type": "string",
+            "title": "Bill Description",
+            "default": ""
+          },
+          "is_bill_open": {
+            "type": "boolean",
+            "title": "Is Bill Open",
+            "default": true
+          },
+          "bill_document_id": {
+            "type": "string",
+            "title": "Bill Document Id",
+            "default": ""
+          },
+          "bill_owner_name": {
+            "type": "string",
+            "title": "Bill Owner Name",
+            "default": ""
+          },
+          "reservation_id": {
+            "type": "string",
+            "title": "Reservation Id",
+            "default": ""
+          },
+          "reservation_code": {
+            "type": "string",
+            "title": "Reservation Code",
+            "default": ""
+          },
+          "reserved_resource_id": {
+            "type": "string",
+            "title": "Reserved Resource Id",
+            "default": ""
+          },
+          "room_number": {
+            "type": "string",
+            "title": "Room Number",
+            "default": ""
+          },
+          "guest_name": {
+            "type": "string",
+            "title": "Guest Name",
+            "default": ""
+          },
+          "stay_phase": {
+            "type": "string",
+            "title": "Stay Phase",
+            "default": ""
+          },
+          "charge_date": {
+            "type": "string",
+            "title": "Charge Date",
+            "default": ""
+          },
+          "hotel_date": {
+            "type": "string",
+            "title": "Hotel Date",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "default": 1
+          },
+          "unit_amount_cents": {
+            "type": "integer",
+            "title": "Unit Amount Cents",
+            "default": 0
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents",
+            "default": 0
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "manual": {
+            "type": "boolean",
+            "title": "Manual",
+            "default": true
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "charge_category_name": {
+            "type": "string",
+            "title": "Charge Category Name",
+            "default": ""
+          },
+          "stay_included": {
+            "type": "boolean",
+            "title": "Stay Included",
+            "default": false
+          },
+          "city_tax": {
+            "type": "boolean",
+            "title": "City Tax",
+            "default": false
+          },
+          "vat_id": {
+            "type": "string",
+            "title": "Vat Id",
+            "default": ""
+          },
+          "vat_code": {
+            "type": "string",
+            "title": "Vat Code",
+            "default": ""
+          },
+          "vat_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vat Rate"
+          },
+          "point_of_sale_bill_id": {
+            "type": "string",
+            "title": "Point Of Sale Bill Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "production_id"
+        ],
+        "title": "RawPmsDailyChargeSchema",
+        "description": "Schema Pydantic di una riga addebito giornaliero letta in sola lettura dal PMS (`RawPmsDailyChargeSchema`).\n\nAttributes:\n    production_id (str): ID `Production` sul PMS.\n    bill_id (str): ID conto (`Bill`).\n    bill_category (str): Categoria conto (`MAIN`, `EXTRA`, `WALKIN`, ecc.).\n    bill_description (str): Descrizione/numero conto.\n    is_bill_open (bool): `True` se il conto è aperto (`open=True` senza `documentId`).\n    bill_document_id (str): Eventuale ID documento fiscale di chiusura conto.\n    bill_owner_name (str): Intestatario del conto.\n    reservation_id (str): ID prenotazione TeamSystem.\n    reservation_code (str): Codice prenotazione leggibile.\n    reserved_resource_id (str): ID alloggio (`ReservedResource`).\n    room_number (str): Numero camera o `'Passante'`.\n    guest_name (str): Nome ospite principale o intestatario.\n    stay_phase (str): Fase soggiorno (`CHECKIN`, `CHECKOUT`, `RESERVATION`, `WALKIN`).\n    charge_date (str): Data di competenza dell'addebito (`YYYY-MM-DD`).\n    hotel_date (str): Data alberghiera di inserimento (`YYYY-MM-DD`).\n    description (str): Descrizione della riga addebito.\n    quantity (int): Quantità intera.\n    unit_amount_cents (int): Importo unitario in centesimi interi.\n    total_cents (int): Importo totale in centesimi interi.\n    currency (str): Valuta ISO (`EUR`).\n    manual (bool): Flag riga manuale/POS.\n    charge_category_id (str): ID reparto (`ChargeCategory`) assegnato sul PMS.\n    charge_category_name (str): Nome reparto assegnato sul PMS.\n    stay_included (bool): Flag soggiorno.\n    city_tax (bool): Flag tassa di soggiorno.\n    vat_id (str): ID aliquota IVA.\n    vat_code (str): Codice IVA.\n    vat_rate (Optional[float]): Aliquota percentuale IVA.\n    point_of_sale_bill_id (str): Eventuale ID conto POS esterno."
+      },
+      "RawPmsDailyChargesSnapshotSchema": {
+        "properties": {
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          },
+          "hotel_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Date"
+          },
+          "charges": {
+            "items": {
+              "$ref": "#/components/schemas/RawPmsDailyChargeSchema"
+            },
+            "type": "array",
+            "title": "Charges"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "graphql_direct"
+          },
+          "reservations_scanned": {
+            "type": "integer",
+            "title": "Reservations Scanned",
+            "default": 0
+          },
+          "bills_scanned": {
+            "type": "integer",
+            "title": "Bills Scanned",
+            "default": 0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_date"
+        ],
+        "title": "RawPmsDailyChargesSnapshotSchema",
+        "description": "Schema Pydantic per la risposta `GET /api/v1/pms/daily-charges` (`RawPmsDailyChargesSnapshotSchema`).\n\nAttributes:\n    target_date (date): Data di competenza estratta.\n    hotel_date (Optional[date]): Data alberghiera PMS rilevata da `CashDesks`.\n    charges (list[RawPmsDailyChargeSchema]): Elenco addebiti non-soggiorno della giornata.\n    source (str): Canale di estrazione Layer 1.\n    reservations_scanned (int): Prenotazioni ispezionate.\n    bills_scanned (int): Conti ispezionati (aperti e chiusi).\n    warnings (list[str]): Eventuali avvisi diagnostici non bloccanti."
       },
       "RawScrapedRoomOfferSchema": {
         "properties": {

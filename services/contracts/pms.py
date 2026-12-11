@@ -728,6 +728,96 @@ class PmsBillChargesBatchResult:
 
 
 @dataclass(frozen=True)
+class RawPmsDailyCharge:
+    """Riga addebito giornaliero estratta in sola lettura dai conti PMS (`RawPmsDailyCharge`).
+
+    Attributes:
+        production_id (str): Identificativo univoco della `Production` sul PMS.
+        bill_id (str): Identificativo del conto (`Bill`) a cui è allocato l'addebito.
+        bill_category (str): Categoria conto (`MAIN`, `EXTRA`, `WALKIN`, `CASHDESK`, ecc.).
+        bill_description (str): Etichetta o numero descrittivo del conto.
+        is_bill_open (bool): `True` se il conto è ancora aperto (`open=True` e `documentId` vuoto).
+        bill_document_id (str): Eventuale ID documento fiscale/chiusura associato al conto.
+        bill_owner_name (str): Nominativo dell'intestatario del conto.
+        reservation_id (str): ID interno della prenotazione padre (`Reservation.id`), se presente.
+        reservation_code (str): Codice prenotazione leggibile dagli operatori.
+        reserved_resource_id (str): ID interno dell'alloggio (`ReservedResource.id`), se presente.
+        room_number (str): Numero/codice camera risolto (`101`, `205`, ecc. oppure `Passante`).
+        guest_name (str): Nominativo ospite/referente della prenotazione o conto.
+        stay_phase (str): Fase soggiorno (`CHECKIN`, `CHECKOUT`, `RESERVATION`, `WALKIN`).
+        charge_date (str): Data di competenza dell'addebito (`YYYY-MM-DD`).
+        hotel_date (str): Data alberghiera PMS di registrazione (`YYYY-MM-DD`).
+        description (str): Descrizione dell'addebito inserita sul conto.
+        quantity (int): Quantità intera dell'addebito.
+        unit_amount_cents (int): Importo unitario in centesimi interi.
+        total_cents (int): Importo totale riga in centesimi interi.
+        currency (str): Codice valuta ISO (default `'EUR'`).
+        manual (bool): `True` se riga inserita manualmente o da POS.
+        charge_category_id (str): ID della `ChargeCategory` (reparto) assegnata sul PMS.
+        charge_category_name (str): Nome leggibile del reparto assegnato sul PMS.
+        stay_included (bool): Flag di categoria pernottamento/camera base.
+        city_tax (bool): Flag di categoria tassa di soggiorno.
+        vat_id (str): ID aliquota IVA associata.
+        vat_code (str): Codice aliquota IVA associata.
+        vat_rate (Optional[float]): Aliquota percentuale IVA normalizzata (`10.0`, `22.0`, `0.0`).
+        point_of_sale_bill_id (str): Eventuale ID conto POS esterno collegato.
+    """
+
+    production_id: str
+    bill_id: str = ""
+    bill_category: str = ""
+    bill_description: str = ""
+    is_bill_open: bool = True
+    bill_document_id: str = ""
+    bill_owner_name: str = ""
+    reservation_id: str = ""
+    reservation_code: str = ""
+    reserved_resource_id: str = ""
+    room_number: str = ""
+    guest_name: str = ""
+    stay_phase: str = ""
+    charge_date: str = ""
+    hotel_date: str = ""
+    description: str = ""
+    quantity: int = 1
+    unit_amount_cents: int = 0
+    total_cents: int = 0
+    currency: str = "EUR"
+    manual: bool = True
+    charge_category_id: str = ""
+    charge_category_name: str = ""
+    stay_included: bool = False
+    city_tax: bool = False
+    vat_id: str = ""
+    vat_code: str = ""
+    vat_rate: Optional[float] = None
+    point_of_sale_bill_id: str = ""
+
+
+@dataclass(frozen=True)
+class RawPmsDailyChargesSnapshot:
+    """Istantanea read-only degli addebiti non-soggiorno estratti dal PMS per una giornata (`RawPmsDailyChargesSnapshot`).
+
+    Attributes:
+        target_date (date): Data di competenza filtrata (`production.date == target_date`).
+        hotel_date (Optional[date]): Data alberghiera corrente rilevata da `CashDesks`, se disponibile.
+        charges (tuple[RawPmsDailyCharge, ...]): Elenco deduplicato degli addebiti non-soggiorno trovati.
+        source (str): Canale di estrazione (`'graphql_direct'`, `'playwright_graphql'`).
+        reservations_scanned (int): Numero di prenotazioni ispezionate.
+        bills_scanned (int): Numero di conti ispezionati (aperti e chiusi).
+        warnings (tuple[str, ...]): Eventuali avvisi non bloccanti emessi durante la lettura.
+    """
+
+    target_date: date
+    hotel_date: Optional[date] = None
+    charges: tuple[RawPmsDailyCharge, ...] = ()
+    source: str = "graphql_direct"
+    reservations_scanned: int = 0
+    bills_scanned: int = 0
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class PmsCapabilities:
     """Descrittore `PmsCapabilities` delle capacità esposte dall'adattatore PMS attivo (dell'applicazione PaoloSoft).
 
