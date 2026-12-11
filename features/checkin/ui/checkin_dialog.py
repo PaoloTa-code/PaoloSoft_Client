@@ -55,6 +55,7 @@ from services.contracts.checkin import (
     ALLOGGIATI_MAX_DOC_NUMBER_LEN,
     ALLOGGIATI_MAX_FIRST_NAME_LEN,
     ALLOGGIATI_MAX_LAST_NAME_LEN,
+    AUTH_FORM_HOTEL_ROOMS,
     DOCUMENT_PS_LABELS_IT,
     GUARANTOR_GUEST_TYPES,
     GUEST_TYPE_FAMILY,
@@ -1294,6 +1295,212 @@ class ManualMediaPurgeDialog(QDialog):
         )
 
 
+class MultiRoomGuaranteeDialog(QDialog):
+    """Dialogo per selezionare una o più camere garantite dall'ospite su prenotazione singola o multipla (`MultiRoomGuaranteeDialog`).
+
+    Attributes:
+        _current_room (str): Camera principale della sessione corrente.
+        _checkboxes (dict[str, QCheckBox]): Mappa numero camera -> checkbox di selezione.
+        _room_search_text (dict[str, str]): Mappa numero camera -> stringa ricercabile (numero + cognome).
+    """
+
+    def __init__(
+        self,
+        *,
+        current_room: str,
+        selected_rooms: list[str],
+        reservation_rooms: Optional[list[str]] = None,
+        arrival_rooms: Optional[list[dict[str, Any]]] = None,
+        hotel_rooms: Optional[list[str]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        """Inizializza il selettore multi-camera filtrabile per Desktop (`__init__`).
+
+        Args:
+            current_room (str): Numero camera corrente della sessione.
+            selected_rooms (list[str]): Camere attualmente selezionate come garantite.
+            reservation_rooms (Optional[list[str]]): Camere della medesima prenotazione.
+            arrival_rooms (Optional[list[dict[str, Any]]]): Altre camere in arrivo nella stessa data con nominativo.
+            hotel_rooms (Optional[list[str]]): Elenco completo delle camere dell'hotel.
+            parent (Optional[QWidget]): Widget genitore opzionale.
+        """
+        super().__init__(parent)
+        self._current_room = str(current_room or "").strip()
+        self.setWindowTitle("Camere coperte dalla garanzia / Modulo")
+        self.resize(560, 480)
+        self._checkboxes: dict[str, QCheckBox] = {}
+        self._room_search_text: dict[str, str] = {}
+
+        init_selected = list(dict.fromkeys(str(r).strip() for r in (selected_rooms or []) if str(r).strip()))
+        if not init_selected and self._current_room and self._current_room.lower() != "non assegnata":
+            init_selected = [self._current_room]
+        selected_set = set(init_selected)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+
+        intro = QLabel(
+            "Seleziona tutte le camere per cui questo ospite firma il Modulo Autorizzazione e fornisce garanzia "
+            "(anche appartenenti a prenotazioni separate):"
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.search_ed = QLineEdit()
+        self.search_ed.setPlaceholderText("Filtra per numero camera o cognome (es. 205, Rossi)...")
+        self.search_ed.textChanged.connect(self._apply_filter)
+        lay.addWidget(self.search_ed)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        c_lay = QVBoxLayout(container)
+        c_lay.setSpacing(10)
+
+        arr_by_room: dict[str, str] = {}
+        for item in arrival_rooms or []:
+            if not isinstance(item, dict):
+                continue
+            rn = str(item.get("room_number") or "").strip()
+            if rn:
+                arr_by_room[rn] = str(item.get("main_guest_name") or "").strip()
+
+        seen_added: set[str] = set()
+
+        def _add_checkbox(target_layout: QHBoxLayout, room_code: str, label_suffix: str = "") -> None:
+            """Crea e registra una checkbox camera nel layout specificato (`_add_checkbox`).
+
+            Args:
+                target_layout (QHBoxLayout): Riga layout target.
+                room_code (str): Codice camera (es. `'205'` o `'Tutto il Gruppo'`).
+                label_suffix (str): Testo descrittivo aggiuntivo opzionale.
+            """
+            if room_code in seen_added:
+                return
+            seen_added.add(room_code)
+            txt = f"{room_code}{label_suffix}"
+            cb = QCheckBox(txt)
+            cb.setChecked(room_code in selected_set)
+            cb.stateChanged.connect(self._update_summary)
+            self._checkboxes[room_code] = cb
+            self._room_search_text[room_code] = f"{room_code} {label_suffix}".lower()
+            target_layout.addWidget(cb)
+
+        # Gruppo 1: Camera corrente + sorelle + Arrivi di oggi
+        top_rooms: list[tuple[str, str]] = []
+        for rn in ([self._current_room] + list(reservation_rooms or [])):
+            clean_rn = str(rn or "").strip()
+            if clean_rn and clean_rn.lower() != "non assegnata":
+                gname = arr_by_room.get(clean_rn, "")
+                suf = " (camera corrente)" if clean_rn == self._current_room else (f" · {gname}" if gname else " (stessa pren.)")
+                if not any(x[0] == clean_rn for x in top_rooms):
+                    top_rooms.append((clean_rn, suf))
+        for rn, gname in sorted(arr_by_room.items()):
+            if not any(x[0] == rn for x in top_rooms):
+                suf = f" · {gname}" if (gname and gname.lower() != "ospite senza nominativo") else ""
+                top_rooms.append((rn, suf))
+
+        if top_rooms:
+            gb_top = QGroupBox("Prenotazione corrente e arrivi del giorno")
+            top_v = QVBoxLayout(gb_top)
+            row_l: Optional[QHBoxLayout] = None
+            for idx, (rn, suf) in enumerate(top_rooms):
+                if idx % 2 == 0:
+                    row_l = QHBoxLayout()
+                    top_v.addLayout(row_l)
+                assert row_l is not None
+                _add_checkbox(row_l, rn, suf)
+            if len(top_rooms) % 2 == 1 and row_l is not None:
+                row_l.addStretch()
+            c_lay.addWidget(gb_top)
+
+        # Gruppo 2: Tutte le camere hotel raggruppate per piano
+        all_hotel = list(hotel_rooms or AUTH_FORM_HOTEL_ROOMS)
+        extra_hotel = [str(r).strip() for r in all_hotel if str(r).strip() and str(r).strip() not in seen_added]
+        if extra_hotel:
+            gb_all = QGroupBox("Tutte le camere dell'hotel")
+            all_v = QVBoxLayout(gb_all)
+            row_h: Optional[QHBoxLayout] = None
+            col = 0
+            for rn in extra_hotel:
+                if rn == "Tutto il Gruppo":
+                    continue
+                if col % 5 == 0:
+                    row_h = QHBoxLayout()
+                    all_v.addLayout(row_h)
+                assert row_h is not None
+                _add_checkbox(row_h, rn)
+                col += 1
+            if col % 5 != 0 and row_h is not None:
+                row_h.addStretch()
+            if "Tutto il Gruppo" in all_hotel and "Tutto il Gruppo" not in seen_added:
+                grp_row = QHBoxLayout()
+                _add_checkbox(grp_row, "Tutto il Gruppo", " (copre l'intero gruppo)")
+                grp_row.addStretch()
+                all_v.addLayout(grp_row)
+            c_lay.addWidget(gb_all)
+
+        c_lay.addStretch()
+        scroll.setWidget(container)
+        lay.addWidget(scroll, 1)
+
+        self.summary_lbl = QLabel("")
+        self.summary_lbl.setStyleSheet("font-weight: 600; color: #1E3A8A;")
+        self.summary_lbl.setWordWrap(True)
+        lay.addWidget(self.summary_lbl)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btn_cancel = QPushButton("Annulla")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Salva camere garantite")
+        btn_ok.setStyleSheet("background: #1D4ED8; color: #FFFFFF; font-weight: 700; padding: 6px 14px; border-radius: 6px;")
+        btn_ok.clicked.connect(self._accept_selection)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_ok)
+        lay.addLayout(btns)
+        self._update_summary()
+
+    def _apply_filter(self, text: str) -> None:
+        """Filtra visivamente le checkbox camere in base al testo cercato (`_apply_filter`).
+
+        Args:
+            text (str): Query testuale digitata dall'operatore.
+        """
+        q = str(text or "").strip().lower()
+        for room_code, cb in self._checkboxes.items():
+            hay = self._room_search_text.get(room_code, room_code.lower())
+            cb.setVisible((not q) or (q in hay) or cb.isChecked())
+
+    def get_selected_rooms(self) -> list[str]:
+        """Restituisce l'elenco ordinato delle camere attualmente selezionate (`get_selected_rooms`).
+
+        Returns:
+            list[str]: Elenco dei codici camera spuntati.
+        """
+        out: list[str] = []
+        if self._current_room and self._current_room in self._checkboxes and self._checkboxes[self._current_room].isChecked():
+            out.append(self._current_room)
+        for room_code, cb in self._checkboxes.items():
+            if cb.isChecked() and room_code not in out:
+                out.append(room_code)
+        return out
+
+    def _update_summary(self) -> None:
+        """Aggiorna l'etichetta riepilogativa delle camere selezionate (`_update_summary`)."""
+        sel = self.get_selected_rooms()
+        self.summary_lbl.setText(
+            f"Selezionate ({len(sel)}): {', '.join(sel)}" if sel else "Nessuna camera selezionata."
+        )
+
+    def _accept_selection(self) -> None:
+        """Valida che almeno una camera sia selezionata prima di confermare il dialogo (`_accept_selection`)."""
+        if not self.get_selected_rooms():
+            QMessageBox.warning(self, "Selezione richiesta", "Seleziona almeno una camera da garantire.")
+            return
+        self.accept()
+
+
 class CheckinDesktopDialog(QDialog):
     """Finestra Desktop principale per gestire la Coda Check-in Mobile, rivedere foto/anagrafiche, cambiare modello AI live e inviare a TeamSystem (`CheckinDesktopDialog`).
 
@@ -1600,6 +1807,14 @@ class CheckinDesktopDialog(QDialog):
         self.btn_open_auth_form.setToolTip("Apre il Modulo Autorizzazione precompilato nel browser del PC.")
         self.btn_open_auth_form.clicked.connect(self._open_auth_form_in_browser)
         pms_bar.addWidget(self.btn_open_auth_form)
+
+        self.btn_edit_rooms = QPushButton("Camere garantite...")
+        self.btn_edit_rooms.setEnabled(False)
+        self.btn_edit_rooms.setToolTip(
+            "Seleziona più camere coperte dalla garanzia/Modulo di questo ospite (prenotazione singola o multipla)."
+        )
+        self.btn_edit_rooms.clicked.connect(self._edit_guaranteed_rooms)
+        pms_bar.addWidget(self.btn_edit_rooms)
         pms_bar.addStretch()
 
         self.btn_submit_pms = QPushButton("Invia a TeamSystem (Alloggi + Allegati)")
@@ -2419,6 +2634,7 @@ class CheckinDesktopDialog(QDialog):
         self.btn_submit_pms.setEnabled(False)
         self.upload_guarantee_cb.setEnabled(False)
         self.btn_open_auth_form.setEnabled(False)
+        self.btn_edit_rooms.setEnabled(False)
         self.btn_delete_session.setEnabled(False)
         self.photo_viewer.set_media_items([])
 
@@ -2452,6 +2668,12 @@ class CheckinDesktopDialog(QDialog):
         else:
             g_lbl = "Carta/Foto"
         car_lbl = self._format_car_option_preview(sess)
+        sel_rooms = [str(r).strip() for r in (g_meta.get("selected_rooms") or []) if str(r).strip()]
+        rooms_lbl = ""
+        if len(sel_rooms) > 1 or "Tutto il Gruppo" in sel_rooms:
+            rooms_lbl = f" | Camere garantite: {', '.join(sel_rooms)}"
+        cov_room = str(g_meta.get("covered_by_room") or "").strip()
+        cov_lbl = f" | ✓ Garanzia coperta da Cam. {cov_room}" if cov_room else ""
         lease = sess.get("active_lease")
         lease_lbl = ""
         if isinstance(lease, dict):
@@ -2464,7 +2686,10 @@ class CheckinDesktopDialog(QDialog):
             f"Camera {sess.get('room_number') or 'Non assegnata'} ({sess.get('room_type_label') or '-'}) — "
             f"{sess.get('main_guest_name') or ''} | Pren. {sess.get('pms_reservation_code') or '-'} | "
             f"{sess.get('arrival_date') or ''} → {sess.get('departure_date') or ''} | Stato: {st_lbl}{ocr_note}{lease_lbl}\n"
-            f"Modulo: {af_lbl} | Garanzia: {g_lbl}{car_lbl}{stay_part}{err_part}"
+            f"Modulo: {af_lbl} | Garanzia: {g_lbl}{car_lbl}{rooms_lbl}{cov_lbl}{stay_part}{err_part}"
+        )
+        self.btn_edit_rooms.setText(
+            f"Camere garantite ({len(sel_rooms)})..." if len(sel_rooms) > 1 else "Camere garantite..."
         )
 
         self.guest_tabs.blockSignals(True)
@@ -2516,11 +2741,13 @@ class CheckinDesktopDialog(QDialog):
             self.btn_submit_pms.setEnabled(False)
             self.upload_guarantee_cb.setEnabled(False)
             self.btn_open_auth_form.setEnabled(False)
+            self.btn_edit_rooms.setEnabled(False)
             self.btn_delete_session.setEnabled(False)
             return
 
         self.btn_delete_session.setEnabled(True)
         self.btn_open_auth_form.setEnabled(True)
+        self.btn_edit_rooms.setEnabled(True)
 
         guests = list(self._current_session.get("guests") or [])
         any_proc = any(str(g.get("ocr_status") or "").upper() == "PROCESSING" for g in guests)
@@ -3249,6 +3476,50 @@ class CheckinDesktopDialog(QDialog):
             return
         base = self._checkin_base_url or "http://127.0.0.1:27400/checkin"
         QDesktopServices.openUrl(QUrl(f"{base}/modulo?session_id={sid}"))
+
+    def _edit_guaranteed_rooms(self) -> None:
+        """Apre il selettore multi-camera garantita per associare più camere alla garanzia corrente (`_edit_guaranteed_rooms`)."""
+        if not self._current_session:
+            return
+        sess = self._current_session
+        sid = str(sess.get("id") or "").strip()
+        if not sid:
+            return
+        g_meta = sess.get("guarantee_meta") if isinstance(sess.get("guarantee_meta"), dict) else {}
+        cur_room = str(sess.get("room_number") or "").strip()
+        cur_selected = list(g_meta.get("selected_rooms") or ([] if not cur_room or cur_room == "Non assegnata" else [cur_room]))
+
+        def _open_picker(prefill_data: dict[str, Any]) -> None:
+            pf = prefill_data or {}
+            dlg = MultiRoomGuaranteeDialog(
+                current_room=cur_room,
+                selected_rooms=list(pf.get("selected_rooms") or cur_selected),
+                reservation_rooms=list(pf.get("reservation_rooms") or pf.get("available_rooms") or []),
+                arrival_rooms=list(pf.get("arrival_rooms") or []),
+                hotel_rooms=list(pf.get("hotel_rooms") or AUTH_FORM_HOTEL_ROOMS),
+                parent=self,
+            )
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            chosen = dlg.get_selected_rooms()
+            self._run_bg(
+                "save_guaranteed_rooms",
+                lambda rooms=chosen: self._client.update_guarantee_meta(sid, {"selected_rooms": rooms}),
+                lambda res: (
+                    self._load_session_into_editor(res.get("session"))
+                    if isinstance(res, dict) and isinstance(res.get("session"), dict)
+                    else self.refresh_sessions()
+                ),
+                on_err=lambda exc: self._show_checkin_api_warning("Errore salvataggio camere garantite", exc),
+            )
+
+        self._run_bg(
+            "load_prefill_rooms",
+            lambda session_id=sid: self._client.get_auth_form_prefill(session_id),
+            lambda pf: _open_picker(pf if isinstance(pf, dict) else {}),
+            on_err=lambda _exc: _open_picker({}),
+            replace_existing=True,
+        )
 
     def open_pairing_dialog(self) -> None:
         """Apre il dialogo di pairing QR Code 1-click per smartphone (`open_pairing_dialog`)."""

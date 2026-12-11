@@ -1426,5 +1426,120 @@ def test_checkin_dialogs_run_http_async_off_main_thread() -> None:
     assert all(tid != main_tid for _path, tid in observed_threads), f"Chiamata HTTP sul thread principale: {observed_threads}"
 
 
+def test_desktop_multi_room_guarantee_picker_and_header_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica il selettore `MultiRoomGuaranteeDialog`, l'invio di `selected_rooms` via HTTP e la visualizzazione in testata (`test_desktop_multi_room_guarantee_picker_and_header_display`)."""
+    from PyQt6.QtWidgets import QDialog
+    from features.checkin.ui.checkin_dialog import MultiRoomGuaranteeDialog
+
+    _ensure_qapp()
+
+    # 1. Test unità su MultiRoomGuaranteeDialog (prenotazione singola + selezione camera in arrivo oggi + filtro)
+    picker = MultiRoomGuaranteeDialog(
+        current_room="201",
+        selected_rooms=["201"],
+        reservation_rooms=["201"],
+        arrival_rooms=[
+            {"room_number": "201", "main_guest_name": "HANS MULLER"},
+            {"room_number": "205", "main_guest_name": "MARIO ROSSI"},
+        ],
+        hotel_rooms=["201", "205", "301", "Tutto il Gruppo"],
+    )
+    try:
+        assert picker.get_selected_rooms() == ["201"]
+        picker._checkboxes["205"].setChecked(True)
+        picker._checkboxes["301"].setChecked(True)
+        assert picker.get_selected_rooms() == ["201", "205", "301"]
+        assert "Selezionate (3)" in picker.summary_lbl.text()
+
+        # Filtro per nome ospite mantiene visibile 205 e le selezionate
+        picker.search_ed.setText("rossi")
+        assert picker._checkboxes["205"].isHidden() is False
+    finally:
+        picker.close()
+
+    # 2. Test integrazione su CheckinDesktopDialog: intestazione + salvataggio via button `Camere garantite...`
+    sess: dict[str, Any] = {
+        "id": "sess-mr-1",
+        "room_number": "201",
+        "room_type_label": "DELUXE",
+        "main_guest_name": "HANS MULLER",
+        "pms_reservation_code": "26201",
+        "arrival_date": "2026-12-11",
+        "departure_date": "2026-12-13",
+        "status": "DRAFT",
+        "has_auth_form_signed": False,
+        "guarantee_meta": {"selected_rooms": ["201", "205"], "guarantee_mode": "CREDIT_CARD"},
+        "guests": [
+            {
+                "slot_index": 1,
+                "guest_type": "SINGLE_GUEST",
+                "ocr_status": "READY",
+                "data": {"last_name": "MULLER", "first_name": "HANS"},
+            }
+        ],
+        "guarantee_media": [],
+        "auth_form_media": [],
+    }
+    saved_meta_patches: list[dict[str, Any]] = []
+
+    class _FakeMultiRoomClient:
+        """Client HTTP check-in fittizio per testare la selezione multi-camera Desktop (`_FakeMultiRoomClient`)."""
+
+        def list_devices(self, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def list_sessions(self, **_kw: Any) -> list[dict[str, Any]]:
+            return [sess]
+
+        def get_session(self, session_id: str, *, sync_pms_guests: bool = False) -> dict[str, Any]:
+            return sess
+
+        def get_status(self) -> dict[str, Any]:
+            return {"ok": True, "ollama_reachable": False, "vlm_model_available": False, "vlm_model": ""}
+
+        def lookup_documents(self) -> list[dict[str, Any]]:
+            return []
+
+        def lookup_countries(self, limit: int = 300) -> list[dict[str, Any]]:
+            return []
+
+        def get_auth_form_prefill(self, session_id: str) -> dict[str, Any]:
+            return {
+                "selected_rooms": list(sess["guarantee_meta"]["selected_rooms"]),
+                "reservation_rooms": ["201"],
+                "arrival_rooms": [{"room_number": "205", "main_guest_name": "MARIO ROSSI"}],
+                "hotel_rooms": ["201", "205", "301", "Tutto il Gruppo"],
+            }
+
+        def update_guarantee_meta(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+            saved_meta_patches.append(dict(payload))
+            sess["guarantee_meta"]["selected_rooms"] = list(payload.get("selected_rooms") or [])
+            return {"ok": True, "session": sess}
+
+    monkeypatch.setattr(CheckinDesktopDialog, "_run_async", False)
+    monkeypatch.setattr(MultiRoomGuaranteeDialog, "exec", lambda _self: QDialog.DialogCode.Accepted)
+    orig_get = MultiRoomGuaranteeDialog.get_selected_rooms
+    monkeypatch.setattr(MultiRoomGuaranteeDialog, "get_selected_rooms", lambda _self: ["201", "205", "301"])
+
+    dlg = CheckinDesktopDialog(client=_FakeMultiRoomClient())  # type: ignore[arg-type]
+    try:
+        assert "Camere garantite: 201, 205" in dlg.session_header_lbl.text()
+        assert dlg.btn_edit_rooms.isEnabled() is True
+        assert "Camere garantite (2)" in dlg.btn_edit_rooms.text()
+
+        dlg.btn_edit_rooms.click()
+        assert saved_meta_patches == [{"selected_rooms": ["201", "205", "301"]}]
+        assert "Camere garantite: 201, 205, 301" in dlg.session_header_lbl.text()
+
+        # Verifica anche il banner di sessione coperta da altra camera
+        sess["guarantee_meta"] = {"selected_rooms": ["205"], "covered_by_room": "201"}
+        dlg._load_session_into_editor(sess)
+        assert "Garanzia coperta da Cam. 201" in dlg.session_header_lbl.text()
+    finally:
+        monkeypatch.setattr(MultiRoomGuaranteeDialog, "get_selected_rooms", orig_get)
+        dlg.close()
+
+
+
 
 
