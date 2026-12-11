@@ -2,11 +2,13 @@
 from core.exceptions import LineItemValidationError
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Optional
 from features.quotes.domain.enums import PricingLogic, RateType
 from features.quotes.domain.money import to_decimal
 from features.quotes.domain.value_objects import (
+    Discount,
     StayPeriod,
     PartyComposition,
     round_currency,
@@ -292,6 +294,7 @@ class RoomLineItem(BillableLineItem):
     stay_note: str = ""
     cleaning_note: str = ""
     meal_note: str = ""
+    is_complimentary: bool = False
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `RoomLineItem`.
@@ -353,6 +356,8 @@ class RoomLineItem(BillableLineItem):
         Returns:
             float: Valore numerico o monetario calcolato.
         """
+        if self.is_complimentary:
+            return 0.0
         from features.quotes.domain.pricing import RoomPricingStrategyFactory
 
         effective_stay = self.get_effective_stay(stay)
@@ -804,3 +809,218 @@ class MeetingRoomLineItem(BillableLineItem):
             float: Valore numerico o monetario calcolato.
         """
         return self.calculate_total()
+
+
+@dataclass
+class GroupSeriesItem:
+    """Rappresenta un singolo gruppo (partenza/slot) all'interno di una Serie di Gruppi (`GroupSeriesItem`).
+
+    Attributes:
+        group_id (Optional[int]): Chiave primaria persistita su `document_groups` (o `None` se non ancora salvato).
+        display_order (int): Posizione ordinata del gruppo nella serie (0-based).
+        label (str): Etichetta o codice identificativo del gruppo (es. `'Gruppo 1'`, `'TOUR-04'`).
+        stay_period (StayPeriod): Periodo di soggiorno predefinito del gruppo.
+        rooms (list[RoomLineItem]): Righe camera appartenenti a questo gruppo.
+        supplements (list[SupplementLineItem]): Extra/supplementi specifici del gruppo.
+        discount (Discount): Sconto opzionale applicato al sottototale del gruppo.
+        notes (str): Note operative o commerciali specifiche del gruppo.
+        pms_reservation_code (Optional[str]): Codice prenotazione TeamSystem PMS assegnato a questo gruppo.
+        pms_inserted_at (Optional[datetime]): Timestamp UTC di inserimento di questo gruppo nel PMS.
+        pms_insertion_notes (Optional[str]): Note di esito dell'inserimento PMS del gruppo.
+    """
+
+    group_id: Optional[int] = None
+    display_order: int = 0
+    label: str = ""
+    stay_period: StayPeriod = field(
+        default_factory=lambda: StayPeriod(date.today(), date.today() + timedelta(days=1))
+    )
+    rooms: list[RoomLineItem] = field(default_factory=list)
+    supplements: list[SupplementLineItem] = field(default_factory=list)
+    discount: Discount = field(default_factory=Discount)
+    notes: str = ""
+    pms_reservation_code: Optional[str] = None
+    pms_inserted_at: Optional[datetime] = None
+    pms_insertion_notes: Optional[str] = None
+
+    @property
+    def effective_stay(self) -> StayPeriod:
+        """Restituisce l'intervallo complessivo coperto dalle camere del gruppo (`effective_stay`).
+
+        Returns:
+            StayPeriod: Periodo dal primo check-in all'ultimo check-out del gruppo.
+        """
+        if not self.rooms:
+            return self.stay_period
+        stays = [r.get_effective_stay(self.stay_period) for r in self.rooms]
+        min_in = min(s.check_in for s in stays)
+        max_out = max(s.check_out for s in stays)
+        if max_out <= min_in:
+            return self.stay_period
+        return StayPeriod(min_in, max_out)
+
+    @property
+    def effective_supplement_stay(self) -> StayPeriod:
+        """Restituisce il soggiorno effettivo per il calcolo dei supplementi del gruppo (`effective_supplement_stay`).
+
+        Returns:
+            StayPeriod: Periodo equivalente alle notti occupate dalle camere del gruppo.
+        """
+        if not self.rooms or not any(r.custom_stay is not None for r in self.rooms):
+            return self.stay_period
+        occupied_nights: set[date] = set()
+        for room in self.rooms:
+            rs = room.get_effective_stay(self.stay_period)
+            for offset in range(rs.nights):
+                occupied_nights.add(rs.check_in + timedelta(days=offset))
+        if not occupied_nights:
+            return self.stay_period
+        active_nights = len(occupied_nights)
+        if active_nights == self.stay_period.nights:
+            return self.stay_period
+        base_in = self.stay_period.check_in
+        return StayPeriod(base_in, base_in + timedelta(days=active_nights))
+
+    @property
+    def total_rooms_count(self) -> int:
+        """Restituisce il numero complessivo di camere del gruppo (`total_rooms_count`).
+
+        Returns:
+            int: Somma delle quantità di tutte le righe camera del gruppo.
+        """
+        return sum(max(0, int(r.quantity)) for r in self.rooms)
+
+    @property
+    def total_room_nights(self) -> int:
+        """Restituisce il totale room-nights del gruppo (`total_room_nights`).
+
+        Returns:
+            int: Somma di `quantity * nights` su tutte le camere del gruppo.
+        """
+        return sum(
+            max(0, int(r.quantity)) * r.get_effective_stay(self.stay_period).nights
+            for r in self.rooms
+        )
+
+    @property
+    def total_adults(self) -> int:
+        """Restituisce il numero totale di adulti del gruppo (`total_adults`).
+
+        Returns:
+            int: Somma di `adults * quantity` sulle camere del gruppo.
+        """
+        return sum(r.occupancy.adults * r.quantity for r in self.rooms)
+
+    @property
+    def total_children(self) -> int:
+        """Restituisce il numero totale di bambini del gruppo (`total_children`).
+
+        Returns:
+            int: Somma di `children * quantity` sulle camere del gruppo.
+        """
+        return sum(r.occupancy.children * r.quantity for r in self.rooms)
+
+    @property
+    def total_infants(self) -> int:
+        """Restituisce il numero totale di neonati del gruppo (`total_infants`).
+
+        Returns:
+            int: Somma di `infants * quantity` sulle camere del gruppo.
+        """
+        return sum(r.occupancy.infants * r.quantity for r in self.rooms)
+
+    @property
+    def total_guests(self) -> int:
+        """Restituisce il totale ospiti complessivo del gruppo (`total_guests`).
+
+        Returns:
+            int: Somma di adulti, bambini e neonati del gruppo.
+        """
+        return self.total_adults + self.total_children + self.total_infants
+
+    @property
+    def effective_party_composition(self) -> PartyComposition:
+        """Restituisce la composizione ospiti aggregata del gruppo (`effective_party_composition`).
+
+        Returns:
+            PartyComposition: Composizione complessiva del gruppo.
+        """
+        return PartyComposition(
+            adults=self.total_adults,
+            children=self.total_children,
+            infants=self.total_infants,
+        )
+
+    @property
+    def rooms_subtotal(self) -> float:
+        """Calcola il subtotale delle camere del gruppo in precisione Decimal (`rooms_subtotal`).
+
+        Returns:
+            float: Totale camere del gruppo arrotondato ai centesimi.
+        """
+        return round_currency(
+            sum(
+                (to_decimal(room.calculate_total(self.stay_period)) for room in self.rooms),
+                Decimal("0"),
+            )
+        )
+
+    @property
+    def supplements_subtotal(self) -> float:
+        """Calcola il subtotale dei supplementi specifici del gruppo (`supplements_subtotal`).
+
+        Returns:
+            float: Totale extra del gruppo arrotondato ai centesimi.
+        """
+        eff_stay = self.effective_supplement_stay
+        eff_party = self.effective_party_composition
+        return round_currency(
+            sum(
+                (
+                    to_decimal(supp.calculate_total(eff_stay, eff_party))
+                    for supp in self.supplements
+                    if supp.is_priced
+                ),
+                Decimal("0"),
+            )
+        )
+
+    @property
+    def subtotal(self) -> float:
+        """Calcola il subtotale lordo del gruppo prima dello sconto di gruppo (`subtotal`).
+
+        Returns:
+            float: Somma di `rooms_subtotal` e `supplements_subtotal`.
+        """
+        return round_currency(
+            to_decimal(self.rooms_subtotal) + to_decimal(self.supplements_subtotal)
+        )
+
+    @property
+    def discount_savings(self) -> float:
+        """Calcola l'importo di sconto applicato a questo gruppo (`discount_savings`).
+
+        Returns:
+            float: Risparmio dello sconto di gruppo arrotondato ai centesimi.
+        """
+        return round_currency(self.discount.calculate_savings(self.subtotal))
+
+    @property
+    def group_total(self) -> float:
+        """Calcola il sottototale netto finale di questo gruppo (`group_total`).
+
+        Returns:
+            float: Sottototale del gruppo al netto dell'eventuale sconto di gruppo.
+        """
+        return round_currency(
+            max(Decimal("0"), to_decimal(self.subtotal) - to_decimal(self.discount_savings))
+        )
+
+    @property
+    def is_pms_inserted(self) -> bool:
+        """Indica se questo gruppo della serie è già stato inserito su TeamSystem PMS (`is_pms_inserted`).
+
+        Returns:
+            bool: `True` se presente timestamp o codice prenotazione PMS.
+        """
+        return bool(self.pms_inserted_at is not None or (self.pms_reservation_code or "").strip())

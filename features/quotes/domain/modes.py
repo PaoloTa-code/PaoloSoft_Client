@@ -45,6 +45,15 @@ class WorkflowMode(ABC):
         """
 
     @property
+    def is_group_series(self) -> bool:
+        """Indica se la modalità rappresenta una Serie di Gruppi (`is_group_series`).
+
+        Returns:
+            bool: `True` solo per le modalità Serie di Gruppi, `False` altrimenti.
+        """
+        return False
+
+    @property
     def is_confirmation(self) -> bool:
         """Verifica la condizione relativa a conferma (`is_confirmation`) di `WorkflowMode`.
 
@@ -619,32 +628,63 @@ class GroupConfirmationMode(_ConfirmationBehaviorMixin, GroupMode):
         return bool(getattr(section, "is_default_group_confirmation", False))
 
 
+class GroupSeriesMode(GroupMode, ABC):
+    """Classe base astratta `GroupSeriesMode` per i documenti di Serie di Gruppi (Tour Operator)."""
+
+    @property
+    def is_group_series(self) -> bool:
+        """Restituisce `True` per le modalità Serie di Gruppi (`is_group_series`).
+
+        Returns:
+            bool: Sempre `True`.
+        """
+        return True
+
+
+class GroupSeriesQuoteMode(GroupSeriesMode, GroupQuoteMode):
+    """Modalità operativa `GroupSeriesQuoteMode` per Preventivi di Serie di Gruppi."""
+
+
+class GroupSeriesConfirmationMode(GroupSeriesMode, GroupConfirmationMode):
+    """Modalità operativa `GroupSeriesConfirmationMode` per Conferme di Serie di Gruppi."""
+
+
 class WorkflowModeFactory:
     """Factory `WorkflowModeFactory` per l'istanziazione e risoluzione di flusso di lavoro modalità factory (del modulo Preventivi e Conferme).
 
     Attributes:
-        _INSTANCES (dict[tuple[DocumentKind, bool], WorkflowMode]): Parametro relativo a instances (`_INSTANCES`).
+        _INSTANCES (dict[tuple[DocumentKind, bool, bool], WorkflowMode]): Registro singleton delle modalità supportate.
     """
 
-    _INSTANCES: dict[tuple[DocumentKind, bool], WorkflowMode] = {
-        (DocumentKind.QUOTATION, False): IndividualQuoteMode(),
-        (DocumentKind.CONFIRMATION, False): IndividualConfirmationMode(),
-        (DocumentKind.QUOTATION, True): GroupQuoteMode(),
-        (DocumentKind.CONFIRMATION, True): GroupConfirmationMode(),
+    _INSTANCES: dict[tuple[DocumentKind, bool, bool], WorkflowMode] = {
+        (DocumentKind.QUOTATION, False, False): IndividualQuoteMode(),
+        (DocumentKind.CONFIRMATION, False, False): IndividualConfirmationMode(),
+        (DocumentKind.QUOTATION, True, False): GroupQuoteMode(),
+        (DocumentKind.CONFIRMATION, True, False): GroupConfirmationMode(),
+        (DocumentKind.QUOTATION, True, True): GroupSeriesQuoteMode(),
+        (DocumentKind.CONFIRMATION, True, True): GroupSeriesConfirmationMode(),
     }
 
     @classmethod
-    def from_selection(cls, kind: DocumentKind | str, is_group: bool) -> WorkflowMode:
-        """Esegue l'operazione di da selezione (`from_selection`) di `WorkflowModeFactory`.
+    def from_selection(
+        cls,
+        kind: DocumentKind | str,
+        is_group: bool = False,
+        is_group_series: bool = False,
+    ) -> WorkflowMode:
+        """Risolve la modalità operativa a partire da tipo documento e target (`from_selection`).
 
         Args:
-            kind (DocumentKind | str): Parametro relativo a tipologia (`kind`).
-            is_group (bool): Flag booleano di controllo per verifica gruppo (`is_group`).
+            kind (DocumentKind | str): Tipologia documento (`'Q'` o `'C'`).
+            is_group (bool): `True` se documento di gruppo singolo o serie.
+            is_group_series (bool): `True` se documento di Serie di Gruppi.
 
         Returns:
-            WorkflowMode: Istanza di `WorkflowMode` risultante dall'esecuzione.
+            WorkflowMode: Istanza singleton di `WorkflowMode` corrispondente.
         """
         resolved_kind = (
             kind if isinstance(kind, DocumentKind) else DocumentKind(str(kind))
         )
-        return cls._INSTANCES[(resolved_kind, bool(is_group))]
+        eff_series = bool(is_group_series)
+        eff_group = True if eff_series else bool(is_group)
+        return cls._INSTANCES[(resolved_kind, eff_group, eff_series)]

@@ -84,7 +84,13 @@ def build_doc_settings_group(tab) -> QGroupBox:
     tab.doc_type_combo.addItem("Preventivo / Quote (Q)", DocumentKind.QUOTATION.value)
     tab.doc_type_combo.addItem("Conferma / Confirmation (C)", DocumentKind.CONFIRMATION.value)
     tab.target_type_combo = QComboBox()
-    tab.target_type_combo.addItems(["Individuale / Individual", "Gruppo / Group"])
+    tab.target_type_combo.addItems(
+        [
+            "Individuale / Individual",
+            "Gruppo / Group",
+            "Serie di Gruppi / Group Series",
+        ]
+    )
     tab.lang_combo = QComboBox()
     tab._populate_language_combo()
 
@@ -238,6 +244,32 @@ def build_rooms_and_meetings_groups(tab) -> tuple[QGroupBox, QGroupBox]:
     meeting_layout.addWidget(tab.add_meeting_btn)
     tab.meeting_group.setLayout(meeting_layout)
     return tab.room_group, tab.meeting_group
+
+
+def build_group_series_group(tab) -> QGroupBox:
+    """Costruisce il contenitore `GroupSeriesPanel` per la gestione delle Serie di Gruppi (`build_group_series_group`).
+
+    Args:
+        tab: Istanza della scheda `GeneratorTab`.
+
+    Returns:
+        QGroupBox: Riquadro contenente il pannello Master-Detail della serie.
+    """
+    from features.quotes.ui.components.group_series_panel import GroupSeriesPanel
+
+    tab.series_group_box = QGroupBox(tab.tr("Serie di Gruppi / Group Series"))
+    series_layout = QVBoxLayout()
+    series_layout.setContentsMargins(6, 8, 6, 6)
+    tab.group_series_panel = GroupSeriesPanel(
+        mode=tab.current_mode,
+        on_change=tab._on_series_changed,
+        on_insert_group_pms=tab.insert_series_group_into_pms,
+        parent=tab.series_group_box,
+    )
+    series_layout.addWidget(tab.group_series_panel)
+    tab.series_group_box.setLayout(series_layout)
+    tab.series_group_box.setVisible(False)
+    return tab.series_group_box
 
 
 def build_conditions_and_payment_link_groups(tab) -> tuple[QGroupBox, QGroupBox]:
@@ -560,6 +592,17 @@ def build_preview_panel(tab) -> QWidget:
     tab.send_wa_btn.clicked.connect(tab.send_preview_to_whatsapp)
     copy_buttons_layout.addWidget(tab.send_wa_btn)
     tab.copy_wa_btn = tab.send_wa_btn
+
+    tab.export_excel_btn = QPushButton(tab.tr("📊 Esporta Excel (.xlsx)"))
+    tab.export_excel_btn.setStyleSheet(
+        "background-color: #0f766e; color: #ffffff; font-weight: bold; border-radius: 4px; padding: 4px 12px;"
+    )
+    tab.export_excel_btn.setToolTip(
+        tab.tr("Esporta la Serie di Gruppi in un file Excel (.xlsx) con Riepilogo e Dettaglio collegati da formule")
+    )
+    tab.export_excel_btn.clicked.connect(tab.export_series_excel)
+    tab.export_excel_btn.setVisible(False)
+    copy_buttons_layout.addWidget(tab.export_excel_btn)
 
     tab.insert_pms_btn = QPushButton(tab.tr("Inserisci in PMS"))
     tab.insert_pms_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))

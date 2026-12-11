@@ -563,6 +563,7 @@ class PmsServiceClient(BaseServiceClient):
                         }
                         for c in (getattr(request, "bill_charges", ()) or ())
                     ],
+                    "series_group_id": getattr(request, "series_group_id", None),
                     "headless": headless,
                 },
                 progress_cb=progress_cb,

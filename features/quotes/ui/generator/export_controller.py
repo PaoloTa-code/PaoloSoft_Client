@@ -8,7 +8,7 @@ import tempfile
 from typing import Any, Optional
 
 from PyQt6.QtCore import QMimeData
-from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout
 
 from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
@@ -76,56 +76,91 @@ class GeneratorExportMixin:
             )
             return False
 
-        if not self.room_inputs:
-            QMessageBox.warning(
-                self,
-                self.tr("Validation Error"),
-                self.tr("Please add at least one room."),
-            )
-            return False
-
-        if self.check_out.date() <= self.check_in.date():
-            QMessageBox.warning(
-                self,
-                self.tr("Validation Error"),
-                self.tr("La data di check-out deve essere successiva alla data di check-in (soggiorno minimo 1 notte)."),
-            )
-            return False
-
-        for idx, r_inp in enumerate(self.room_inputs, start=1):
-            if r_inp.check_out_date <= r_inp.check_in_date:
+        is_series = bool(getattr(mode, "is_group_series", False))
+        if is_series and hasattr(self, "group_series_panel"):
+            report = self.group_series_panel.get_validation_report()
+            if report.get("error"):
                 QMessageBox.warning(
                     self,
                     self.tr("Validation Error"),
-                    self.tr("La data di check-out per la Camera {idx} deve essere successiva al check-in.").format(idx=idx),
+                    str(report["error"]),
                 )
                 return False
-            if (r_inp.adults + r_inp.children + r_inp.infants) < 1:
+            has_zero_price = bool(report.get("has_zero_price", False))
+            explicit_room_rps = set(report.get("explicit_room_rps") or set())
+            all_rooms_have_rp = bool(report.get("all_rooms_have_rp", False))
+        else:
+            if not self.room_inputs:
                 QMessageBox.warning(
                     self,
                     self.tr("Validation Error"),
-                    self.tr("La Camera {idx} deve avere almeno un ospite (adulto, bambino o infant).").format(idx=idx),
+                    self.tr("Please add at least one room."),
                 )
                 return False
 
-        if self.multi_option_check.isChecked() and len(self.room_inputs) < 2:
-            QMessageBox.warning(
-                self,
-                self.tr("Validation Error"),
-                self.tr("L'opzione 'Proposte alternative' richiede l'inserimento di almeno due camere/proposte."),
-            )
-            return False
+            if self.check_out.date() <= self.check_in.date():
+                QMessageBox.warning(
+                    self,
+                    self.tr("Validation Error"),
+                    self.tr("La data di check-out deve essere successiva alla data di check-in (soggiorno minimo 1 notte)."),
+                )
+                return False
 
-        has_zero_price = any(
-            (pspin := getattr(r, "price_spin", getattr(r, "unit_price_spin", None))) is not None and pspin.value() <= 0.0
-            for r in self.room_inputs
-        )
+            for idx, r_inp in enumerate(self.room_inputs, start=1):
+                if r_inp.check_out_date <= r_inp.check_in_date:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Validation Error"),
+                        self.tr("La data di check-out per la Camera {idx} deve essere successiva al check-in.").format(idx=idx),
+                    )
+                    return False
+                if (r_inp.adults + r_inp.children + r_inp.infants) < 1:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Validation Error"),
+                        self.tr("La Camera {idx} deve avere almeno un ospite (adulto, bambino o infant).").format(idx=idx),
+                    )
+                    return False
+
+            if self.multi_option_check.isChecked() and len(self.room_inputs) < 2:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Validation Error"),
+                    self.tr("L'opzione 'Proposte alternative' richiede l'inserimento di almeno due camere/proposte."),
+                )
+                return False
+
+            for idx, r_inp in enumerate(self.room_inputs, start=1):
+                if r_inp.room_combo.currentData() is None:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Validation Error"),
+                        self.tr("Seleziona la tipologia di alloggio per la Camera {idx}.").format(idx=idx),
+                    )
+                    return False
+
+            has_zero_price = any(
+                not getattr(r, "is_complimentary", False)
+                and (pspin := getattr(r, "price_spin", getattr(r, "unit_price_spin", None))) is not None
+                and pspin.value() <= 0.0
+                for r in self.room_inputs
+            )
+            selected_rooms = [r for r in self.room_inputs if r.room_combo.currentData() is not None]
+            explicit_room_rps = {
+                r.rate_plan_combo.currentData()
+                for r in selected_rooms
+                if r.rate_plan_combo.currentData() is not None
+            }
+            all_rooms_have_rp = len(selected_rooms) > 0 and all(
+                r.rate_plan_combo.currentData() is not None for r in selected_rooms
+            )
+
         if has_zero_price and getattr(self, "_confirm_zero_price_rooms", True):
             res = QMessageBox.question(
                 self,
                 self.tr("Prezzo a zero"),
                 self.tr(
-                    "Attenzione: una o più camere hanno un prezzo pari a 0,00 €.\n"
+                    "Attenzione: una o più camere (non contrassegnate come Omaggio/FOC) hanno un prezzo pari a 0,00 €.\n"
                     "Vuoi proseguire comunque con il salvataggio?"
                 ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -134,26 +169,31 @@ class GeneratorExportMixin:
             if res != QMessageBox.StandardButton.Yes:
                 return False
 
-        for idx, r_inp in enumerate(self.room_inputs, start=1):
-            if r_inp.room_combo.currentData() is None:
-                QMessageBox.warning(
-                    self,
-                    self.tr("Validation Error"),
-                    self.tr("Seleziona la tipologia di alloggio per la Camera {idx}.").format(idx=idx),
-                )
-                return False
-
         global_rp = self.rate_plan_combo.currentData()
-        all_rooms_have_rp = (
-            len(self.room_inputs) > 0
-            and all(r.rate_plan_combo.currentData() is not None for r in self.room_inputs if r.room_combo.currentData() is not None)
-        )
+        if global_rp is None and not all_rooms_have_rp and len(explicit_room_rps) == 1:
+            # Coerenza con anteprima live (`document_mapper.py`): promuove il piano univoco al documento
+            inferred_rp_id = next(iter(explicit_room_rps))
+            inferred_idx = self.rate_plan_combo.findData(inferred_rp_id)
+            if inferred_idx >= 0:
+                prev_b = self.rate_plan_combo.blockSignals(True)
+                try:
+                    self.rate_plan_combo.setCurrentIndex(inferred_idx)
+                finally:
+                    self.rate_plan_combo.blockSignals(prev_b)
+                if hasattr(self, "_sync_room_inherited_rate_plan_labels"):
+                    self._sync_room_inherited_rate_plan_labels()
+                global_rp = inferred_rp_id
+
         if global_rp is None and not all_rooms_have_rp:
             QMessageBox.warning(
                 self,
                 self.tr("Validation Error"),
-                self.tr("Seleziona un piano tariffario (predefinito o per ciascuna camera) prima di salvare o generare il documento."),
+                self.tr(
+                    "Seleziona un piano tariffario predefinito in 'Booking Conditions → Rate Plan (Default)' "
+                    "oppure scegli un piano tariffario specifico per ciascuna camera prima di salvare o generare il documento."
+                ),
             )
+            self.rate_plan_combo.setFocus()
             return False
 
         if self.exp_group.isChecked():
@@ -273,7 +313,7 @@ class GeneratorExportMixin:
         doc = self.build_domain_document(None, for_preview=False)
         if not self._confirm_caparra_if_needed(mode, doc):
             return
-        if not doc.rooms:
+        if not doc.rooms and not (getattr(doc, "is_group_series", False) and getattr(doc, "group_series", None)):
             QMessageBox.warning(
                 self,
                 self.tr("Validation Error"),
@@ -319,6 +359,10 @@ class GeneratorExportMixin:
             self.loaded_document_hash = saved_doc.hash_id
             self.loaded_document_type = saved_doc.kind.value
             self._loaded_quote_meta = dict(saved_dict)
+            if saved_doc.is_group_series and hasattr(self, "group_series_panel"):
+                self.group_series_panel.sync_pms_metadata_from_api_groups(
+                    saved_dict.get("group_series") or []
+                )
             if saved_doc.kind.value == "Q" and saved_doc.hash_id:
                 self.source_quote_hash = saved_doc.hash_id
             if getattr(self, "has_manual_preview_override", False) and hasattr(self, "_sync_section_states_from_preview_html"):
@@ -609,37 +653,126 @@ class GeneratorExportMixin:
         session_factory = None
 
         doc_lang = str(self.lang_combo.currentData() or "IT").strip().upper() if hasattr(self, "lang_combo") else "IT"
-        dlg = create_email_send_dialog(
-            raw_email=raw_email,
-            html_content=self.current_preview_html,
-            config=email_cfg,
-            doc_reference=doc_ref,
-            is_confirmation=is_conf,
-            initial_reply_email=getattr(self, "linked_incoming_email", None),
-            language=doc_lang,
-            parent=self,
-        )
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.set_linked_incoming_email(dlg.selected_reply_email, auto_fill_guest=False)
-            new_email = dlg.email_input.text().strip()
-            updated_email = None
-            if new_email and new_email != raw_email:
-                prev_b = self.email_edit.blockSignals(True)
-                try:
-                    self.email_edit.setText(new_email)
-                finally:
-                    self.email_edit.blockSignals(prev_b)
-                updated_email = new_email
 
-            record_document_dispatch_safely(
+        excel_tmp_dir: Optional[tempfile.TemporaryDirectory] = None
+        email_attachments: Optional[list[str]] = None
+        if getattr(self.current_mode, "is_group_series", False):
+            attach_res = QMessageBox.question(
                 self,
-                session_factory,
-                self.loaded_document_id,
-                channel="email",
-                updated_email=updated_email,
-                on_success=self._notify_dashboard_refresh,
-                error_title=self.tr("Errore Email"),
-                error_prefix=self.tr("Impossibile aggiornare lo stato di invio email:\n"),
+                self.tr("Allegato Excel Serie di Gruppi"),
+                self.tr(
+                    "Vuoi allegare automaticamente all'email il file Excel (.xlsx) riepilogativo "
+                    "con i sottototali dei gruppi e il Grand Totale?"
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if attach_res == QMessageBox.StandardButton.Yes:
+                try:
+                    excel_tmp_dir = tempfile.TemporaryDirectory()
+                    doc_for_xl = self.build_domain_document(None, for_preview=False)
+                    ctx_xl = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc_for_xl)
+                    safe_ln = sanitize_filename_component(doc_for_xl.guest_name.last_name or "Serie")
+                    safe_ref = sanitize_filename_component(doc_ref)
+                    xl_path = os.path.join(excel_tmp_dir.name, f"Serie_Gruppi_{safe_ref}_{safe_ln}.xlsx")
+                    get_document_service_client().render_quote_series_excel(ctx_xl, xl_path)
+                    email_attachments = [xl_path]
+                except Exception as xl_err:
+                    if excel_tmp_dir is not None:
+                        excel_tmp_dir.cleanup()
+                        excel_tmp_dir = None
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Avviso Allegato Excel"),
+                        self.tr(
+                            "Impossibile generare l'allegato Excel (.xlsx); l'email verrà preparata senza allegato:\n{error}"
+                        ).format(error=str(xl_err)),
+                    )
+
+        try:
+            dlg = create_email_send_dialog(
+                raw_email=raw_email,
+                html_content=self.current_preview_html,
+                config=email_cfg,
+                doc_reference=doc_ref,
+                is_confirmation=is_conf,
+                initial_reply_email=getattr(self, "linked_incoming_email", None),
+                language=doc_lang,
+                attachments=email_attachments,
+                parent=self,
+            )
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.set_linked_incoming_email(dlg.selected_reply_email, auto_fill_guest=False)
+                new_email = dlg.email_input.text().strip()
+                updated_email = None
+                if new_email and new_email != raw_email:
+                    prev_b = self.email_edit.blockSignals(True)
+                    try:
+                        self.email_edit.setText(new_email)
+                    finally:
+                        self.email_edit.blockSignals(prev_b)
+                    updated_email = new_email
+
+                record_document_dispatch_safely(
+                    self,
+                    session_factory,
+                    self.loaded_document_id,
+                    channel="email",
+                    updated_email=updated_email,
+                    on_success=self._notify_dashboard_refresh,
+                    error_title=self.tr("Errore Email"),
+                    error_prefix=self.tr("Impossibile aggiornare lo stato di invio email:\n"),
+                )
+        finally:
+            if excel_tmp_dir is not None:
+                excel_tmp_dir.cleanup()
+
+    def export_series_excel(self) -> None:
+        """Esporta la Serie di Gruppi corrente in formato Excel (`.xlsx`) tramite il Document Service (`export_series_excel`)."""
+        if not getattr(self.current_mode, "is_group_series", False):
+            QMessageBox.information(
+                self,
+                self.tr("Esportazione Excel"),
+                self.tr("L'esportazione Excel dedicata è disponibile in modalità 'Serie di Gruppi'."),
+            )
+            return
+
+        doc = self.build_domain_document(None, for_preview=False)
+        if not doc.group_series:
+            QMessageBox.warning(
+                self,
+                self.tr("Serie Vuota"),
+                self.tr("Aggiungi almeno un gruppo con camere prima di esportare in Excel."),
+            )
+            return
+
+        ref_tag = sanitize_filename_component(self.loaded_document_hash or "Bozza")
+        ln_tag = sanitize_filename_component(doc.guest_name.last_name or "Gruppi")
+        default_name = f"Serie_Gruppi_{ref_tag}_{ln_tag}.xlsx"
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Salva Prospetto Serie di Gruppi (Excel)"),
+            default_name,
+            self.tr("File Excel (*.xlsx)"),
+        )
+        if not out_path:
+            return
+        if not out_path.lower().endswith(".xlsx"):
+            out_path = f"{out_path}.xlsx"
+
+        try:
+            ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
+            get_document_service_client().render_quote_series_excel(ctx, out_path)
+            QMessageBox.information(
+                self,
+                self.tr("Esportazione Excel Completata"),
+                self.tr("Prospetto Serie di Gruppi esportato correttamente in:\n{path}").format(path=out_path),
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Esportazione Excel"),
+                self.tr("Impossibile esportare il file Excel della Serie di Gruppi:\n{error}").format(error=str(exc)),
             )
 
     @staticmethod

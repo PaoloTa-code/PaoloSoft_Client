@@ -75,6 +75,7 @@ class RoomRowComponent(GeneratorRowComponent):
         self.loaded_room_snapshot: Optional[dict[str, Any]] = None
         self.loaded_board_snapshot: Optional[dict[str, Any]] = None
         self.loaded_rate_plan_snapshot: Optional[dict[str, Any]] = None
+        self._inherited_rate_plan_name: Optional[str] = None
 
         row_layout = QFormLayout()
         row_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -108,6 +109,12 @@ class RoomRowComponent(GeneratorRowComponent):
         self.price_spin.setMaximum(100000)
         self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.price_spin.setValue(0.0)
+
+        self.complimentary_check = QCheckBox(self.tr("Gratuità / Omaggio (FOC)"))
+        self.complimentary_check.setToolTip(
+            self.tr("Camera omaggio (es. autista/accompagnatore): prezzo 0,00 € senza avviso di prezzo a zero.")
+        )
+        self.complimentary_check.toggled.connect(self._on_complimentary_toggled)
 
         self.rate_type_combo = QComboBox()
         self.rate_type_combo.addItem(self.tr("Per Stay"), "PER_STAY")
@@ -168,6 +175,7 @@ class RoomRowComponent(GeneratorRowComponent):
         row_layout.addRow(self.tr("Infants (0-3):"), self.infants_combo)
         row_layout.addRow(self.tr("Board:"), self.board_combo)
         row_layout.addRow(self.tr("Price:"), self.price_spin)
+        row_layout.addRow("", self.complimentary_check)
         row_layout.addRow(self.tr("Rate:"), self.rate_type_combo)
         row_layout.addRow(self.tr("Check-in:"), self.check_in_edit)
         row_layout.addRow(self.tr("Check-out:"), self.check_out_edit)
@@ -249,12 +257,38 @@ class RoomRowComponent(GeneratorRowComponent):
         if isinstance(self.widget, QGroupBox):
             self.widget.setTitle(title)
 
+    def _on_complimentary_toggled(self, checked: bool) -> None:
+        """Gestisce attivazione/disattivazione della modalità Gratuità (FOC) sulla camera (`_on_complimentary_toggled`).
+
+        Args:
+            checked (bool): `True` se la camera è gratuita (FOC).
+        """
+        self.price_spin.setEnabled(not checked)
+        if checked:
+            prev_b = self.price_spin.blockSignals(True)
+            try:
+                self.price_spin.setValue(0.0)
+            finally:
+                self.price_spin.blockSignals(prev_b)
+        self.update_line_total_display()
+
+    @property
+    def is_complimentary(self) -> bool:
+        """Indica se la riga camera è marcata come Gratuità / Omaggio (FOC) (`is_complimentary`).
+
+        Returns:
+            bool: `True` se la checkbox FOC è attiva.
+        """
+        return bool(self.complimentary_check.isChecked())
+
     def calculate_line_total(self) -> float:
         """Calcola riga totale (`calculate_line_total`) di `RoomRowComponent`.
 
         Returns:
             float: Valore numerico o monetario calcolato.
         """
+        if self.is_complimentary:
+            return 0.0
         cin = self.check_in_edit.date().toPyDate()
         cout = self.check_out_edit.date().toPyDate()
         nights = max(1, (cout - cin).days)
@@ -270,8 +304,13 @@ class RoomRowComponent(GeneratorRowComponent):
     def update_line_total_display(self) -> None:
         """Aggiorna e sincronizza riga totale visualizzazione (`update_line_total_display`) di `RoomRowComponent`.
         """
+        if self.is_complimentary:
+            self.line_total_lbl.setText(self.tr("Omaggio (FOC)"))
+            self.line_total_lbl.setStyleSheet("font-weight: bold; color: #166534; font-size: 11pt;")
+            return
         tot = self.calculate_line_total()
         self.line_total_lbl.setText(f"{tot:,.2f} €")
+        self.line_total_lbl.setStyleSheet("font-weight: bold; color: #0056b3; font-size: 11pt;")
 
     def _on_room_cin_changed(self, d: QDate) -> None:
         """Gestisce l'evento o il callback relativo a camera cin modificato (`_on_room_cin_changed`) di `RoomRowComponent`.
@@ -349,6 +388,35 @@ class RoomRowComponent(GeneratorRowComponent):
         """
         return self.check_out_edit.date()
 
+    def _format_inherited_rate_plan_label(self) -> str:
+        """Restituisce l'etichetta descrittiva per l'opzione ereditata dal documento (`_format_inherited_rate_plan_label`).
+
+        Returns:
+            str: Etichetta con nome del piano tariffario del documento oppure indicazione di assenza.
+        """
+        clean_name = (self._inherited_rate_plan_name or "").strip()
+        if clean_name:
+            return QApplication.translate(
+                "RoomRowComponent", "-- Come da Documento ({name}) --"
+            ).format(name=clean_name)
+        return QApplication.translate(
+            "RoomRowComponent", "-- Come da Documento (nessuno selezionato) --"
+        )
+
+    def set_inherited_rate_plan_label(self, plan_name: Optional[str]) -> None:
+        """Aggiorna il testo dell'opzione 'Come da Documento' mostrando il piano tariffario ereditato (`set_inherited_rate_plan_label`).
+
+        Args:
+            plan_name (Optional[str]): Nome del piano tariffario selezionato a livello documento, o `None`.
+        """
+        self._inherited_rate_plan_name = (plan_name or "").strip() or None
+        if self.rate_plan_combo.count() > 0 and self.rate_plan_combo.itemData(0) is None:
+            prev_b = self.rate_plan_combo.blockSignals(True)
+            try:
+                self.rate_plan_combo.setItemText(0, self._format_inherited_rate_plan_label())
+            finally:
+                self.rate_plan_combo.blockSignals(prev_b)
+
     def populate_catalog(
         self,
         session: Any,
@@ -371,7 +439,7 @@ class RoomRowComponent(GeneratorRowComponent):
 
         self.rate_plan_combo.clear()
         self.rate_plan_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Piano Tariffario (Predefinito) --"))
-        self.rate_plan_combo.addItem(QApplication.translate("RoomRowComponent", "-- Come da Documento --"), None)
+        self.rate_plan_combo.addItem(self._format_inherited_rate_plan_label(), None)
         for rp_id, rp_label in catalog_snapshot.rate_plans:
             self.rate_plan_combo.addItem(rp_label, rp_id)
         self.rate_plan_combo.setCurrentIndex(0)
@@ -422,7 +490,7 @@ class RoomRowComponent(GeneratorRowComponent):
         try:
             self.rate_plan_combo.clear()
             self.rate_plan_combo.setPlaceholderText(QApplication.translate("RoomRowComponent", "-- Piano Tariffario (Predefinito) --"))
-            self.rate_plan_combo.addItem(QApplication.translate("RoomRowComponent", "-- Come da Documento --"), None)
+            self.rate_plan_combo.addItem(self._format_inherited_rate_plan_label(), None)
             for rp_id, rp_label in catalog_snapshot.rate_plans:
                 self.rate_plan_combo.addItem(rp_label, rp_id)
             if curr_rp_id is not None:
@@ -490,6 +558,7 @@ class RoomRowComponent(GeneratorRowComponent):
         self.meal_note_edit.textChanged.connect(self._update_notes_button_text)
         self.price_spin.valueChanged.connect(cb)
         self.price_spin.valueChanged.connect(self.update_line_total_display)
+        self.complimentary_check.toggled.connect(cb)
         self.qty_combo.currentTextChanged.connect(self.update_line_total_display)
         self.rate_type_combo.currentIndexChanged.connect(cb)
         self.rate_type_combo.currentIndexChanged.connect(self.update_line_total_display)
@@ -513,6 +582,7 @@ class RoomRowComponent(GeneratorRowComponent):
             self.cleaning_note_edit.textChanged,
             self.meal_note_edit.textChanged,
             self.price_spin.valueChanged,
+            self.complimentary_check.toggled,
             self.rate_type_combo.currentIndexChanged,
             self.check_in_edit.dateChanged,
             self.check_out_edit.dateChanged,
@@ -522,9 +592,10 @@ class RoomRowComponent(GeneratorRowComponent):
             except TypeError:
                 pass
 
-        # Always keep internal room check-in -> check-out constraint active
+        # Always keep internal room check-in -> check-out constraint and FOC state handler active
         try:
             self.check_in_edit.dateChanged.connect(self._on_room_cin_changed)
+            self.complimentary_check.toggled.connect(self._on_complimentary_toggled)
         except TypeError:
             pass
 
@@ -617,18 +688,12 @@ class RoomRowComponent(GeneratorRowComponent):
             self.infants_combo.addItem(infants_str)
         self.infants_combo.setCurrentText(infants_str)
 
+        rp_idx = -1
         if getattr(dr, "rate_plan_id", None):
             rp_idx = self.rate_plan_combo.findData(dr.rate_plan_id)
-            if rp_idx >= 0:
-                self.rate_plan_combo.setCurrentIndex(rp_idx)
-        elif getattr(dr, "snapshot_rate_plan_name", None):
+        if rp_idx < 0 and getattr(dr, "snapshot_rate_plan_name", None):
             rp_idx = self.rate_plan_combo.findText(dr.snapshot_rate_plan_name)
-            if rp_idx >= 0:
-                self.rate_plan_combo.setCurrentIndex(rp_idx)
-            else:
-                self.rate_plan_combo.setCurrentIndex(0)
-        else:
-            self.rate_plan_combo.setCurrentIndex(0)
+        self.rate_plan_combo.setCurrentIndex(rp_idx if rp_idx >= 0 else 0)
 
         if getattr(dr, "snapshot_rate_plan_name", None) or getattr(dr, "snapshot_rate_plan_conditions", None):
             self.loaded_rate_plan_snapshot = {
@@ -675,13 +740,18 @@ class RoomRowComponent(GeneratorRowComponent):
             self.check_in_edit.setDate(default_cin)
             self.check_out_edit.setDate(default_cout)
 
-        if dr.unit_price and dr.unit_price > 0:
+        is_comp = bool(getattr(dr, "is_complimentary", False))
+        self.complimentary_check.setChecked(is_comp)
+        if is_comp:
+            self.price_spin.setValue(0.0)
+        elif dr.unit_price and dr.unit_price > 0:
             self.price_spin.setValue(dr.unit_price)
         else:
             nights = max(1, (req.check_out_date - req.check_in_date).days)
             if dr.rooms_count > 0:
                 unit_price = dr.total_line_price / (dr.rooms_count * nights)
                 self.price_spin.setValue(unit_price)
+        self.update_line_total_display()
 
     def to_domain(
         self, session: Any, lang: Language, **kwargs: Any
@@ -773,7 +843,7 @@ class RoomRowComponent(GeneratorRowComponent):
             room_type_id=rt.id,
             board_basis_id=board_id,
             quantity=self.quantity,
-            unit_price=self.price_spin.value(),
+            unit_price=0.0 if self.is_complimentary else self.price_spin.value(),
             rate_type=rate_type,
             snapshot_room_name=room_name,
             snapshot_room_description=room_desc,
@@ -791,4 +861,5 @@ class RoomRowComponent(GeneratorRowComponent):
             stay_note=self.stay_note_edit.text().strip(),
             cleaning_note=self.cleaning_note_edit.text().strip(),
             meal_note=self.meal_note_edit.text().strip(),
+            is_complimentary=self.is_complimentary,
         )

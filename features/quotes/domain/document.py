@@ -24,6 +24,7 @@ from features.quotes.domain.line_items import (
     DocumentComponent,
     BillableLineItem,
     AbstractSupplement,
+    GroupSeriesItem,
     RoomLineItem,
     SupplementLineItem,
     SectionLineItem,
@@ -68,7 +69,9 @@ class Document:
     ending: EndingSnapshot = field(default_factory=EndingSnapshot)
     validity: Optional[OfferValidity] = None
     is_group: bool = False
+    is_group_series: bool = False
     is_multi_option: bool = False
+    group_series: list[GroupSeriesItem] = field(default_factory=list)
     source_quote_hash: Optional[str] = None
     caparra_amount: float = 0.0
     guest_notes: str = ""
@@ -90,6 +93,33 @@ class Document:
             raise DocumentInvariantError("Deposit (caparra) amount cannot be negative.")
         if self.progressive_number < 0:
             raise DocumentInvariantError("Progressive number cannot be negative.")
+        if self.is_group_series:
+            self.is_group = True
+            self.is_multi_option = False
+
+    @property
+    def all_rooms(self) -> list[RoomLineItem]:
+        """Restituisce tutte le camere del documento (incluse quelle annidate nei gruppi di una Serie) (`all_rooms`).
+
+        Returns:
+            list[RoomLineItem]: Elenco piatto di tutte le righe camera del documento.
+        """
+        if self.is_group_series and self.group_series:
+            return [room for grp in self.group_series for room in grp.rooms]
+        return list(self.rooms)
+
+    @property
+    def series_subtotal(self) -> float:
+        """Calcola la somma dei sottototali di tutti i gruppi della serie (`series_subtotal`).
+
+        Returns:
+            float: Somma esatta in Decimal dei sottototali gruppo (o `0.0` se non serie).
+        """
+        if not self.is_group_series:
+            return 0.0
+        return round_currency(
+            sum((to_decimal(grp.group_total) for grp in self.group_series), Decimal("0"))
+        )
 
     @property
     def components(self) -> list[DocumentComponent]:
@@ -148,6 +178,8 @@ class Document:
         Returns:
             int: Valore numerico o monetario calcolato.
         """
+        if self.is_group_series and self.group_series:
+            return sum(grp.total_adults for grp in self.group_series)
         if self.rooms:
             if self.is_multi_option:
                 return max(r.occupancy.adults for r in self.rooms)
@@ -161,6 +193,8 @@ class Document:
         Returns:
             int: Valore numerico o monetario calcolato.
         """
+        if self.is_group_series and self.group_series:
+            return sum(grp.total_children for grp in self.group_series)
         if self.rooms:
             if self.is_multi_option:
                 return max(r.occupancy.children for r in self.rooms)
@@ -174,6 +208,8 @@ class Document:
         Returns:
             int: Valore numerico o monetario calcolato.
         """
+        if self.is_group_series and self.group_series:
+            return sum(grp.total_infants for grp in self.group_series)
         if self.rooms:
             if self.is_multi_option:
                 return max(r.occupancy.infants for r in self.rooms)
@@ -258,10 +294,24 @@ class Document:
         Returns:
             StayPeriod: Istanza di `StayPeriod` risultante dall'esecuzione.
         """
+        if self.is_group_series and self.group_series:
+            occupied_nights: set = set()
+            for grp in self.group_series:
+                gs = grp.effective_stay
+                for offset in range(gs.nights):
+                    occupied_nights.add(gs.check_in + timedelta(days=offset))
+            if not occupied_nights:
+                return self.stay_period
+            active_nights = len(occupied_nights)
+            if active_nights == self.stay_period.nights:
+                return self.stay_period
+            base_in = self.stay_period.check_in
+            return StayPeriod(base_in, base_in + timedelta(days=active_nights))
+
         if not self.rooms or self.is_multi_option or not any(r.custom_stay is not None for r in self.rooms):
             return self.stay_period
 
-        occupied_nights: set = set()
+        occupied_nights = set()
         for r in self.rooms:
             rs = r.get_effective_stay(self.stay_period)
             for offset in range(rs.nights):
@@ -283,6 +333,10 @@ class Document:
         Returns:
             float: Valore numerico o monetario calcolato.
         """
+        if self.is_group_series:
+            return round_currency(
+                sum((to_decimal(grp.rooms_subtotal) for grp in self.group_series), Decimal("0"))
+            )
         if self.is_multi_option:
             return 0.0
         return round_currency(
@@ -327,6 +381,12 @@ class Document:
         """
         if self.is_multi_option:
             return 0.0
+        if self.is_group_series:
+            return round_currency(
+                to_decimal(self.series_subtotal)
+                + to_decimal(self.meetings_subtotal)
+                + to_decimal(self.supplements_subtotal)
+            )
         return round_currency(
             to_decimal(self.rooms_subtotal)
             + to_decimal(self.meetings_subtotal)

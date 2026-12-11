@@ -73,6 +73,7 @@ class GeneratorDocumentMapperMixin:
         mode = self.current_mode
         kind = mode.kind
         is_group = mode.is_group
+        is_group_series = bool(getattr(mode, "is_group_series", False))
         lang = Language(self.lang_combo.currentText() or "IT")
 
         raw_first = self.first_name.text().strip()
@@ -89,7 +90,19 @@ class GeneratorDocumentMapperMixin:
 
         guest = GuestName(display_first, display_last, phone=phone, email=email)
 
-        if self.room_inputs:
+        group_series_items = []
+        if is_group_series and hasattr(self, "group_series_panel"):
+            group_series_items = self.group_series_panel.to_domain_groups(session, lang)
+            if group_series_items:
+                cins = [g.effective_stay.check_in for g in group_series_items]
+                couts = [g.effective_stay.check_out for g in group_series_items]
+                check_in = min(cins)
+                check_out = max(couts)
+            else:
+                q_cin, q_cout = self.group_series_panel.get_date_bounds()
+                check_in = q_cin.toPyDate()
+                check_out = q_cout.toPyDate()
+        elif self.room_inputs:
             cins = [r.check_in_date.toPyDate() for r in self.room_inputs]
             couts = [r.check_out_date.toPyDate() for r in self.room_inputs]
             check_in = min(cins)
@@ -104,9 +117,17 @@ class GeneratorDocumentMapperMixin:
         is_multi_option = (
             self.multi_option_check.isChecked()
             and not is_group
+            and not is_group_series
             and kind == DocumentKind.QUOTATION
         )
-        if is_multi_option and self.room_inputs:
+        if is_group_series:
+            if group_series_items:
+                total_adults = sum(g.total_adults for g in group_series_items)
+                total_children = sum(g.total_children for g in group_series_items)
+                total_infants = sum(g.total_infants for g in group_series_items)
+            else:
+                total_adults, total_children, total_infants = 2, 0, 0
+        elif is_multi_option and self.room_inputs:
             total_adults = max(r.adults for r in self.room_inputs)
             total_children = max(r.children for r in self.room_inputs)
             total_infants = max(r.infants for r in self.room_inputs)
@@ -114,7 +135,7 @@ class GeneratorDocumentMapperMixin:
             total_adults = sum(r.adults * r.quantity for r in self.room_inputs)
             total_children = sum(r.children * r.quantity for r in self.room_inputs)
             total_infants = sum(r.infants * r.quantity for r in self.room_inputs)
-        if not self.room_inputs:
+        if not is_group_series and not self.room_inputs:
             total_adults = 2
             total_children = 0
             total_infants = 0
@@ -169,6 +190,14 @@ class GeneratorDocumentMapperMixin:
                 else:
                     rp_name = rp.get_localized("name", lang)
                     rp_conditions = rp.get_localized("conditions_text", lang)
+        elif is_group_series and hasattr(self, "group_series_panel"):
+            first_series_rp_id = self.group_series_panel.get_first_explicit_rate_plan_id()
+            if first_series_rp_id:
+                first_rp = next((r for r in rate_plans_remote if r.id == first_series_rp_id), None)
+                if first_rp:
+                    rp_id = first_rp.id
+                    rp_name = first_rp.get_localized("name", lang)
+                    rp_conditions = first_rp.get_localized("conditions_text", lang)
         elif self.room_inputs:
             first_room_rp_id = next(
                 (r.rate_plan_combo.currentData() for r in self.room_inputs if r.rate_plan_combo.currentData()),
@@ -195,6 +224,8 @@ class GeneratorDocumentMapperMixin:
             id=self.loaded_document_id,
             kind=kind,
             is_group=is_group,
+            is_group_series=is_group_series,
+            group_series=group_series_items if is_group_series else [],
             is_multi_option=is_multi_option,
             hash_id=ref_id,
             source_quote_hash=source_quote,
@@ -246,10 +277,11 @@ class GeneratorDocumentMapperMixin:
             guest_notes=self.guest_notes_edit.toPlainText().strip(),
         )
 
-        for r_inp in self.room_inputs:
-            room_item = r_inp.to_domain(session, lang)
-            if room_item is not None:
-                doc.rooms.append(room_item)
+        if not is_group_series:
+            for r_inp in self.room_inputs:
+                room_item = r_inp.to_domain(session, lang)
+                if room_item is not None:
+                    doc.rooms.append(room_item)
 
         for m_inp in self.meeting_inputs:
             doc.meetings.append(m_inp.to_domain(session, lang))

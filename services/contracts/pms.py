@@ -412,6 +412,7 @@ class PmsReservationRequest:
     deposit_payment_method: Optional[str] = None
     deposit_payment_method_id: Optional[str] = None
     bill_charges: tuple["PmsBillChargeItem", ...] = ()
+    series_group_id: Optional[int] = None
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `PmsReservationRequest`.

@@ -398,8 +398,14 @@ def build_loaded_model_shim_from_api_dict(doc_dict: dict[str, Any]) -> tuple[Sim
                 check_out_date=_parse_iso_date(cstay.get("check_out")),
                 unit_price=float(r.get("unit_price") or 0.0),
                 total_line_price=float(r.get("total_line_price") or 0.0),
+                is_complimentary=bool(r.get("is_complimentary", False)),
             )
         )
+
+    group_series_shim: list[dict[str, Any]] = []
+    for idx_g, gr in enumerate(doc_dict.get("group_series") or []):
+        if isinstance(gr, dict):
+            group_series_shim.append(dict(gr))
 
     meetings_shim: list[SimpleNamespace] = []
     for m in doc_dict.get("meetings") or []:
@@ -433,6 +439,8 @@ def build_loaded_model_shim_from_api_dict(doc_dict: dict[str, Any]) -> tuple[Sim
         source_quote_hash=doc_dict.get("source_quote_hash"),
         guest_notes=doc_dict.get("guest_notes") or "",
         is_group=bool(doc_dict.get("is_group", False)),
+        is_group_series=bool(doc_dict.get("is_group_series", False)),
+        group_series=group_series_shim,
         is_multi_option=bool(doc_dict.get("is_multi_option", False)),
         custom_preview_html=doc_dict.get("custom_preview_html"),
         caparra_amount=float(doc_dict.get("caparra_amount") or 0.0),

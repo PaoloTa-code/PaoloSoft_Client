@@ -134,11 +134,14 @@ class DocumentContextBuilder:
                 parts.append(f"{infants} {infants_lbl}")
             return ", ".join(parts) if parts else zero_guests_lbl
 
+        is_group_series = bool(getattr(document, "is_group_series", False))
         is_multi_option = (
             bool(getattr(document, "is_multi_option", False))
             and not document.is_group
+            and not is_group_series
             and is_quote
         )
+        complimentary_lbl = str(labels.get("complimentary_label") or ("Omaggio (FOC)" if is_it else "Complimentary (FOC)"))
 
         # Check if rooms have multiple distinct date ranges across the document
         room_stays = [
@@ -148,30 +151,41 @@ class DocumentContextBuilder:
         distinct_stays = {(s.check_in, s.check_out) for s in room_stays}
         has_multiple_date_ranges = len(distinct_stays) > 1
 
-        def _build_room_ctx(room: RoomLineItem, idx: int = 1) -> dict[str, Any]:
+        def _build_room_ctx(
+            room: RoomLineItem,
+            idx: int = 1,
+            *,
+            base_stay=None,
+            force_multi_dates: Optional[bool] = None,
+        ) -> dict[str, Any]:
             """Costruisce e restituisce camera contesto (`_build_room_ctx`) di `DocumentContextBuilder`.
 
             Args:
                 room (RoomLineItem): Parametro relativo a camera (`room`).
                 idx (int): Parametro relativo a idx (`idx`).
+                base_stay: Periodo soggiorno di riferimento (default `document.stay_period`).
+                force_multi_dates (Optional[bool]): Sovrascrittura opzionale flag date multiple.
 
             Returns:
                 dict[str, Any]: Dizionario strutturato con i dati risultanti dall'operazione.
             """
+            ref_stay = base_stay if base_stay is not None else document.stay_period
             proposal_label = f"{proposal_word} {idx}"
-            line_tot = room.calculate_total(document.stay_period)
+            is_comp = bool(getattr(room, "is_complimentary", False))
+            line_tot = 0.0 if is_comp else room.calculate_total(ref_stay)
             room_disc_amount = round_currency(document.discount.calculate_savings(line_tot))
             proposal_room_grand_total = round_currency(max(0.0, line_tot - room_disc_amount))
             prop_sub_full, prop_disc_full, prop_grand_full = document.calculate_proposal_breakdown(room)
 
-            eff_stay = room.get_effective_stay(document.stay_period)
+            eff_stay = room.get_effective_stay(ref_stay)
+            multi_flag = has_multiple_date_ranges if force_multi_dates is None else bool(force_multi_dates)
             has_custom_dates = bool(
-                has_multiple_date_ranges
+                multi_flag
                 or (
                     room.custom_stay is not None
                     and (
-                        eff_stay.check_in != document.stay_period.check_in
-                        or eff_stay.check_out != document.stay_period.check_out
+                        eff_stay.check_in != ref_stay.check_in
+                        or eff_stay.check_out != ref_stay.check_out
                     )
                 )
             )
@@ -242,13 +256,22 @@ class DocumentContextBuilder:
                 "check_out": eff_stay.check_out.strftime("%d/%m/%Y"),
                 "nights": eff_stay.nights,
                 "dates_tag": dates_tag,
-                "unit_price": room.unit_price,
+                "unit_price": 0.0 if is_comp else room.unit_price,
+                "rate_type": room.rate_type.value,
+                "is_complimentary": is_comp,
+                "complimentary_label": complimentary_lbl,
                 "unit_label": (
                     per_night_lbl
                     if room.rate_type.value == "PER_NIGHT"
                     else per_stay_lbl
                 ),
                 "total_line_price": line_tot,
+                "price_display_str": complimentary_lbl if is_comp else f"{line_tot:.2f} euro",
+                "rate_display_str": (
+                    complimentary_lbl
+                    if is_comp
+                    else f"{room.unit_price:.2f} euro ({per_night_lbl if room.rate_type.value == 'PER_NIGHT' else per_stay_lbl})"
+                ),
                 "proposal_number": idx,
                 "proposal_label": proposal_label,
                 "proposal_grand_total": proposal_room_grand_total,
@@ -259,6 +282,136 @@ class DocumentContextBuilder:
             }
 
         rooms_ctx = [_build_room_ctx(room, i) for i, room in enumerate(document.rooms, start=1)]
+
+        included_label = str(labels.get("included_label") or ("Incluso" if is_it else "Included"))
+
+        def _build_supplement_ctx(supp: Any, stay_ref: Any, party_ref: Any) -> dict[str, Any]:
+            """Costruisce il contesto di visualizzazione di un supplemento (`_build_supplement_ctx`).
+
+            Args:
+                supp (Any): Riga supplemento del documento o di un gruppo della serie.
+                stay_ref (Any): Periodo soggiorno di calcolo.
+                party_ref (Any): Composizione ospiti di calcolo.
+
+            Returns:
+                dict[str, Any]: Dizionario pronto per template HTML/DOCX/WhatsApp/Excel.
+            """
+            calc_price = round_currency(supp.calculate_total(stay_ref, party_ref))
+            is_complimentary = bool(calc_price <= 0.0)
+            detail_str = _format_supplement_pricing_detail(
+                supp=supp,
+                stay=stay_ref,
+                party=party_ref,
+                labels=labels,
+                is_it=is_it,
+                is_complimentary=is_complimentary,
+            )
+            eff_qty = supp.calculate_effective_pms_quantity(stay_ref, party_ref)
+            return {
+                "snapshot_supplement_name": supp.snapshot_supplement_name,
+                "snapshot_supplement_description": supp.snapshot_supplement_description,
+                "quantity": supp.quantity,
+                "unit_price": round_currency(supp.default_price),
+                "pricing_logic": supp.pricing_logic.value,
+                "effective_quantity": eff_qty,
+                "calculated_price": calc_price,
+                "is_complimentary": is_complimentary,
+                "pricing_detail_str": detail_str,
+                "detail_suffix": f" ({detail_str})" if detail_str else "",
+                "price_display_str": included_label if is_complimentary else f"{calc_price:.2f} euro",
+            }
+
+        series_groups_ctx: list[dict[str, Any]] = []
+        unique_room_catalog: list[dict[str, str]] = []
+        unique_board_catalog: list[dict[str, str]] = []
+        seen_room_descs: set[str] = set()
+        seen_board_descs: set[str] = set()
+
+        if is_group_series:
+            for g_idx, grp in enumerate(getattr(document, "group_series", None) or [], start=1):
+                g_stay = grp.stay_period
+                g_eff_stay = grp.effective_stay
+                g_supp_stay = grp.effective_supplement_stay
+                g_party = grp.effective_party_composition
+                grp_rooms_ctx: list[dict[str, Any]] = []
+                for r_idx, r in enumerate(grp.rooms, start=1):
+                    r_ctx = _build_room_ctx(r, r_idx, base_stay=g_stay, force_multi_dates=False)
+                    grp_rooms_ctx.append(r_ctx)
+                    r_name_k = (r.snapshot_room_name or "").strip()
+                    r_desc_v = (r.snapshot_room_description or "").strip()
+                    if r_name_k and r_desc_v and r_name_k.lower() not in seen_room_descs:
+                        seen_room_descs.add(r_name_k.lower())
+                        unique_room_catalog.append({"name": r_name_k, "description": r_desc_v})
+                    b_name_k = (r.snapshot_board_name or "").strip()
+                    b_desc_v = (r.snapshot_board_description or "").strip()
+                    if b_name_k and b_desc_v and b_name_k.lower() not in seen_board_descs:
+                        seen_board_descs.add(b_name_k.lower())
+                        unique_board_catalog.append({"name": b_name_k, "description": b_desc_v})
+
+                grp_supps_ctx = [
+                    _build_supplement_ctx(s, g_supp_stay, g_party)
+                    for s in grp.supplements
+                ]
+                grp_label = (grp.label or "").strip() or f"Gruppo {g_idx}"
+                series_groups_ctx.append(
+                    {
+                        "index": g_idx,
+                        "group_id": grp.group_id,
+                        "display_order": grp.display_order,
+                        "label": grp_label,
+                        "check_in": g_eff_stay.check_in.strftime("%d/%m/%Y"),
+                        "check_out": g_eff_stay.check_out.strftime("%d/%m/%Y"),
+                        "check_in_iso": g_eff_stay.check_in.isoformat(),
+                        "check_out_iso": g_eff_stay.check_out.isoformat(),
+                        "nights": g_eff_stay.nights,
+                        "rooms_count": grp.total_rooms_count,
+                        "room_nights": grp.total_room_nights,
+                        "adults_count": grp.total_adults,
+                        "children_count": grp.total_children,
+                        "infants_count": grp.total_infants,
+                        "total_guests": grp.total_guests,
+                        "guests_str": _format_guests(grp.total_adults, grp.total_children, grp.total_infants),
+                        "rooms": grp_rooms_ctx,
+                        "supplements": grp_supps_ctx,
+                        "rooms_subtotal": grp.rooms_subtotal,
+                        "supplements_subtotal": grp.supplements_subtotal,
+                        "subtotal": grp.subtotal,
+                        "discount_type": grp.discount.kind.value,
+                        "discount_amount": grp.discount_savings,
+                        "discount_reason": grp.discount.reason or "",
+                        "group_total": grp.group_total,
+                        "notes": (grp.notes or "").strip(),
+                        "pms_reservation_code": grp.pms_reservation_code or "",
+                        "is_pms_inserted": grp.is_pms_inserted,
+                    }
+                )
+
+        series_summary: dict[str, Any] = {}
+        if is_group_series:
+            all_grps = getattr(document, "group_series", None) or []
+            if all_grps:
+                first_ci = min(g.effective_stay.check_in for g in all_grps)
+                last_co = max(g.effective_stay.check_out for g in all_grps)
+            else:
+                first_ci = document.stay_period.check_in
+                last_co = document.stay_period.check_out
+            series_summary = {
+                "groups_count": len(all_grps),
+                "total_rooms": sum(g.total_rooms_count for g in all_grps),
+                "total_room_nights": sum(g.total_room_nights for g in all_grps),
+                "total_adults": sum(g.total_adults for g in all_grps),
+                "total_children": sum(g.total_children for g in all_grps),
+                "total_infants": sum(g.total_infants for g in all_grps),
+                "total_guests": sum(g.total_guests for g in all_grps),
+                "total_guests_str": _format_guests(
+                    sum(g.total_adults for g in all_grps),
+                    sum(g.total_children for g in all_grps),
+                    sum(g.total_infants for g in all_grps),
+                ),
+                "first_check_in": first_ci.strftime("%d/%m/%Y"),
+                "last_check_out": last_co.strftime("%d/%m/%Y"),
+                "series_subtotal": document.series_subtotal,
+            }
 
         months_list = labels.get("months")
         if not isinstance(months_list, list) or len(months_list) < 13:
@@ -308,35 +461,10 @@ class DocumentContextBuilder:
         eff_party = document.effective_party_composition
         eff_supp_stay = document.effective_supplement_stay
 
-        supplements_ctx = []
-        included_label = str(labels.get("included_label") or ("Incluso" if is_it else "Included"))
-        for supp in document.supplements:
-            calc_price = round_currency(supp.calculate_total(eff_supp_stay, eff_party))
-            is_complimentary = bool(calc_price <= 0.0)
-            detail_str = _format_supplement_pricing_detail(
-                supp=supp,
-                stay=eff_supp_stay,
-                party=eff_party,
-                labels=labels,
-                is_it=is_it,
-                is_complimentary=is_complimentary,
-            )
-            eff_qty = supp.calculate_effective_pms_quantity(eff_supp_stay, eff_party)
-            supplements_ctx.append(
-                {
-                    "snapshot_supplement_name": supp.snapshot_supplement_name,
-                    "snapshot_supplement_description": supp.snapshot_supplement_description,
-                    "quantity": supp.quantity,
-                    "unit_price": round_currency(supp.default_price),
-                    "pricing_logic": supp.pricing_logic.value,
-                    "effective_quantity": eff_qty,
-                    "calculated_price": calc_price,
-                    "is_complimentary": is_complimentary,
-                    "pricing_detail_str": detail_str,
-                    "detail_suffix": f" ({detail_str})" if detail_str else "",
-                    "price_display_str": included_label if is_complimentary else f"{calc_price:.2f} euro",
-                }
-            )
+        supplements_ctx = [
+            _build_supplement_ctx(supp, eff_supp_stay, eff_party)
+            for supp in document.supplements
+        ]
 
         exp_date = document.validity.expiration_date if document.validity else None
         exp_time = document.validity.expiration_time if document.validity else None
@@ -391,7 +519,9 @@ class DocumentContextBuilder:
             None,
         )
 
-        if document.is_group:
+        if is_group_series:
+            title_key = "quote_group_series" if is_quote else "confirmation_group_series"
+        elif document.is_group:
             title_key = "quote_group" if is_quote else "confirmation_group"
         else:
             title_key = "quote" if is_quote else "confirmation"
@@ -468,6 +598,12 @@ class DocumentContextBuilder:
             "is_quote": is_quote,
             "is_confirmation": is_conf,
             "is_group": bool(document.is_group),
+            "is_group_series": is_group_series,
+            "series_summary": series_summary,
+            "series_groups": series_groups_ctx,
+            "series_subtotal": document.series_subtotal,
+            "unique_room_catalog": unique_room_catalog,
+            "unique_board_catalog": unique_board_catalog,
             "is_multi_option": is_multi_option,
             "multi_option_discount_note": multi_option_discount_note,
             "has_multiple_date_ranges": has_multiple_date_ranges,
@@ -538,8 +674,9 @@ class DocumentContextBuilder:
             "amount_due": document.balance_due if is_conf else 0.0,
             "snapshot_rate_plan_name": document.rate_plan.name if document.rate_plan else "",
             "snapshot_rate_plan_conditions": document.rate_plan.conditions if document.rate_plan else "",
-            "has_per_room_rate_plans": bool(document.rooms) and all(
-                bool((r.snapshot_rate_plan_name or "").strip()) for r in document.rooms
+            "has_per_room_rate_plans": (
+                bool(document.all_rooms)
+                and all(bool((r.snapshot_rate_plan_name or "").strip()) for r in document.all_rooms)
             ),
             "snapshot_payment_instructions": document.payment_terms.instructions,
             "snapshot_ending_text": (

@@ -65,6 +65,38 @@ class GeneratorPersistenceMixin:
         self._update_validity_constraints()
         self.update_preview()
 
+    def _on_series_changed(self, *_args) -> None:
+        """Gestisce le modifiche provenienti dal pannello Serie di Gruppi (`_on_series_changed`).
+
+        Args:
+            *_args: Argomenti opzionali del segnale Qt.
+        """
+        if hasattr(self, "group_series_panel"):
+            min_cin, max_cout = self.group_series_panel.get_date_bounds()
+            prev_ci = self._fallback_cin.blockSignals(True)
+            prev_co = self._fallback_cout.blockSignals(True)
+            try:
+                self._fallback_cin.setDate(min_cin)
+                self._fallback_cout.setDate(max_cout)
+            finally:
+                self._fallback_cin.blockSignals(prev_ci)
+                self._fallback_cout.blockSignals(prev_co)
+        self.mark_dirty()
+        self._update_validity_constraints()
+        if hasattr(self, "_update_pms_button_visibility"):
+            self._update_pms_button_visibility()
+        self.update_preview()
+
+    def _update_series_mode_visibility(self) -> None:
+        """Sincronizza la visibilità dei controlli tra modalità standard e modalità Serie di Gruppi (`_update_series_mode_visibility`)."""
+        is_series = bool(getattr(self.current_mode, "is_group_series", False))
+        if hasattr(self, "room_group"):
+            self.room_group.setVisible(not is_series)
+        if hasattr(self, "series_group_box"):
+            self.series_group_box.setVisible(is_series)
+        if hasattr(self, "export_excel_btn"):
+            self.export_excel_btn.setVisible(is_series)
+
     def add_room_row(self, *, session=None, catalog_snapshot=None) -> None:
         """Esegue l'operazione di aggiunta camera riga (`add_room_row`) di `GeneratorPersistenceMixin`.
 
@@ -95,6 +127,7 @@ class GeneratorPersistenceMixin:
         else:
             row_comp.populate_catalog(session)
 
+        row_comp.set_inherited_rate_plan_label(self._get_selected_document_rate_plan_label())
         row_comp.connect_signals(self._on_room_changed)
         self._update_room_titles()
         self._on_room_changed()
@@ -161,7 +194,7 @@ class GeneratorPersistenceMixin:
         self._fallback_cin.dateChanged.connect(self.on_check_in_changed)
         self._fallback_cout.dateChanged.connect(self.on_user_field_changed)
         self.guest_notes_edit.textChanged.connect(self.on_user_text_changed)
-        self.rate_plan_combo.currentIndexChanged.connect(self.on_user_field_changed)
+        self.rate_plan_combo.currentIndexChanged.connect(self._on_document_rate_plan_changed)
         self.payment_combo.currentIndexChanged.connect(self.on_payment_method_changed)
         self.payment_text_edit.textChanged.connect(self.on_user_text_changed)
         self.caparra_spin.valueChanged.connect(self.on_user_field_changed)
@@ -231,6 +264,9 @@ class GeneratorPersistenceMixin:
             if days_before is None:
                 days_before = 0
             self._cached_validity_days_before_checkin = int(days_before)
+        if getattr(self.current_mode, "is_group_series", False) and hasattr(self, "group_series_panel"):
+            min_cin, _ = self.group_series_panel.get_date_bounds()
+            return min_cin.addDays(-days_before)
         if self.room_inputs:
             min_cin = min(r.check_in_date for r in self.room_inputs)
             return min_cin.addDays(-days_before)
@@ -375,7 +411,9 @@ class GeneratorPersistenceMixin:
             else DocumentKind.CONFIRMATION
         )
         counterpart_mode = WorkflowModeFactory.from_selection(
-            counterpart_kind, mode.is_group
+            counterpart_kind,
+            is_group=mode.is_group,
+            is_group_series=getattr(mode, "is_group_series", False),
         )
         sec_ids = [sc.sec_id for sc in self.sec_items if getattr(sc, "sec_id", None) is not None]
         if not sec_ids:
@@ -414,11 +452,43 @@ class GeneratorPersistenceMixin:
             preserve_custom=self.loaded_document_id is not None
         )
 
-    def update_rate_plan_default(self) -> None:
-        # Rate plan remains blank by default on new quotes until chosen or retrieved from web
-        """Aggiorna e sincronizza tariffa piano tariffario predefinito (`update_rate_plan_default`) di `GeneratorPersistenceMixin`.
+    def _get_selected_document_rate_plan_label(self) -> str | None:
+        """Restituisce il nome del piano tariffario attualmente selezionato sul documento (`_get_selected_document_rate_plan_label`).
+
+        Returns:
+            str | None: Etichetta del piano tariffario globale se selezionato, altrimenti `None`.
         """
-        if self.loaded_document_id is None:
+        if not hasattr(self, "rate_plan_combo"):
+            return None
+        if self.rate_plan_combo.currentData() is not None:
+            txt = self.rate_plan_combo.currentText().strip()
+            return txt or None
+        return None
+
+    def _sync_room_inherited_rate_plan_labels(self) -> None:
+        """Aggiorna su tutte le righe camera il testo dell'opzione '-- Come da Documento --' (`_sync_room_inherited_rate_plan_labels`).
+        """
+        doc_rp_label = self._get_selected_document_rate_plan_label()
+        for r_inp in getattr(self, "room_inputs", ()):
+            if hasattr(r_inp, "set_inherited_rate_plan_label"):
+                r_inp.set_inherited_rate_plan_label(doc_rp_label)
+        series_panel = getattr(self, "group_series_panel", None)
+        if series_panel is not None and hasattr(series_panel, "set_inherited_rate_plan_label"):
+            series_panel.set_inherited_rate_plan_label(doc_rp_label)
+
+    def _on_document_rate_plan_changed(self) -> None:
+        """Gestisce il cambio del piano tariffario predefinito del documento (`_on_document_rate_plan_changed`).
+        """
+        self._sync_room_inherited_rate_plan_labels()
+        self.on_user_field_changed()
+
+    def update_rate_plan_default(self, *, force: bool = False) -> None:
+        """Applica al documento il piano tariffario predefinito configurato nelle Impostazioni (`update_rate_plan_default`).
+
+        Args:
+            force (bool): Se `True`, applica il default anche se un documento è già caricato.
+        """
+        if self.loaded_document_id is not None and not force:
             return
         mode = self.current_mode
         settings = CatalogHttpCache.get_system_settings()
@@ -431,6 +501,7 @@ class GeneratorPersistenceMixin:
                     self.rate_plan_combo.setCurrentIndex(idx)
                 finally:
                     self.rate_plan_combo.blockSignals(prev_block)
+        self._sync_room_inherited_rate_plan_labels()
 
     def update_payment_method_default(self) -> None:
         """Aggiorna e sincronizza pagamento metodo predefinito (`update_payment_method_default`) di `GeneratorPersistenceMixin`.
@@ -471,12 +542,28 @@ class GeneratorPersistenceMixin:
                 self.payment_link_group.setVisible(False)
 
         self._update_multi_option_visibility()
+        self._update_series_mode_visibility()
         self._update_payment_link_visibility()
         if hasattr(self, "_update_pms_button_visibility"):
             self._update_pms_button_visibility()
         self._update_room_titles()
         for r_inp in self.room_inputs:
             r_inp.apply_workflow_mode(mode)
+        if hasattr(self, "group_series_panel"):
+            self.group_series_panel.apply_workflow_mode(mode)
+            if getattr(mode, "is_group_series", False) and self.group_series_panel.get_group_count() == 0:
+                seed_rooms = [
+                    self.group_series_panel._room_component_to_draft(r)
+                    for r in self.room_inputs
+                    if r.room_combo.currentData() is not None
+                ]
+                self.group_series_panel.seed_default_group(
+                    self.check_in.date(),
+                    self.check_out.date(),
+                    seed_rooms=seed_rooms or None,
+                )
+            self._sync_room_inherited_rate_plan_labels()
+            self._update_validity_constraints()
 
         if self.loaded_document_id is None:
             self.update_rate_plan_default()
@@ -497,6 +584,29 @@ class GeneratorPersistenceMixin:
         Raises:
             _ConversionCancelledError: Se si verifica una condizione di errore gestita da `_ConversionCancelledError`.
         """
+        if (
+            mode.kind == DocumentKind.CONFIRMATION
+            and getattr(mode, "is_group_series", False)
+            and hasattr(self, "group_series_panel")
+            and self.group_series_panel.get_group_count() > 1
+        ):
+            from features.quotes.ui.group_series_conversion_dialog import GroupSeriesConversionDialog
+
+            dlg = GroupSeriesConversionDialog(
+                self.group_series_panel.get_groups_summary(),
+                parent=self,
+            )
+            if dlg.exec() != GroupSeriesConversionDialog.DialogCode.Accepted:
+                prev_b = self.doc_type_combo.blockSignals(True)
+                try:
+                    self.doc_type_combo.setCurrentIndex(0)
+                finally:
+                    self.doc_type_combo.blockSignals(prev_b)
+                self._update_action_state()
+                raise _ConversionCancelledError()
+            self.group_series_panel.keep_only_group_indices(dlg.selected_indices)
+            return True
+
         if not (
             mode.kind == DocumentKind.CONFIRMATION
             and self.multi_option_check.isChecked()
@@ -607,7 +717,10 @@ class GeneratorPersistenceMixin:
             return
 
         self._update_multi_option_visibility()
+        self._update_series_mode_visibility()
         self._update_payment_link_visibility()
+        if hasattr(self, "group_series_panel"):
+            self.group_series_panel.apply_workflow_mode(mode)
         if hasattr(self, "_update_pms_button_visibility"):
             self._update_pms_button_visibility()
         self._update_room_titles()
@@ -751,7 +864,10 @@ class GeneratorPersistenceMixin:
         )
         for rp in bundle["rate_plans"]:
             self.rate_plan_combo.addItem(rp.get_localized("name", ui_lang), rp.id)
-        self.rate_plan_combo.setCurrentIndex(-1)
+        target_rp_id = mode.get_default_rate_plan_id(bundle["settings"])
+        rp_idx = self.rate_plan_combo.findData(target_rp_id) if target_rp_id else -1
+        self.rate_plan_combo.setCurrentIndex(rp_idx if rp_idx >= 0 else -1)
+        self._sync_room_inherited_rate_plan_labels()
 
         self.payment_combo.clear()
         for pm in bundle["payment_methods"]:
@@ -1011,17 +1127,22 @@ class GeneratorPersistenceMixin:
             ui_lang (str): Parametro relativo a interfaccia utente (UI) lingua (`ui_lang`).
         """
         prev_rp = self.rate_plan_combo.currentData()
+        settings = CatalogHttpCache.get_system_settings()
         self.rate_plan_combo.clear()
         self.rate_plan_combo.setPlaceholderText(self.tr("-- Seleziona Piano Tariffario --"))
         for rp_id, rp_label in catalog_snapshot.rate_plans:
             self.rate_plan_combo.addItem(rp_label, rp_id)
         rp_idx = self.rate_plan_combo.findData(prev_rp) if prev_rp is not None else -1
+        if rp_idx < 0 and prev_rp is None and self.loaded_document_id is None:
+            default_rp_id = mode.get_default_rate_plan_id(settings)
+            if default_rp_id:
+                rp_idx = self.rate_plan_combo.findData(default_rp_id)
         self.rate_plan_combo.setCurrentIndex(rp_idx if rp_idx >= 0 else -1)
+        self._sync_room_inherited_rate_plan_labels()
 
         prev_pm = self.payment_combo.currentData()
         self.payment_combo.clear()
         payment_methods = CatalogHttpCache.get_items("payment_methods")
-        settings = CatalogHttpCache.get_system_settings()
         for pm in payment_methods:
             self.payment_combo.addItem(pm.get_localized("name", ui_lang), pm.id)
         default_pm_id = mode.get_default_payment_method_id(settings)
@@ -1155,6 +1276,8 @@ class GeneratorPersistenceMixin:
             self._reload_rate_plans_and_payments(None, catalog_snapshot, mode, ui_lang)
             for r_inp in self.room_inputs:
                 r_inp.refresh_catalog(None, settings, catalog_snapshot=catalog_snapshot)
+            if hasattr(self, "group_series_panel"):
+                self.group_series_panel.refresh_catalog(catalog_snapshot=catalog_snapshot)
             for m_inp in self.meeting_inputs:
                 m_inp.refresh_catalog(None, preserve_custom=True, catalog_snapshot=catalog_snapshot)
             self._reload_supplements_list(None, settings)
@@ -1303,20 +1426,37 @@ class GeneratorPersistenceMixin:
             req: Richiesta associata al documento (ORM o shim).
             raw_doc_dict: Payload JSON grezzo opzionale dal Server per l'estrazione snapshot.
         """
-        catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code()) if (doc.rooms or doc.meetings) else None
+        is_series_doc = bool(getattr(doc, "is_group_series", False))
+        catalog_snapshot = (
+            CatalogSnapshot.load_remote(get_ui_lang_code())
+            if (doc.rooms or doc.meetings or is_series_doc)
+            else None
+        )
 
         self._clear_dynamic_rows(self.rooms_container_layout, self.room_inputs)
-        for dr in doc.rooms:
-            self.add_room_row(session=session, catalog_snapshot=catalog_snapshot)
-            self.room_inputs[-1].load_from_model(
-                dr=dr,
-                doc_lang=doc.language,
-                req=req,
-                session=session,
-                default_cin=self._fallback_cin.date(),
-                default_cout=self._fallback_cout.date(),
+        if is_series_doc and hasattr(self, "group_series_panel"):
+            self.group_series_panel.load_from_groups(
+                getattr(doc, "group_series", None) or [],
+                doc.language,
                 catalog_snapshot=catalog_snapshot,
             )
+        else:
+            if hasattr(self, "group_series_panel"):
+                self.group_series_panel.clear_series(
+                    self._fallback_cin.date(),
+                    self._fallback_cout.date(),
+                )
+            for dr in doc.rooms:
+                self.add_room_row(session=session, catalog_snapshot=catalog_snapshot)
+                self.room_inputs[-1].load_from_model(
+                    dr=dr,
+                    doc_lang=doc.language,
+                    req=req,
+                    session=session,
+                    default_cin=self._fallback_cin.date(),
+                    default_cout=self._fallback_cout.date(),
+                    catalog_snapshot=catalog_snapshot,
+                )
 
         self._clear_dynamic_rows(self.meetings_container_layout, self.meeting_inputs)
         for dm in doc.meetings:
@@ -1389,7 +1529,10 @@ class GeneratorPersistenceMixin:
 
         self.loaded_rate_plan_snapshot = snapshots.rate_plan_snapshot
         rp_idx = self.rate_plan_combo.findData(doc.rate_plan_id) if doc.rate_plan_id else -1
+        if rp_idx < 0 and snapshots.rate_plan_snapshot and snapshots.rate_plan_snapshot.get("name"):
+            rp_idx = self.rate_plan_combo.findText(str(snapshots.rate_plan_snapshot["name"]))
         self.rate_plan_combo.setCurrentIndex(rp_idx if rp_idx >= 0 else -1)
+        self._sync_room_inherited_rate_plan_labels()
         if doc.payment_method_id:
             pm_idx = self.payment_combo.findData(doc.payment_method_id)
             if pm_idx >= 0:
@@ -1492,9 +1635,13 @@ class GeneratorPersistenceMixin:
 
             is_conf = doc.document_type == "C"
             self.doc_type_combo.setCurrentIndex(1 if is_conf else 0)
-            self.target_type_combo.setCurrentIndex(1 if doc.is_group else 0)
+            target_idx = 2 if getattr(doc, "is_group_series", False) else (1 if doc.is_group else 0)
+            self.target_type_combo.setCurrentIndex(target_idx)
             self.multi_option_check.setChecked(bool(getattr(doc, "is_multi_option", False)))
             self._update_multi_option_visibility()
+            self._update_series_mode_visibility()
+            if hasattr(self, "group_series_panel"):
+                self.group_series_panel.apply_workflow_mode(self.current_mode)
             self._restore_loaded_preview_and_payment_link(doc, is_conf)
 
             lang_idx = self.lang_combo.findText(doc.language)
@@ -1505,6 +1652,7 @@ class GeneratorPersistenceMixin:
                 self.lang_combo.setCurrentIndex(lang_idx)
 
             self._populate_loaded_items_and_terms(session, doc, req, raw_doc_dict=raw_doc_dict)
+            self._update_validity_constraints()
         finally:
             self.reconnect_signals()
             self.is_loading = False
@@ -1593,7 +1741,10 @@ class GeneratorPersistenceMixin:
             sec_comp.checkbox.setChecked(mode.is_section_default_enabled(sec) if sec else False)
 
         self.rate_plan_combo.setPlaceholderText(self.tr("-- Seleziona Piano Tariffario --"))
-        self.rate_plan_combo.setCurrentIndex(-1)
+        target_rp_id = mode.get_default_rate_plan_id(settings)
+        rp_idx = self.rate_plan_combo.findData(target_rp_id) if target_rp_id else -1
+        self.rate_plan_combo.setCurrentIndex(rp_idx if rp_idx >= 0 else -1)
+        self._sync_room_inherited_rate_plan_labels()
 
         target_pm_id = mode.get_default_payment_method_id(settings)
         pm_idx = self.payment_combo.findData(target_pm_id) if target_pm_id else -1
@@ -1655,6 +1806,11 @@ class GeneratorPersistenceMixin:
 
             self._clear_dynamic_rows(self.rooms_container_layout, self.room_inputs)
             self.add_room_row()
+            if hasattr(self, "group_series_panel"):
+                self.group_series_panel.clear_series(
+                    self._fallback_cin.date(),
+                    self._fallback_cout.date(),
+                )
             self._clear_dynamic_rows(self.meetings_container_layout, self.meeting_inputs)
             for custom_comp in [c for c in self.supp_inputs if getattr(c, "is_custom_row", False)]:
                 self.supp_layout.removeWidget(custom_comp.widget)
@@ -1673,6 +1829,7 @@ class GeneratorPersistenceMixin:
             self.disc_amount.setValue(0.0)
             self.disc_reason.clear()
             self._update_multi_option_visibility()
+            self._update_series_mode_visibility()
             self._update_payment_link_visibility()
             self._update_room_titles()
             self.update_validity_default()
@@ -1734,6 +1891,8 @@ class GeneratorPersistenceMixin:
 
         for m_inp in self.meeting_inputs:
             m_inp.disconnect_signals()
+        if hasattr(self, "group_series_panel"):
+            self.group_series_panel.disconnect_signals()
 
     def reconnect_signals(self) -> None:
         """Esegue l'operazione di riconnessione segnali Qt (`reconnect_signals`) di `GeneratorPersistenceMixin`.
@@ -1747,3 +1906,5 @@ class GeneratorPersistenceMixin:
             r_inp.connect_signals(self._on_room_changed)
         for m_inp in self.meeting_inputs:
             m_inp.connect_signals(self.on_user_field_changed)
+        if hasattr(self, "group_series_panel"):
+            self.group_series_panel.connect_signals(self._on_series_changed)

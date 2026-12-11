@@ -10,6 +10,7 @@ from features.quotes.domain.enums import DiscountType, DocumentKind, PricingLogi
 from features.quotes.domain.interfaces import ConfigurationRepository
 from features.quotes.domain.line_items import (
     AbstractSupplement,
+    GroupSeriesItem,
     MeetingRoomLineItem,
     RoomLineItem,
     SectionLineItem,
@@ -113,6 +114,171 @@ def _parse_iso_time(raw: Any) -> Optional[time]:
     return None
 
 
+def _parse_iso_datetime(raw: Any) -> Optional[datetime]:
+    """Converte stringa ISO timestamp in `datetime` (`_parse_iso_datetime`).
+
+    Args:
+        raw (Any): Timestamp testuale ISO o oggetto `datetime`.
+
+    Returns:
+        Optional[datetime]: Istanza `datetime` oppure `None`.
+    """
+    if isinstance(raw, datetime):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+def _serialize_room_payload(r: RoomLineItem) -> dict[str, Any]:
+    """Serializza una `RoomLineItem` in payload JSON per il Server (`_serialize_room_payload`).
+
+    Args:
+        r (RoomLineItem): Riga camera di dominio.
+
+    Returns:
+        dict[str, Any]: Dizionario JSON serializzabile.
+    """
+    return {
+        "room_type_id": r.room_type_id,
+        "board_basis_id": r.board_basis_id,
+        "quantity": int(r.quantity),
+        "unit_price": 0.0 if getattr(r, "is_complimentary", False) else float(r.unit_price),
+        "rate_type": r.rate_type.value,
+        "snapshot_room_name": r.snapshot_room_name,
+        "snapshot_room_description": r.snapshot_room_description,
+        "snapshot_board_name": r.snapshot_board_name,
+        "snapshot_board_description": r.snapshot_board_description,
+        "occupancy": {
+            "adults": r.occupancy.adults,
+            "children": r.occupancy.children,
+            "infants": r.occupancy.infants,
+        },
+        "custom_stay": (
+            {
+                "check_in": r.custom_stay.check_in.isoformat(),
+                "check_out": r.custom_stay.check_out.isoformat(),
+            }
+            if r.custom_stay is not None
+            else None
+        ),
+        "rate_plan_id": r.rate_plan_id,
+        "snapshot_rate_plan_name": r.snapshot_rate_plan_name,
+        "snapshot_rate_plan_conditions": r.snapshot_rate_plan_conditions,
+        "stay_note": r.stay_note,
+        "cleaning_note": r.cleaning_note,
+        "meal_note": r.meal_note,
+        "is_complimentary": bool(getattr(r, "is_complimentary", False)),
+    }
+
+
+def _serialize_supplement_payload(s: Any) -> dict[str, Any]:
+    """Serializza una `SupplementLineItem` in payload JSON per il Server (`_serialize_supplement_payload`).
+
+    Args:
+        s (Any): Riga supplemento di dominio.
+
+    Returns:
+        dict[str, Any]: Dizionario JSON serializzabile.
+    """
+    return {
+        "supplement_id": s.supplement_id,
+        "quantity": int(s.quantity),
+        "default_price": float(s.default_price),
+        "pricing_logic": s.pricing_logic.value,
+        "snapshot_supplement_name": s.snapshot_supplement_name,
+        "snapshot_supplement_description": s.snapshot_supplement_description,
+        "pms_product_id": s.pms_product_id,
+        "pms_charge_category_id": s.pms_charge_category_id,
+        "pms_charge_category_name": s.pms_charge_category_name,
+        "pms_vat_id": s.pms_vat_id,
+        "pms_vat_rate": s.pms_vat_rate,
+        "pms_description": s.pms_description,
+        "send_to_pms": bool(s.send_to_pms),
+        "target_room_index": s.target_room_index,
+    }
+
+
+def _deserialize_room_payload(rr: dict[str, Any]) -> RoomLineItem:
+    """Deserializza una riga camera JSON in `RoomLineItem` (`_deserialize_room_payload`).
+
+    Args:
+        rr (dict[str, Any]): Payload JSON della camera.
+
+    Returns:
+        RoomLineItem: Entità di dominio ricostruita.
+    """
+    occ = rr.get("occupancy") or {}
+    cs_raw = rr.get("custom_stay")
+    cs_period = None
+    if isinstance(cs_raw, dict):
+        r_ci = _parse_iso_date(cs_raw.get("check_in"))
+        r_co = _parse_iso_date(cs_raw.get("check_out"))
+        if r_ci and r_co and r_co > r_ci:
+            cs_period = StayPeriod(r_ci, r_co)
+    is_comp = bool(rr.get("is_complimentary", False))
+    return RoomLineItem(
+        room_type_id=rr.get("room_type_id"),
+        board_basis_id=rr.get("board_basis_id"),
+        quantity=max(1, int(rr.get("quantity") or 1)),
+        unit_price=0.0 if is_comp else max(0.0, float(rr.get("unit_price") or 0.0)),
+        rate_type=RateType(str(rr.get("rate_type") or "PER_STAY")),
+        snapshot_room_name=str(rr.get("snapshot_room_name") or ""),
+        snapshot_room_description=str(rr.get("snapshot_room_description") or ""),
+        snapshot_board_name=str(rr.get("snapshot_board_name") or ""),
+        snapshot_board_description=str(rr.get("snapshot_board_description") or ""),
+        occupancy=PartyComposition(
+            adults=int(occ.get("adults", 2)),
+            children=int(occ.get("children", 0)),
+            infants=int(occ.get("infants", 0)),
+        ),
+        custom_stay=cs_period,
+        rate_plan_id=rr.get("rate_plan_id"),
+        snapshot_rate_plan_name=str(rr.get("snapshot_rate_plan_name") or ""),
+        snapshot_rate_plan_conditions=str(rr.get("snapshot_rate_plan_conditions") or ""),
+        stay_note=str(rr.get("stay_note") or ""),
+        cleaning_note=str(rr.get("cleaning_note") or ""),
+        meal_note=str(rr.get("meal_note") or ""),
+        is_complimentary=is_comp,
+    )
+
+
+def _deserialize_supplement_payload(sr: dict[str, Any]):
+    """Deserializza una riga supplemento JSON in `SupplementLineItem` (`_deserialize_supplement_payload`).
+
+    Args:
+        sr (dict[str, Any]): Payload JSON del supplemento.
+
+    Returns:
+        SupplementLineItem: Entità di dominio ricostruita.
+    """
+    return AbstractSupplement.create(
+        supplement_id=sr.get("supplement_id"),
+        quantity=max(1, int(sr.get("quantity") or 1)),
+        default_price=max(0.0, float(sr.get("default_price") or 0.0)),
+        pricing_logic=PricingLogic(str(sr.get("pricing_logic") or "PER_STAY")),
+        snapshot_supplement_name=str(sr.get("snapshot_supplement_name") or ""),
+        snapshot_supplement_description=str(sr.get("snapshot_supplement_description") or ""),
+        pms_product_id=(str(sr["pms_product_id"]).strip() if sr.get("pms_product_id") else None),
+        pms_charge_category_id=(
+            str(sr["pms_charge_category_id"]).strip() if sr.get("pms_charge_category_id") else None
+        ),
+        pms_charge_category_name=str(sr.get("pms_charge_category_name") or "").strip(),
+        pms_vat_id=(str(sr["pms_vat_id"]).strip() if sr.get("pms_vat_id") else None),
+        pms_vat_rate=(float(sr["pms_vat_rate"]) if sr.get("pms_vat_rate") is not None else None),
+        pms_description=str(sr.get("pms_description") or "").strip(),
+        send_to_pms=bool(sr.get("send_to_pms", False)),
+        target_room_index=(
+            int(sr["target_room_index"])
+            if sr.get("target_room_index") is not None
+            else None
+        ),
+    )
+
+
 def document_to_api_payload(doc: Document) -> dict[str, Any]:
     """Serializza un `Document` di dominio nel payload JSON atteso da Server `/api/v1/quotes` (`document_to_api_payload`).
 
@@ -172,6 +338,7 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
             else None
         ),
         "is_group": bool(doc.is_group),
+        "is_group_series": bool(getattr(doc, "is_group_series", False)),
         "is_multi_option": bool(doc.is_multi_option),
         "source_quote_hash": doc.source_quote_hash,
         "caparra_amount": float(doc.caparra_amount or 0.0),
@@ -181,39 +348,32 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
         "payment_link_reference": doc.payment_link_reference,
         "dispatch_channel": doc.dispatch_channel,
         "custom_preview_html": doc.custom_preview_html,
-        "rooms": [
+        "group_series": [
             {
-                "room_type_id": r.room_type_id,
-                "board_basis_id": r.board_basis_id,
-                "quantity": int(r.quantity),
-                "unit_price": float(r.unit_price),
-                "rate_type": r.rate_type.value,
-                "snapshot_room_name": r.snapshot_room_name,
-                "snapshot_room_description": r.snapshot_room_description,
-                "snapshot_board_name": r.snapshot_board_name,
-                "snapshot_board_description": r.snapshot_board_description,
-                "occupancy": {
-                    "adults": r.occupancy.adults,
-                    "children": r.occupancy.children,
-                    "infants": r.occupancy.infants,
+                "group_id": grp.group_id,
+                "display_order": int(grp.display_order),
+                "label": grp.label,
+                "stay_period": {
+                    "check_in": grp.stay_period.check_in.isoformat(),
+                    "check_out": grp.stay_period.check_out.isoformat(),
+                    "nights": grp.stay_period.nights,
                 },
-                "custom_stay": (
-                    {
-                        "check_in": r.custom_stay.check_in.isoformat(),
-                        "check_out": r.custom_stay.check_out.isoformat(),
-                    }
-                    if r.custom_stay is not None
-                    else None
-                ),
-                "rate_plan_id": r.rate_plan_id,
-                "snapshot_rate_plan_name": r.snapshot_rate_plan_name,
-                "snapshot_rate_plan_conditions": r.snapshot_rate_plan_conditions,
-                "stay_note": r.stay_note,
-                "cleaning_note": r.cleaning_note,
-                "meal_note": r.meal_note,
+                "rooms": [_serialize_room_payload(r) for r in grp.rooms],
+                "supplements": [_serialize_supplement_payload(s) for s in grp.supplements],
+                "discount": {
+                    "kind": grp.discount.kind.value,
+                    "amount": float(grp.discount.amount or 0.0),
+                    "reason": grp.discount.reason or "",
+                },
+                "notes": grp.notes or "",
+                "group_total": float(grp.group_total),
+                "pms_reservation_code": grp.pms_reservation_code,
+                "pms_inserted_at": grp.pms_inserted_at.isoformat() if grp.pms_inserted_at else None,
+                "pms_insertion_notes": grp.pms_insertion_notes,
             }
-            for r in doc.rooms
+            for grp in (getattr(doc, "group_series", None) or [])
         ],
+        "rooms": [_serialize_room_payload(r) for r in doc.rooms],
         "meetings": [
             {
                 "meeting_room_id": m.meeting_room_id,
@@ -236,25 +396,7 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
             }
             for m in doc.meetings
         ],
-        "supplements": [
-            {
-                "supplement_id": s.supplement_id,
-                "quantity": int(s.quantity),
-                "default_price": float(s.default_price),
-                "pricing_logic": s.pricing_logic.value,
-                "snapshot_supplement_name": s.snapshot_supplement_name,
-                "snapshot_supplement_description": s.snapshot_supplement_description,
-                "pms_product_id": s.pms_product_id,
-                "pms_charge_category_id": s.pms_charge_category_id,
-                "pms_charge_category_name": s.pms_charge_category_name,
-                "pms_vat_id": s.pms_vat_id,
-                "pms_vat_rate": s.pms_vat_rate,
-                "pms_description": s.pms_description,
-                "send_to_pms": bool(s.send_to_pms),
-                "target_room_index": s.target_room_index,
-            }
-            for s in doc.supplements
-        ],
+        "supplements": [_serialize_supplement_payload(s) for s in doc.supplements],
         "sections": [
             {
                 "section_id": sec.section_id,
@@ -298,39 +440,37 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             expiration_time=_parse_iso_time(val_raw.get("expiration_time")),
         )
 
-    rooms: list[RoomLineItem] = []
-    for rr in payload.get("rooms") or []:
-        occ = rr.get("occupancy") or {}
-        cs_raw = rr.get("custom_stay")
-        cs_period = None
-        if isinstance(cs_raw, dict):
-            r_ci = _parse_iso_date(cs_raw.get("check_in"))
-            r_co = _parse_iso_date(cs_raw.get("check_out"))
-            if r_ci and r_co and r_co > r_ci:
-                cs_period = StayPeriod(r_ci, r_co)
-        rooms.append(
-            RoomLineItem(
-                room_type_id=rr.get("room_type_id"),
-                board_basis_id=rr.get("board_basis_id"),
-                quantity=max(1, int(rr.get("quantity") or 1)),
-                unit_price=max(0.0, float(rr.get("unit_price") or 0.0)),
-                rate_type=RateType(str(rr.get("rate_type") or "PER_STAY")),
-                snapshot_room_name=str(rr.get("snapshot_room_name") or ""),
-                snapshot_room_description=str(rr.get("snapshot_room_description") or ""),
-                snapshot_board_name=str(rr.get("snapshot_board_name") or ""),
-                snapshot_board_description=str(rr.get("snapshot_board_description") or ""),
-                occupancy=PartyComposition(
-                    adults=int(occ.get("adults", 2)),
-                    children=int(occ.get("children", 0)),
-                    infants=int(occ.get("infants", 0)),
+    rooms: list[RoomLineItem] = [_deserialize_room_payload(rr) for rr in (payload.get("rooms") or [])]
+
+    group_series: list[GroupSeriesItem] = []
+    for idx_g, gr in enumerate(payload.get("group_series") or []):
+        g_stay_raw = gr.get("stay_period") or {}
+        g_ci = _parse_iso_date(g_stay_raw.get("check_in")) or ci
+        g_co = _parse_iso_date(g_stay_raw.get("check_out")) or date.fromordinal(g_ci.toordinal() + 1)
+        if g_co <= g_ci:
+            g_co = date.fromordinal(g_ci.toordinal() + 1)
+        g_disc_raw = gr.get("discount") or {}
+        group_series.append(
+            GroupSeriesItem(
+                group_id=gr.get("group_id"),
+                display_order=int(gr["display_order"]) if gr.get("display_order") is not None else idx_g,
+                label=str(gr.get("label") or f"Gruppo {idx_g + 1}").strip() or f"Gruppo {idx_g + 1}",
+                stay_period=StayPeriod(g_ci, g_co),
+                rooms=[_deserialize_room_payload(rr) for rr in (gr.get("rooms") or [])],
+                supplements=[_deserialize_supplement_payload(sr) for sr in (gr.get("supplements") or [])],
+                discount=Discount(
+                    kind=DiscountType(str(g_disc_raw.get("kind") or DiscountType.NONE.value)),
+                    amount=float(g_disc_raw.get("amount") or 0.0),
+                    reason=str(g_disc_raw.get("reason") or ""),
                 ),
-                custom_stay=cs_period,
-                rate_plan_id=rr.get("rate_plan_id"),
-                snapshot_rate_plan_name=str(rr.get("snapshot_rate_plan_name") or ""),
-                snapshot_rate_plan_conditions=str(rr.get("snapshot_rate_plan_conditions") or ""),
-                stay_note=str(rr.get("stay_note") or ""),
-                cleaning_note=str(rr.get("cleaning_note") or ""),
-                meal_note=str(rr.get("meal_note") or ""),
+                notes=str(gr.get("notes") or ""),
+                pms_reservation_code=(
+                    str(gr["pms_reservation_code"]).strip() if gr.get("pms_reservation_code") else None
+                ),
+                pms_inserted_at=_parse_iso_datetime(gr.get("pms_inserted_at")),
+                pms_insertion_notes=(
+                    str(gr["pms_insertion_notes"]).strip() if gr.get("pms_insertion_notes") else None
+                ),
             )
         )
 
@@ -359,31 +499,7 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
         for mr in payload.get("meetings") or []
     ]
 
-    supplements = [
-        AbstractSupplement.create(
-            supplement_id=sr.get("supplement_id"),
-            quantity=max(1, int(sr.get("quantity") or 1)),
-            default_price=max(0.0, float(sr.get("default_price") or 0.0)),
-            pricing_logic=PricingLogic(str(sr.get("pricing_logic") or "PER_STAY")),
-            snapshot_supplement_name=str(sr.get("snapshot_supplement_name") or ""),
-            snapshot_supplement_description=str(sr.get("snapshot_supplement_description") or ""),
-            pms_product_id=(str(sr["pms_product_id"]).strip() if sr.get("pms_product_id") else None),
-            pms_charge_category_id=(
-                str(sr["pms_charge_category_id"]).strip() if sr.get("pms_charge_category_id") else None
-            ),
-            pms_charge_category_name=str(sr.get("pms_charge_category_name") or "").strip(),
-            pms_vat_id=(str(sr["pms_vat_id"]).strip() if sr.get("pms_vat_id") else None),
-            pms_vat_rate=(float(sr["pms_vat_rate"]) if sr.get("pms_vat_rate") is not None else None),
-            pms_description=str(sr.get("pms_description") or "").strip(),
-            send_to_pms=bool(sr.get("send_to_pms", False)),
-            target_room_index=(
-                int(sr["target_room_index"])
-                if sr.get("target_room_index") is not None
-                else None
-            ),
-        )
-        for sr in payload.get("supplements") or []
-    ]
+    supplements = [_deserialize_supplement_payload(sr) for sr in (payload.get("supplements") or [])]
 
     sections = [
         SectionLineItem(
@@ -439,8 +555,10 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             text=str(end_raw.get("text") or ""),
         ),
         validity=validity,
-        is_group=bool(payload.get("is_group", False)),
+        is_group=bool(payload.get("is_group", False)) or bool(payload.get("is_group_series", False)),
+        is_group_series=bool(payload.get("is_group_series", False)),
         is_multi_option=bool(payload.get("is_multi_option", False)),
+        group_series=group_series,
         source_quote_hash=payload.get("source_quote_hash"),
         caparra_amount=max(0.0, float(payload.get("caparra_amount") or 0.0)),
         guest_notes=str(payload.get("guest_notes") or ""),
@@ -545,9 +663,122 @@ def build_thin_client_pms_reservation_request(
     )
 
 
+def build_thin_client_pms_reservation_request_for_series_group(
+    doc_payload: dict[str, Any],
+    group_index: int,
+    *,
+    settings: Optional[Any] = None,
+    payment_status_summary: Optional[str] = None,
+) -> tuple[Any, Document, Any]:
+    """Costruisce una `PmsReservationRequest` dedicata a un singolo gruppo di una Serie di Gruppi (`build_thin_client_pms_reservation_request_for_series_group`).
+
+    Mantiene la Modalità Assistita (`auto_confirm_deposit=False`) e valorizza `series_group_id`
+    e `group_name` (Tour Operator + etichetta gruppo) per tracciare l'esito PMS su ciascun gruppo.
+
+    Args:
+        doc_payload (dict[str, Any]): Payload JSON completo del documento Serie dal Server.
+        group_index (int): Indice 0-based del gruppo nella lista `group_series`.
+        settings (Optional[Any]): Eventuale `RemoteSystemSettingsDto` già caricato.
+        payment_status_summary (Optional[str]): Eventuale riepilogo stato incasso.
+
+    Returns:
+        tuple[Any, Document, Any]: Tupla `(pms_request, single_group_doc, group_item)`.
+
+    Raises:
+        PmsReservationValidationError: Se l'indice gruppo non è valido o mancano camere.
+    """
+    from dataclasses import replace as dataclass_replace
+    from core.exceptions import PmsReservationValidationError
+    from features.quotes.domain.pms import (
+        build_pms_reservation_request_from_domain,
+        extract_pms_numeric_code,
+    )
+    from services.contracts.payments import get_payment_gateway_display_name
+
+    saved_doc = api_payload_to_document(doc_payload)
+    if not saved_doc.is_group_series or not saved_doc.group_series:
+        raise PmsReservationValidationError("Il documento non contiene gruppi nella Serie.")
+    if group_index < 0 or group_index >= len(saved_doc.group_series):
+        raise PmsReservationValidationError(f"Indice gruppo non valido: {group_index}.")
+
+    grp = saved_doc.group_series[group_index]
+    if not grp.rooms:
+        raise PmsReservationValidationError(f"Il gruppo '{grp.label}' non contiene alcuna camera da inserire nel PMS.")
+
+    notes_parts = [p for p in (saved_doc.guest_notes.strip(), grp.notes.strip()) if p]
+    single_group_doc = Document(
+        id=saved_doc.id,
+        kind=saved_doc.kind,
+        hash_id=saved_doc.hash_id,
+        progressive_number=saved_doc.progressive_number,
+        status_id=saved_doc.status_id,
+        language=saved_doc.language,
+        guest_name=saved_doc.guest_name,
+        stay_period=grp.effective_stay,
+        party_composition=grp.effective_party_composition,
+        rooms=list(grp.rooms),
+        meetings=[],
+        supplements=list(grp.supplements),
+        sections=list(saved_doc.sections),
+        discount=grp.discount,
+        rate_plan=saved_doc.rate_plan,
+        payment_terms=saved_doc.payment_terms,
+        ending=saved_doc.ending,
+        validity=saved_doc.validity,
+        is_group=True,
+        is_group_series=False,
+        is_multi_option=False,
+        source_quote_hash=saved_doc.source_quote_hash,
+        caparra_amount=0.0,
+        guest_notes="\n".join(notes_parts),
+    )
+
+    sys_settings = settings if settings is not None else CatalogHttpCache.get_system_settings()
+    catalog_items_by_type: dict[str, dict[int, Any]] = {}
+    for cat_key in ("room_types", "board_bases", "rate_plans"):
+        items = CatalogHttpCache.get_items(cat_key)
+        catalog_items_by_type[cat_key] = {int(i.id): i for i in items if getattr(i, "id", None) is not None}
+
+    existing_pms_code: Optional[str] = None
+    if grp.pms_reservation_code:
+        existing_pms_code = extract_pms_numeric_code(grp.pms_reservation_code) or grp.pms_reservation_code.strip()
+    elif grp.pms_insertion_notes:
+        existing_pms_code = extract_pms_numeric_code(grp.pms_insertion_notes)
+
+    gw_provider = getattr(sys_settings, "payment_gateway_provider", None) or "teya"
+    gw_name = get_payment_gateway_display_name(gw_provider)
+
+    req = build_pms_reservation_request_from_domain(
+        single_group_doc,
+        catalog_items_by_type=catalog_items_by_type,
+        reservation_note_template=getattr(sys_settings, "pms_reservation_note_template", None) or "",
+        quote_note_template=getattr(sys_settings, "pms_quote_note_template", None) or "",
+        option_release_note_template=getattr(sys_settings, "pms_option_release_note_template", None) or "",
+        stay_note_template=getattr(sys_settings, "pms_stay_note_template", None) or "",
+        cleaning_note_template=getattr(sys_settings, "pms_cleaning_note_template", None) or "",
+        meal_note_template=getattr(sys_settings, "pms_meal_note_template", None) or "",
+        payment_gateway_name=gw_name,
+        verification_record=None,
+        payment_status_summary=payment_status_summary,
+        is_group=True,
+        existing_pms_code=existing_pms_code,
+        convert_existing_option=bool(existing_pms_code),
+    )
+    to_label = f"{saved_doc.guest_name.last_name or saved_doc.guest_name.full_name} - {grp.label}".strip(" -")
+    scoped_req = dataclass_replace(
+        req,
+        is_group=True,
+        group_name=to_label[:120],
+        series_group_id=grp.group_id,
+        auto_confirm_deposit=False,
+    )
+    return scoped_req, single_group_doc, grp
+
+
 __all__ = [
     "RemoteConfigurationRepository",
     "api_payload_to_document",
     "build_thin_client_pms_reservation_request",
+    "build_thin_client_pms_reservation_request_for_series_group",
     "document_to_api_payload",
 ]

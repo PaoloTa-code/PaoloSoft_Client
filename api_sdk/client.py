@@ -618,6 +618,34 @@ class _CoreSdkModule(_BaseSdkModule):
             },
         )
 
+    def patch_quote_series_group_pms(
+        self,
+        doc_id: int,
+        group_id: int,
+        *,
+        pms_reservation_code: Optional[str] = None,
+        pms_insertion_notes: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna sul Server lo stato PMS di un singolo gruppo di una Serie (`patch_quote_series_group_pms`).
+
+        Args:
+            doc_id (int): Chiave primaria del documento Serie di Gruppi.
+            group_id (int): Chiave primaria del gruppo (`document_groups.id`).
+            pms_reservation_code (Optional[str]): Codice prenotazione TeamSystem assegnato.
+            pms_insertion_notes (Optional[str]): Note di esito inserimento PMS.
+
+        Returns:
+            dict[str, Any]: Risposta JSON dal Server con metadati PMS aggiornati.
+        """
+        return self._http.request(
+            "PATCH",
+            f"/api/v1/quotes/{int(doc_id)}/groups/{int(group_id)}/pms",
+            json={
+                "pms_reservation_code": pms_reservation_code,
+                "pms_insertion_notes": pms_insertion_notes,
+            },
+        )
+
     def duplicate_quote(self, doc_id: int, *, target_kind: Optional[str] = None) -> dict[str, Any]:
         """Duplica un documento sul Server (`duplicate_quote`).
 

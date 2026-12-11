@@ -4,6 +4,7 @@ from features.quotes.ui.components.room_row import RoomRowComponent
 from features.quotes.ui.components.meeting_row import MeetingRowComponent
 from features.quotes.ui.components.supplement_row import SupplementRowComponent
 from features.quotes.ui.components.section_row import SectionRowComponent
+from features.quotes.ui.components.group_series_panel import GroupSeriesPanel
 
 __all__ = [
     "GeneratorRowComponent",
@@ -11,4 +12,5 @@ __all__ = [
     "MeetingRowComponent",
     "SupplementRowComponent",
     "SectionRowComponent",
+    "GroupSeriesPanel",
 ]

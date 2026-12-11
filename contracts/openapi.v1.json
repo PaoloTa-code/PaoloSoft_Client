@@ -1309,6 +1309,70 @@
         }
       }
     },
+    "/api/v1/quotes/{doc_id}/groups/{group_id}/pms": {
+      "patch": {
+        "tags": [
+          "Quotes"
+        ],
+        "summary": "Patch Series Group Pms",
+        "description": "Endpoint HTTP `PATCH /api/v1/quotes/{doc_id}/groups/{group_id}/pms` per registrare l'inserimento PMS di un singolo gruppo.\n\nArgs:\n    doc_id (int): Chiave primaria del documento Serie di Gruppi.\n    group_id (int): Chiave primaria del singolo gruppo (`document_groups.id`).\n    req (SeriesGroupPmsPatchSchema): Codice prenotazione TeamSystem e note di esito.\n\nReturns:\n    dict[str, Any]: Stato PMS aggiornato del gruppo.\n\nRaises:\n    HTTPException: Con 404 se documento o gruppo non trovato.",
+        "operationId": "patch_series_group_pms_api_v1_quotes__doc_id__groups__group_id__pms_patch",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesGroupPmsPatchSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Series Group Pms Api V1 Quotes  Doc Id  Groups  Group Id  Pms Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quotes/{doc_id}/duplicate": {
       "post": {
         "tags": [
@@ -6110,6 +6174,48 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RenderDocxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/render/quote-series-excel": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Render Quote Series Excel",
+        "description": "Endpoint HTTP `POST /render/quote-series-excel` per generare l'Excel (.xlsx) con formule SUM di una Serie di Gruppi.\n\nArgs:\n    req (RenderQuoteSeriesExcelRequest): Contesto documento Serie di Gruppi e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta binaria con file `.xlsx` (e base64 opzionale).",
+        "operationId": "render_quote_series_excel_api_v1_documents_render_quote_series_excel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenderQuoteSeriesExcelRequest"
               }
             }
           },
@@ -14968,6 +15074,17 @@
             "type": "array",
             "title": "Bill Charges"
           },
+          "series_group_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Group Id"
+          },
           "headless": {
             "anyOf": [
               {
@@ -16228,6 +16345,37 @@
         "title": "RenderPngRequest",
         "description": "Schema Pydantic `RenderPngRequest` per la validazione e serializzazione di rendering immagine PNG richiesta (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    html (str): Parametro relativo a HTML (`html`).\n    output_path (Optional[str]): Percorso di destinazione in cui salvare il file generato.\n    width (int): Parametro relativo a larghezza (`width`).\n    document_margin (int): Parametro relativo a documento margine (`document_margin`).\n    return_base64 (bool): Parametro relativo a restituzione base64 (`return_base64`)."
       },
+      "RenderQuoteSeriesExcelRequest": {
+        "properties": {
+          "context": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Context"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "context"
+        ],
+        "title": "RenderQuoteSeriesExcelRequest",
+        "description": "Schema Pydantic `RenderQuoteSeriesExcelRequest` per la generazione del file Excel (.xlsx) di una Serie di Gruppi.\n\nAttributes:\n    context (dict[str, Any]): Contesto documento prodotto da `DocumentContextBuilder`.\n    output_path (Optional[str]): Percorso opzionale di destinazione lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto `.xlsx` codificato in base64."
+      },
       "RenderWhatsappTextRequest": {
         "properties": {
           "context": {
@@ -16782,6 +16930,35 @@
         ],
         "title": "SendTemplateRequestSchema",
         "description": "Schema Pydantic `SendTemplateRequestSchema` per l'invio di un template WhatsApp approvato via Meta Cloud API (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    recipient (str): Numero destinatario.\n    template_name (str): Nome del template approvato Meta.\n    template_language (str): Lingua del template (default `'it'`).\n    parameters (list[str]): Parametri posizionali da sostituire nel corpo template.\n    fallback_text (str): Eventuale testo di fallback se il server usa `desktop_bridge`.\n    default_prefix (Optional[str]): Prefisso internazionale predefinito."
+      },
+      "SeriesGroupPmsPatchSchema": {
+        "properties": {
+          "pms_reservation_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pms Reservation Code"
+          },
+          "pms_insertion_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pms Insertion Notes"
+          }
+        },
+        "type": "object",
+        "title": "SeriesGroupPmsPatchSchema",
+        "description": "Schema Pydantic `SeriesGroupPmsPatchSchema` per aggiornare lo stato PMS di un singolo gruppo di una Serie.\n\nAttributes:\n    pms_reservation_code (Optional[str]): Codice prenotazione TeamSystem assegnato al gruppo.\n    pms_insertion_notes (Optional[str]): Note di esito inserimento PMS."
       },
       "SessionPurgeRequestSchema": {
         "properties": {

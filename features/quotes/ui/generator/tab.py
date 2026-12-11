@@ -38,6 +38,7 @@ from features.quotes.ui.generator.sections import (
     build_conditions_and_payment_link_groups,
     build_discount_and_expiration_groups,
     build_doc_settings_group,
+    build_group_series_group,
     build_guest_info_group,
     build_preview_panel,
     build_rooms_and_meetings_groups,
@@ -282,6 +283,8 @@ class GeneratorTab(
 
         room_grp, meeting_grp = build_rooms_and_meetings_groups(self)
         left_layout.addWidget(room_grp)
+        series_grp = build_group_series_group(self)
+        left_layout.addWidget(series_grp)
         left_layout.addWidget(meeting_grp)
 
         cond_grp, pl_grp = build_conditions_and_payment_link_groups(self)
@@ -333,6 +336,7 @@ class GeneratorTab(
                 bool(getattr(s_obj, "default_quote_multi_option", False))
             )
         self._update_multi_option_visibility()
+        self._update_series_mode_visibility()
         self._update_payment_link_visibility()
         self._update_room_titles()
         self._init_payment_link_defaults()
@@ -396,6 +400,10 @@ class GeneratorTab(
         )
 
         self.room_group.setTitle(self.tr("Rooms"))
+        if hasattr(self, "series_group_box"):
+            self.series_group_box.setTitle(self.tr("Serie di Gruppi / Group Series"))
+        if hasattr(self, "export_excel_btn"):
+            self.export_excel_btn.setText(self.tr("📊 Esporta Excel (.xlsx)"))
         self.multi_option_check.setText(self.tr("Proposte alternative (scelta tra più soluzioni)"))
         self.add_room_btn.setText(self.tr("Add Room"))
 
@@ -474,8 +482,12 @@ class GeneratorTab(
             if self.doc_type_combo.currentIndex() == 1
             else DocumentKind.QUOTATION
         )
-        is_group = self.target_type_combo.currentIndex() == 1
-        return WorkflowModeFactory.from_selection(kind, is_group)
+        target_idx = self.target_type_combo.currentIndex()
+        is_group_series = target_idx == 2
+        is_group = target_idx in (1, 2)
+        return WorkflowModeFactory.from_selection(
+            kind, is_group=is_group, is_group_series=is_group_series
+        )
 
     def set_dirty(self, dirty: bool) -> None:
         """Imposta e aggiorna modificato (`set_dirty`) di `GeneratorTab`.

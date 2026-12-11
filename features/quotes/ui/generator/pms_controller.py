@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
 from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
@@ -108,6 +108,23 @@ class GeneratorPmsMixin:
             show_status_combo = bool(mode.is_confirmation)
             self.pms_reservation_status_combo.setVisible(show_status_combo)
         if not is_eligible_mode:
+            return
+
+        if getattr(mode, "is_group_series", False) and hasattr(self, "group_series_panel"):
+            done_cnt, tot_cnt = self.group_series_panel.get_pms_progress()
+            if hasattr(self, "pms_reservation_status_combo"):
+                self.pms_reservation_status_combo.setVisible(False)
+            if mode.is_quote:
+                self.insert_pms_btn.setText(
+                    self.tr("Inserisci Gruppo come Opzione ({done}/{tot})").format(done=done_cnt, tot=tot_cnt)
+                )
+            else:
+                self.insert_pms_btn.setText(
+                    self.tr("Inserisci Gruppo in PMS ({done}/{tot})").format(done=done_cnt, tot=tot_cnt)
+                )
+            self.insert_pms_btn.setToolTip(
+                self.tr("Seleziona un singolo gruppo della Serie e avvia l'inserimento assistito nel PMS TeamSystem.")
+            )
             return
 
         inserted_at = None
@@ -215,10 +232,155 @@ class GeneratorPmsMixin:
                         self.tr("Inserisci automaticamente questa Conferma in TeamSystem Hospitality PMS")
                     )
 
+    def insert_series_group_into_pms(self, group_index: Optional[int] = None) -> None:
+        """Avvia l'inserimento assistito nel PMS TeamSystem per un singolo gruppo della Serie (`insert_series_group_into_pms`).
+
+        Mantiene sempre la Modalità Assistita (`auto_confirm_deposit=False`) e aggiorna i metadati PMS
+        specifici del gruppo selezionato.
+
+        Args:
+            group_index (Optional[int]): Indice 0-based del gruppo da inviare; se `None`, chiede all'operatore quale gruppo scegliere.
+        """
+        mode = self.current_mode
+        if not (mode.is_confirmation or mode.is_quote):
+            return
+
+        if not self.ensure_document_saved_for_send("pms"):
+            return
+
+        CatalogHttpCache.load_all(force_refresh=True)
+        settings = CatalogHttpCache.get_system_settings()
+        has_creds = bool(
+            getattr(settings, "pms_username", None)
+            and (getattr(settings, "has_pms_password", False) or getattr(settings, "pms_password", None))
+        )
+        if not has_creds:
+            res = QMessageBox.question(
+                self,
+                self.tr("Credenziali PMS Mancanti"),
+                self.tr(
+                    "Le credenziali di accesso a TeamSystem Hospitality PMS non sono ancora configurate.\n\n"
+                    "Vuoi aprire la scheda Impostazioni PMS adesso per inserirle?"
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if res == QMessageBox.StandardButton.Yes:
+                open_settings_section(self, "pms")
+            return
+
+        doc_dict = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
+        if not doc_dict:
+            QMessageBox.warning(
+                self,
+                self.tr("Documento Non Trovato"),
+                self.tr("Impossibile caricare la Serie di Gruppi salvata dal Server."),
+            )
+            return
+
+        self._loaded_quote_meta = doc_dict
+        api_groups = list(doc_dict.get("group_series") or [])
+        if hasattr(self, "group_series_panel"):
+            self.group_series_panel.sync_pms_metadata_from_api_groups(api_groups)
+
+        if not api_groups:
+            QMessageBox.warning(
+                self,
+                self.tr("Serie Vuota"),
+                self.tr("Nessun gruppo trovato nel documento salvato."),
+            )
+            return
+
+        chosen_idx = group_index
+        if chosen_idx is None:
+            choices: list[str] = []
+            for idx_g, g in enumerate(api_groups):
+                sp = g.get("stay_period") or {}
+                lbl = str(g.get("label") or f"Gruppo {idx_g + 1}")
+                cin_s = str(sp.get("check_in") or "")
+                cout_s = str(sp.get("check_out") or "")
+                code = str(g.get("pms_reservation_code") or "").strip()
+                pms_flag = f" [✓ #{code}]" if code else (" [✓]" if g.get("pms_inserted_at") else "")
+                choices.append(f"{idx_g + 1}. {lbl} ({cin_s} → {cout_s}){pms_flag}")
+
+            default_idx = (
+                self.group_series_panel.get_selected_group_index()
+                if hasattr(self, "group_series_panel")
+                else 0
+            )
+            default_idx = max(0, min(default_idx, len(choices) - 1))
+            picked, ok = QInputDialog.getItem(
+                self,
+                self.tr("Seleziona Gruppo da Inserire nel PMS"),
+                self.tr("Quale gruppo della Serie desideri inviare al PMS TeamSystem?"),
+                choices,
+                default_idx,
+                False,
+            )
+            if not ok or not picked:
+                return
+            chosen_idx = choices.index(picked)
+
+        if chosen_idx < 0 or chosen_idx >= len(api_groups):
+            QMessageBox.warning(
+                self,
+                self.tr("Gruppo Non Valido"),
+                self.tr("Il gruppo selezionato non è valido."),
+            )
+            return
+
+        try:
+            from features.quotes.remote_mapper import build_thin_client_pms_reservation_request_for_series_group
+
+            request, single_group_doc, grp_item = build_thin_client_pms_reservation_request_for_series_group(
+                doc_dict,
+                chosen_idx,
+                settings=settings,
+            )
+        except ValueError as val_err:
+            QMessageBox.warning(self, self.tr("Validazione PMS"), str(val_err))
+            return
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("Errore Preparazione PMS"),
+                self.tr("Impossibile preparare i dati del gruppo per il PMS:\n{error}").format(error=str(exc)),
+            )
+            return
+
+        raw_hl = getattr(settings, "pms_headless", None)
+        dlg = PmsInsertDialog(
+            request=request,
+            pms_service=get_pms_service_client(),
+            initial_headless=True if raw_hl is None else bool(raw_hl),
+            already_inserted_at=grp_item.pms_inserted_at,
+            already_inserted_notes=grp_item.pms_insertion_notes,
+            source_doc=single_group_doc,
+            doc_grand_total=grp_item.group_total,
+            parent=self,
+        )
+        if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:
+            try:
+                refreshed = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
+                if refreshed:
+                    self._loaded_quote_meta = refreshed
+                    if hasattr(self, "group_series_panel"):
+                        self.group_series_panel.sync_pms_metadata_from_api_groups(
+                            refreshed.get("group_series") or []
+                        )
+            except Exception:
+                self._loaded_quote_meta = None
+            self._cached_pms_opt_key = None
+            self._cached_pms_opt_rec = None
+            self._update_pms_button_visibility()
+            self._notify_dashboard_refresh()
+
     def insert_current_confirmation_into_pms(self) -> None:
         """Esegue l'operazione di inserimento corrente conferma in PMS TeamSystem (`insert_current_confirmation_into_pms`) di `GeneratorPmsMixin`.
         """
         mode = self.current_mode
+        if getattr(mode, "is_group_series", False):
+            self.insert_series_group_into_pms(group_index=None)
+            return
         if not (mode.is_confirmation or mode.is_quote):
             QMessageBox.warning(
                 self,

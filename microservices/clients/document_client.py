@@ -161,6 +161,31 @@ class DocumentServiceClient(BaseServiceClient):
         saved_path, _ = _materialize_binary_if_needed(res, output_path)
         return saved_path
 
+    def render_quote_series_excel(
+        self,
+        context: dict[str, Any],
+        output_path: str,
+    ) -> str:
+        """Richiede al Document Service la generazione del file Excel (.xlsx) per una Serie di Gruppi (`render_quote_series_excel`).
+
+        Args:
+            context (dict[str, Any]): Contesto documento prodotto da `DocumentContextBuilder`.
+            output_path (str): Percorso locale su cui salvare il file `.xlsx` restituito dal Server.
+
+        Returns:
+            str: Percorso locale del file `.xlsx` salvato.
+        """
+        res = self._http().post(
+            "/api/v1/documents/render/quote-series-excel",
+            json={
+                "context": _json_safe(context),
+                "output_path": None,
+                "return_base64": True,
+            },
+        )
+        saved_path, _ = _materialize_binary_if_needed(res, output_path)
+        return saved_path
+
     def render_whatsapp_text(self, context: dict[str, Any], *, template_path: Optional[str] = None) -> str:
         """Formatta e genera l'output per whatsapp testo (`render_whatsapp_text`) di `DocumentServiceClient`.
 

@@ -9,7 +9,7 @@ from PyQt6.QtGui import QIcon
 
 logger = logging.getLogger(__name__)
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
+    QApplication, QDialog, QInputDialog, QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QMenu, QMessageBox, QLineEdit, QLabel, QPushButton, QHeaderView, QAbstractItemView
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QEvent
@@ -158,9 +158,16 @@ class DashboardTab(QWidget):
             ref_str = str(row.get("hash_id") or "")
             source_q = str(row.get("source_quote_hash") or "")
             ref_display = f"{ref_str} (da #{source_q})" if source_q else ref_str
+            is_series = bool(row.get("is_group_series", False))
+            series_cnt = int(row.get("series_groups_count") or 0)
+            series_pms_cnt = int(row.get("series_pms_inserted_count") or 0)
             status_text = str(row.get("status_label") or "")
             pms_notes_low = str(row.get("pms_insertion_notes") or "").lower()
-            if row.get("pms_inserted_at"):
+            if is_series and series_cnt > 0:
+                if series_pms_cnt > 0:
+                    pms_tag = f"PMS ✓ ({series_pms_cnt}/{series_cnt})"
+                    status_text = f"{status_text} · {pms_tag}" if status_text else pms_tag
+            elif row.get("pms_inserted_at"):
                 if "cancellata" in pms_notes_low:
                     pms_tag = "PMS (Cancellata)"
                 elif "opzionata" in pms_notes_low or str(row.get("document_type") or "Q") == "Q":
@@ -170,14 +177,24 @@ class DashboardTab(QWidget):
                 status_text = f"{status_text} · {pms_tag}" if status_text else pms_tag
             total_num = float(row.get("grand_total") or 0.0)
             total_fmt = f"da {total_num:.2f}" if bool(row.get("is_multi_option", False)) else f"{total_num:.2f}"
+            base_kind = "Quote" if row.get("document_type") == "Q" else "Confirmation"
+            if is_series:
+                type_label = f"{base_kind} (Group Series · {series_cnt})" if series_cnt else f"{base_kind} (Group Series)"
+            elif row.get("is_group"):
+                type_label = f"{base_kind} (Group)"
+            else:
+                type_label = base_kind
             self.all_docs_data.append({
                 "id": row["id"],
                 "ref_display": ref_display,
                 "ref_raw": ref_str,
                 "source_quote": source_q,
                 "is_group": bool(row.get("is_group", False)),
+                "is_group_series": is_series,
+                "series_groups_count": series_cnt,
+                "series_pms_inserted_count": series_pms_cnt,
                 "document_type": str(row.get("document_type") or "Q"),
-                "type": f"{'Quote' if row.get('document_type') == 'Q' else 'Confirmation'}{' (Group)' if row.get('is_group') else ''}",
+                "type": type_label,
                 "created": str(row.get("created_at") or "")[:16].replace("T", " "),
                 "guest": f"{row.get('first_name') or ''} {row.get('last_name') or ''}".strip(),
                 "check_in": str(row.get("check_in") or ""),
@@ -201,6 +218,7 @@ class DashboardTab(QWidget):
                 or query in d["guest"].lower()
                 or query in d["type"].lower()
                 or ("gruppo" in query and d.get("is_group", False))
+                or ("serie" in query and d.get("is_group_series", False))
                 or query in d["status"].lower()
                 or query in d["created"].lower()
             ]
@@ -611,15 +629,57 @@ class DashboardTab(QWidget):
             return
 
         sdk = get_shared_api_client()
+        already_at = None
+        already_notes = ""
+        source_doc_obj = None
+        doc_grand_total = None
         try:
             CatalogHttpCache.load_all(force_refresh=True)
             doc_payload = sdk.core.get_quote(int(doc_id))
             sys_settings = CatalogHttpCache.get_system_settings()
-            request = build_thin_client_pms_reservation_request(
-                doc_payload,
-                settings=sys_settings,
-                sdk=sdk,
-            )
+            if doc_payload.get("is_group_series"):
+                from features.quotes.remote_mapper import build_thin_client_pms_reservation_request_for_series_group
+
+                api_groups = list(doc_payload.get("group_series") or [])
+                if not api_groups:
+                    QMessageBox.warning(self, self.tr("Serie Vuota"), self.tr("Nessun gruppo trovato nella Serie."))
+                    return
+                choices = []
+                for idx_g, g in enumerate(api_groups):
+                    sp = g.get("stay_period") or {}
+                    lbl = str(g.get("label") or f"Gruppo {idx_g + 1}")
+                    code = str(g.get("pms_reservation_code") or "").strip()
+                    pms_flag = f" [✓ #{code}]" if code else (" [✓]" if g.get("pms_inserted_at") else "")
+                    choices.append(f"{idx_g + 1}. {lbl} ({sp.get('check_in', '')} → {sp.get('check_out', '')}){pms_flag}")
+                picked, ok = QInputDialog.getItem(
+                    self,
+                    self.tr("Seleziona Gruppo da Inserire nel PMS"),
+                    self.tr("Quale gruppo della Serie desideri inviare al PMS TeamSystem?"),
+                    choices,
+                    0,
+                    False,
+                )
+                if not ok or not picked:
+                    return
+                chosen_idx = choices.index(picked)
+                request, source_doc_obj, grp_item = build_thin_client_pms_reservation_request_for_series_group(
+                    doc_payload,
+                    chosen_idx,
+                    settings=sys_settings,
+                )
+                already_at = grp_item.pms_inserted_at
+                already_notes = str(grp_item.pms_insertion_notes or "")
+                doc_grand_total = grp_item.group_total
+            else:
+                request = build_thin_client_pms_reservation_request(
+                    doc_payload,
+                    settings=sys_settings,
+                    sdk=sdk,
+                )
+                already_raw = doc_payload.get("pms_inserted_at")
+                already_at = datetime.fromisoformat(str(already_raw)) if already_raw else None
+                already_notes = str(doc_payload.get("pms_insertion_notes") or "")
+                doc_grand_total = doc_payload.get("grand_total")
         except Exception as exc:
             QMessageBox.warning(
                 self,
@@ -627,9 +687,6 @@ class DashboardTab(QWidget):
                 self.tr("Impossibile preparare i dati per il PMS:\n{error}").format(error=str(exc)),
             )
             return
-        already_raw = doc_payload.get("pms_inserted_at")
-        already_at = datetime.fromisoformat(str(already_raw)) if already_raw else None
-        already_notes = str(doc_payload.get("pms_insertion_notes") or "")
         raw_hl = getattr(sys_settings, "pms_headless", None)
         dlg = PmsInsertDialog(
             request=request,
@@ -637,6 +694,8 @@ class DashboardTab(QWidget):
             initial_headless=True if raw_hl is None else bool(raw_hl),
             already_inserted_at=already_at,
             already_inserted_notes=already_notes,
+            source_doc=source_doc_obj,
+            doc_grand_total=doc_grand_total,
             parent=self,
         )
         if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:
