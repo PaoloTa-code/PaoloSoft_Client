@@ -225,16 +225,18 @@ class CheckinServiceClient(BaseServiceClient):
         res = self._http().get("/api/v1/checkin/sessions", params=params, timeout=30.0)
         return list(res.get("items") or [])
 
-    def get_session(self, session_id: str) -> dict[str, Any]:
+    def get_session(self, session_id: str, *, sync_pms_guests: bool = False) -> dict[str, Any]:
         """Recupera il dettaglio completo di una sessione check-in (`get_session`).
 
         Args:
             session_id (str): UUID sessione.
+            sync_pms_guests (bool): Se `True`, importa negli slot ancora vuoti eventuali anagrafiche già presenti su TeamSystem.
 
         Returns:
             dict[str, Any]: Sessione aggiornata con `guests` e `guarantee_media`.
         """
-        res = self._http().get(f"/api/v1/checkin/sessions/{session_id}", timeout=30.0)
+        params = {"sync_pms_guests": "true"} if sync_pms_guests else None
+        res = self._http().get(f"/api/v1/checkin/sessions/{session_id}", params=params, timeout=30.0)
         return dict(res.get("session") or {})
 
     def delete_session(self, session_id: str) -> dict[str, Any]:

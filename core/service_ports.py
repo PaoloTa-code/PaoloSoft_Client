@@ -524,11 +524,12 @@ class CheckinServicePort(Protocol):
         """
         ...
 
-    def get_session(self, session_id: str) -> dict[str, Any]:
+    def get_session(self, session_id: str, *, sync_pms_guests: bool = False) -> dict[str, Any]:
         """Recupera il dettaglio completo di una sessione (`get_session`).
 
         Args:
             session_id (str): UUID sessione.
+            sync_pms_guests (bool): Se `True`, sincronizza eventuali anagrafiche già presenti sul PMS negli slot vuoti.
 
         Returns:
             dict[str, Any]: Dettaglio sessione.

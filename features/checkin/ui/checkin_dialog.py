@@ -397,7 +397,11 @@ class GuestSlotEditorWidget(QWidget):
         status_row = QHBoxLayout()
         ocr_st = self._ocr_status
         eng = str(guest.get("ocr_engine") or "").lower()
-        eng_prefix = "OCR Classico" if eng == "classic" else ("OCR AI" if eng == "ai" else "OCR")
+        eng_prefix = (
+            "TeamSystem PMS"
+            if eng == "pms"
+            else ("OCR Classico" if eng == "classic" else ("OCR AI" if eng == "ai" else "OCR"))
+        )
         badges = [f"{eng_prefix}: {ocr_st}"]
         if guest.get("mrz_valid"):
             badges.append("MRZ ✓")
@@ -2380,9 +2384,23 @@ class CheckinDesktopDialog(QDialog):
                 return
             self._load_session_into_editor(cached_sess)
 
+        def _fetch_session_with_pms(session_id: str = sid) -> dict[str, Any]:
+            """Recupera la sessione attivando la sincronizzazione anagrafiche PMS con fallback compatibile (`_fetch_session_with_pms`).
+
+            Args:
+                session_id (str): UUID della sessione selezionata.
+
+            Returns:
+                dict[str, Any]: Sessione aggiornata.
+            """
+            try:
+                return self._client.get_session(session_id, sync_pms_guests=True)
+            except TypeError:
+                return self._client.get_session(session_id)
+
         self._run_bg(
             "load_session",
-            lambda session_id=sid: self._client.get_session(session_id),
+            _fetch_session_with_pms,
             _on_loaded,
             on_err=_on_failed,
             replace_existing=True,
@@ -3015,22 +3033,38 @@ class CheckinDesktopDialog(QDialog):
                 if ans_proc != QMessageBox.StandardButton.Yes:
                     return
 
-            total_slots = len(self._guest_editors)
-            compiled_slots = sum(
-                1
-                for ed in self._guest_editors.values()
-                if ed.last_name_ed.text().strip()
-                or ed.first_name_ed.text().strip()
-                or ed.doc_number_ed.text().strip()
-                or ed.minor_cb.isChecked()
-            )
-            if 0 < compiled_slots < total_slots:
+            sorted_slots = sorted(self._guest_editors.keys())
+            total_slots = len(sorted_slots)
+            compiled_indices = [
+                idx
+                for idx in sorted_slots
+                if self._guest_editors[idx].last_name_ed.text().strip()
+                or self._guest_editors[idx].first_name_ed.text().strip()
+                or self._guest_editors[idx].doc_number_ed.text().strip()
+                or self._guest_editors[idx].minor_cb.isChecked()
+            ]
+            empty_indices = [idx for idx in sorted_slots if idx not in compiled_indices]
+            if 0 < len(compiled_indices) < total_slots:
+                compiled_lbl = ", ".join(f"Ospite {idx}" for idx in compiled_indices)
+                empty_lbl = ", ".join(f"Ospite {idx}" for idx in empty_indices)
+                existing_pms_count = max(
+                    int(self._current_session.get("registered_guests_pms") or 0),
+                    len(list(self._current_session.get("existing_pms_guest_ids") or [])),
+                )
+                pms_note = (
+                    f"Su TeamSystem risulta già registrato/i {existing_pms_count} ospite/i: "
+                    "non verrà sovrascritto e i nuovi ospiti verranno aggiunti in coda.\n\n"
+                    if existing_pms_count > 0
+                    else "Eventuali ospiti già inseriti direttamente su TeamSystem verranno preservati "
+                    "senza sovrascriverli.\n\n"
+                )
                 ans = QMessageBox.question(
                     self,
                     "Invio parziale ospiti",
-                    f"Hai compilato {compiled_slots} ospite/i su {total_slots} previsti per questa camera.\n\n"
-                    "Vuoi inviare comunque gli ospiti già compilati a TeamSystem? "
-                    "Potrai tornare in seguito in questa camera per aggiungere gli altri.",
+                    f"Hai compilato {len(compiled_indices)} ospite/i su {total_slots} "
+                    f"({compiled_lbl}; vuoti: {empty_lbl}).\n\n"
+                    f"{pms_note}"
+                    "Vuoi inviare ora a TeamSystem gli ospiti già compilati?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
                 )
