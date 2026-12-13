@@ -2082,26 +2082,25 @@ class CoreApiClient(BaseServiceClient):
             if poll_thread is not None:
                 poll_thread.join(timeout=1.0)
 
-    def verify_credits_audit_teya(
+    def _post_credits_audit_teya(
         self,
-        audit_date: date | str,
+        endpoint: str,
         *,
         headless: bool = True,
         unattended: bool = True,
         progress_cb: Optional[Any] = None,
     ) -> dict[str, Any]:
-        """Avvia la verifica on-demand su Teya per la giornata indicata (`verify_credits_audit_teya`).
+        """Esegue una verifica Teya (intera giornata o singola riga) con polling di progresso (`_post_credits_audit_teya`).
 
         Args:
-            audit_date (date | str): Data della sessione da confrontare.
+            endpoint (str): Percorso REST relativo dell'endpoint `verify-teya`.
             headless (bool): Se `True`, non apre browser visibili lato Server.
             unattended (bool): Se `True`, solleva `ServiceApiError(409)` su `TEYA_INTERACTIVE_LOGIN_REQUIRED`.
             progress_cb (Optional[Any]): Callback `(step, total, message)`.
 
         Returns:
-            dict[str, Any]: Sessione aggiornata con badge informativi Teya ed elenco separato non abbinate.
+            dict[str, Any]: Sessione aggiornata serializzata.
         """
-        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
         op_id: Optional[str] = None
         stop_evt = None
         poll_thread = None
@@ -2142,7 +2141,7 @@ class CoreApiClient(BaseServiceClient):
 
         try:
             return self._http().post(
-                f"/api/v1/credits-audit/sessions/{iso}/verify-teya",
+                endpoint,
                 json={
                     "headless": bool(headless),
                     "unattended": bool(unattended),
@@ -2155,6 +2154,62 @@ class CoreApiClient(BaseServiceClient):
                 stop_evt.set()
             if poll_thread is not None:
                 poll_thread.join(timeout=1.0)
+
+    def verify_credits_audit_teya(
+        self,
+        audit_date: date | str,
+        *,
+        headless: bool = True,
+        unattended: bool = True,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Avvia la verifica on-demand su Teya per la giornata indicata (`verify_credits_audit_teya`).
+
+        Args:
+            audit_date (date | str): Data della sessione da confrontare.
+            headless (bool): Se `True`, non apre browser visibili lato Server.
+            unattended (bool): Se `True`, solleva `ServiceApiError(409)` su `TEYA_INTERACTIVE_LOGIN_REQUIRED`.
+            progress_cb (Optional[Any]): Callback `(step, total, message)`.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con badge informativi Teya ed elenco separato non abbinate.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        return self._post_credits_audit_teya(
+            f"/api/v1/credits-audit/sessions/{iso}/verify-teya",
+            headless=headless,
+            unattended=unattended,
+            progress_cb=progress_cb,
+        )
+
+    def verify_credits_audit_item_teya(
+        self,
+        audit_date: date | str,
+        item_id: int,
+        *,
+        headless: bool = True,
+        unattended: bool = True,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Verifica su Teya un singolo accredito non ancora spuntato (`verify_credits_audit_item_teya`).
+
+        Args:
+            audit_date (date | str): Data della sessione.
+            item_id (int): Identificativo della riga accredito da verificare.
+            headless (bool): Se `True`, non apre browser visibili lato Server.
+            unattended (bool): Se `True`, solleva `ServiceApiError(409)` su `TEYA_INTERACTIVE_LOGIN_REQUIRED`.
+            progress_cb (Optional[Any]): Callback `(step, total, message)`.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata (con riga auto-spuntata se trovata su Teya).
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        return self._post_credits_audit_teya(
+            f"/api/v1/credits-audit/sessions/{iso}/items/{int(item_id)}/verify-teya",
+            headless=headless,
+            unattended=unattended,
+            progress_cb=progress_cb,
+        )
 
     def get_credits_audit_session(self, audit_date: date | str) -> Optional[dict[str, Any]]:
         """Carica una sessione Controllo Accrediti già salvata sul Server (`get_credits_audit_session`).
@@ -2212,14 +2267,16 @@ class CoreApiClient(BaseServiceClient):
         item_id: int,
         *,
         checked: Optional[bool] = None,
+        verification_source: Optional[str] = None,
         operator_note: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Salva stato spunta e/o nota operatore per una singola riga accredito (`update_credits_audit_item`).
+        """Salva stato spunta, fonte di verifica e/o nota operatore per una singola riga accredito (`update_credits_audit_item`).
 
         Args:
             audit_date (date | str): Data sessione.
             item_id (int): ID riga.
             checked (Optional[bool]): Nuovo stato spunta.
+            verification_source (Optional[str]): Fonte/gateway di verifica (es. `'WorldLine'`, `'SumUp'`, `'Teya'`).
             operator_note (Optional[str]): Nota operatore.
 
         Returns:
@@ -2229,6 +2286,8 @@ class CoreApiClient(BaseServiceClient):
         body: dict[str, Any] = {}
         if checked is not None:
             body["checked"] = bool(checked)
+        if verification_source is not None:
+            body["verification_source"] = str(verification_source)
         if operator_note is not None:
             body["operator_note"] = str(operator_note)
         return self._http().patch(f"/api/v1/credits-audit/sessions/{iso}/items/{int(item_id)}", json=body)

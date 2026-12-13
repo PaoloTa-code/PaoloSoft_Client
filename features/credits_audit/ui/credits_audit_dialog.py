@@ -159,6 +159,7 @@ class CreditsAuditDialog(QDialog):
         self._active_worker: Any = None
         self._group_card_buttons: dict[str, QPushButton] = {}
         self._selected_groups: list[str] = list(DEFAULT_SELECTED_GROUPS)
+        self._verification_sources: list[str] = ["WorldLine", "SumUp", "Teya"]
 
         self._setup_ui(initial_date or resolve_default_audit_date())
         if auto_load_saved:
@@ -243,18 +244,6 @@ class CreditsAuditDialog(QDialog):
         )
         self.btn_sync_pms.clicked.connect(self.sync_from_pms)
 
-        self.btn_verify_teya = QPushButton(self.tr("🔍 Verifica con Teya"))
-        self.btn_verify_teya.setStyleSheet(
-            "QPushButton { background-color: #059669; color: white; font-weight: 700; "
-            "padding: 6px 14px; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background-color: #047857; }"
-            "QPushButton:disabled { background-color: #94A3B8; }"
-        )
-        self.btn_verify_teya.setToolTip(
-            self.tr("Confronta su richiesta le righe Carte/POS del PMS con le transazioni reali Teya del giorno.")
-        )
-        self.btn_verify_teya.clicked.connect(self.verify_with_teya)
-
         self.status_badge = QLabel(self.tr("Non sincronizzata"))
         self.status_badge.setStyleSheet(
             "background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; "
@@ -273,7 +262,6 @@ class CreditsAuditDialog(QDialog):
         top_bar.addWidget(self.hotel_date_lbl)
         top_bar.addSpacing(8)
         top_bar.addWidget(self.btn_sync_pms)
-        top_bar.addWidget(self.btn_verify_teya)
         top_bar.addStretch()
         top_bar.addWidget(self.status_badge)
         top_bar.addWidget(self.btn_toggle_close)
@@ -435,7 +423,7 @@ class CreditsAuditDialog(QDialog):
                 self.tr("Gruppo"),
                 self.tr("Metodo / Circuito PMS"),
                 self.tr("Importo €"),
-                self.tr("Verifica Teya"),
+                self.tr("Fonte / Verifica"),
                 self.tr("Note"),
             ]
         )
@@ -640,6 +628,9 @@ class CreditsAuditDialog(QDialog):
             if raw:
                 self._selected_groups = list(normalize_selected_groups(raw, default=DEFAULT_SELECTED_GROUPS))
                 self._refresh_group_cards({})
+            v_sources = [str(s).strip() for s in (cfg.get("verification_sources") or []) if str(s).strip()]
+            if v_sources:
+                self._verification_sources = v_sources
         except Exception as exc:
             logger.debug("Unable to preload last_selected_groups: %s", exc)
 
@@ -706,7 +697,6 @@ class CreditsAuditDialog(QDialog):
 
         target = self.current_audit_date()
         self.btn_sync_pms.setEnabled(False)
-        self.btn_verify_teya.setEnabled(False)
         self.progress_bar.setRange(0, 5)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
@@ -729,7 +719,6 @@ class CreditsAuditDialog(QDialog):
 
         def _on_done(sess: dict[str, Any]) -> None:
             self.btn_sync_pms.setEnabled(True)
-            self.btn_verify_teya.setEnabled(True)
             self.progress_bar.setVisible(False)
             self.progress_lbl.setVisible(False)
             self._active_worker = None
@@ -738,7 +727,6 @@ class CreditsAuditDialog(QDialog):
 
         def _on_err(err: Any) -> None:
             self.btn_sync_pms.setEnabled(True)
-            self.btn_verify_teya.setEnabled(True)
             self.progress_bar.setVisible(False)
             self.progress_lbl.setVisible(False)
             self._active_worker = None
@@ -756,14 +744,13 @@ class CreditsAuditDialog(QDialog):
         self._active_worker = worker
         worker.start()
 
-    def verify_with_teya(self) -> None:
-        """Avvia su richiesta il confronto delle transazioni del giorno con Teya (`verify_with_teya`)."""
-        if self._session_data is None:
-            QMessageBox.information(
-                self,
-                self.tr("Sincronizzazione richiesta"),
-                self.tr("Sincronizza prima gli accrediti da TeamSystem PMS per questa data."),
-            )
+    def verify_item_with_teya(self, item_id: int) -> None:
+        """Verifica su Teya un singolo accredito non ancora spuntato (`verify_item_with_teya`).
+
+        Args:
+            item_id (int): Identificativo della riga accredito da verificare.
+        """
+        if self._session_data is None or not item_id:
             return
         if self._active_worker is not None:
             stop_background_task(self._active_worker, timeout_ms=500, block=False)
@@ -771,16 +758,16 @@ class CreditsAuditDialog(QDialog):
 
         target = self.current_audit_date()
         self.btn_sync_pms.setEnabled(False)
-        self.btn_verify_teya.setEnabled(False)
         self.progress_bar.setRange(0, 3)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
-        self.progress_lbl.setText(self.tr("Verifica transazioni su Teya Business..."))
+        self.progress_lbl.setText(self.tr("Verifica accredito su Teya Business..."))
         self.progress_lbl.setVisible(True)
 
         def _task(progress_cb=None):
-            return get_core_service_client().verify_credits_audit_teya(
+            return get_core_service_client().verify_credits_audit_item_teya(
                 target,
+                item_id,
                 headless=True,
                 unattended=True,
                 progress_cb=progress_cb,
@@ -794,7 +781,6 @@ class CreditsAuditDialog(QDialog):
 
         def _on_done(sess: dict[str, Any]) -> None:
             self.btn_sync_pms.setEnabled(True)
-            self.btn_verify_teya.setEnabled(True)
             self.progress_bar.setVisible(False)
             self.progress_lbl.setVisible(False)
             self._active_worker = None
@@ -803,14 +789,13 @@ class CreditsAuditDialog(QDialog):
 
         def _on_err(err: Any) -> None:
             self.btn_sync_pms.setEnabled(True)
-            self.btn_verify_teya.setEnabled(True)
             self.progress_bar.setVisible(False)
             self.progress_lbl.setVisible(False)
             self._active_worker = None
             if _is_teya_interactive_login_error(err):
                 dlg = create_teya_auth_dialog(parent=self)
                 if dlg.exec() == QDialog.DialogCode.Accepted:
-                    self.verify_with_teya()
+                    self.verify_item_with_teya(item_id)
                 return
             QMessageBox.warning(self, self.tr("Errore verifica Teya"), str(err))
 
@@ -901,9 +886,26 @@ class CreditsAuditDialog(QDialog):
                 delta=format_eur_it(delta_cents),
             )
         )
+        gw_totals: dict[str, int] = {}
+        selected_set = set(self._selected_groups)
+        for it in items:
+            if not it.get("checked") or it.get("is_removed_from_pms"):
+                continue
+            if str(it.get("assigned_group_key") or "other") not in selected_set:
+                continue
+            v_src = str(it.get("verification_source") or "").strip()
+            if v_src:
+                lbl = v_src if v_src.lower().startswith("verificato ") else f"Verificato {v_src}"
+                gw_totals[lbl] = gw_totals.get(lbl, 0) + int(it.get("amount_cents") or 0)
+        gw_part = ""
+        if gw_totals:
+            gw_part = "   •   Gateway: " + ", ".join(
+                f"{k} {format_eur_it(v)}" for k, v in sorted(gw_totals.items(), key=lambda kv: (-abs(kv[1]), kv[0]))
+            )
+
         self.quad_sub_lbl.setText(
             self.tr(
-                "Spuntati: {c}/{t}   •   Avvisi Teya: {ta}   •   Depositi/Bozze: {dr}   •   Storni: {rf}   •   Mancanti: {unm}"
+                "Spuntati: {c}/{t}   •   Avvisi Teya: {ta}   •   Depositi/Bozze: {dr}   •   Storni: {rf}   •   Mancanti: {unm}{gw}"
             ).format(
                 c=int(totals["checked_count"]),
                 t=int(totals["items_count"]),
@@ -911,6 +913,7 @@ class CreditsAuditDialog(QDialog):
                 dr=int(totals["draft_count"]),
                 rf=int(totals["refund_count"]),
                 unm=int(totals["unmatched_count"]),
+                gw=gw_part,
             )
         )
         self._refresh_group_cards(totals.get("by_group") or {})
@@ -1150,8 +1153,91 @@ class CreditsAuditDialog(QDialog):
                     if bg_color is not None:
                         cell.setBackground(bg_color)
                     self.table.setItem(r_idx, c_idx, cell)
+
+                if item_id:
+                    teya_box = QWidget()
+                    teya_lay = QHBoxLayout(teya_box)
+                    teya_lay.setContentsMargins(4, 2, 4, 2)
+                    teya_lay.setSpacing(4)
+
+                    current_src = str(it.get("verification_source") or "").strip()
+                    teya_msg = str(it.get("teya_message") or "").strip()
+
+                    cmb_src = QComboBox()
+                    cmb_src.setStyleSheet("font-size: 11px; padding: 2px 4px;")
+                    cmb_src.addItem(
+                        self.tr("— Nessun gateway —") if checked else self.tr("Segna con fonte..."),
+                        "",
+                    )
+                    sources = list(self._verification_sources or ["WorldLine", "SumUp", "Teya"])
+                    if current_src and not any(s.casefold() == current_src.casefold() for s in sources):
+                        sources.append(current_src)
+                    for src in sources:
+                        lbl = src if src.lower().startswith("verificato ") else f"Verificato {src}"
+                        cmb_src.addItem(lbl, src)
+                    sel_idx = 0
+                    if current_src:
+                        for idx_c in range(1, cmb_src.count()):
+                            if str(cmb_src.itemData(idx_c) or "").casefold() == current_src.casefold():
+                                sel_idx = idx_c
+                                break
+                    cmb_src.blockSignals(True)
+                    cmb_src.setCurrentIndex(sel_idx)
+                    cmb_src.blockSignals(False)
+                    cmb_src.currentIndexChanged.connect(
+                        lambda _idx, iid=item_id, cb=cmb_src: self._on_row_verification_source_changed(
+                            iid, str(cb.currentData() or "")
+                        )
+                    )
+                    teya_lay.addWidget(cmb_src, 1)
+
+                    if not checked:
+                        btn_row_teya = QPushButton(self.tr("🔍 Teya"))
+                        btn_row_teya.setCursor(Qt.CursorShape.PointingHandCursor)
+                        btn_row_teya.setStyleSheet(
+                            "QPushButton { background-color: #059669; color: white; font-weight: 700; "
+                            "font-size: 11px; padding: 3px 8px; border-radius: 4px; border: none; }"
+                            "QPushButton:hover { background-color: #047857; }"
+                        )
+                        btn_row_teya.setToolTip(
+                            teya_msg or self.tr("Verifica su Teya questo accredito non spuntato.")
+                        )
+                        btn_row_teya.clicked.connect(
+                            lambda _=False, iid=item_id: self.verify_item_with_teya(iid)
+                        )
+                        teya_lay.addWidget(btn_row_teya)
+
+                    if teya_msg:
+                        teya_lbl = QLabel(teya_msg)
+                        color_hex = "#166534" if teya_status == TEYA_MATCH_MATCHED else "#B45309"
+                        teya_lbl.setStyleSheet(f"color: {color_hex}; font-size: 10.5px; border: none;")
+                        teya_lay.addWidget(teya_lbl)
+
+                    self.table.setCellWidget(r_idx, 7, teya_box)
+                else:
+                    self.table.removeCellWidget(r_idx, 7)
         finally:
             self._is_populating_table = False
+
+    def _on_row_verification_source_changed(self, item_id: int, source: str) -> None:
+        """Aggiorna sul Server la fonte/gateway di verifica (auto-spuntando se selezionata) (`_on_row_verification_source_changed`).
+
+        Args:
+            item_id (int): Identificativo della riga accredito.
+            source (str): Nome gateway selezionato (es. `'WorldLine'`, `'SumUp'`, `'Teya'`, oppure `''`).
+        """
+        if self._is_populating_table or not self._session_data or not item_id:
+            return
+        try:
+            updated = get_core_service_client().update_credits_audit_item(
+                self.current_audit_date(),
+                item_id,
+                checked=True if source else None,
+                verification_source=source,
+            )
+            self._apply_session_data(updated)
+        except Exception as exc:
+            QMessageBox.warning(self, self.tr("Errore aggiornamento fonte verifica"), str(exc))
 
     def _on_table_item_changed(self, cell: QTableWidgetItem) -> None:
         """Salva su Server la spunta `☑` o la nota operatore modificata (`_on_table_item_changed`).

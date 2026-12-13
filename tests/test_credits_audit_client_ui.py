@@ -181,6 +181,123 @@ def test_credits_audit_sync_from_pms_starts_background_task(monkeypatch) -> None
         time.sleep(0.02)
 
     assert dlg.btn_sync_pms.isEnabled() is True
-    assert dlg.btn_verify_teya.isEnabled() is True
+    assert not hasattr(dlg, "btn_verify_teya")
     assert dlg._session_data is not None
+    dlg.close()
+
+
+def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None:
+    """Verifica che le righe non spuntate mostrino il pulsantino `🔍 Teya` nella colonna `Verifica Teya` e che il match auto-spunti la riga (`test_credits_audit_row_teya_button_auto_checks_on_match`)."""
+    app = QApplication.instance() or QApplication([])
+
+    from PyQt6.QtWidgets import QComboBox, QLabel, QPushButton
+    from features.credits_audit.ui import credits_audit_dialog as cad_mod
+    from ui.ports_adapter import register_ui_ports_defaults
+
+    register_ui_ports_defaults()
+
+    sess_before = {
+        "audit_date": "2026-12-13",
+        "status": "OPEN",
+        "selected_groups": list(DEFAULT_SELECTED_GROUPS),
+        "items": [
+            {
+                "id": 10,
+                "pms_credit_key": "DOCUMENT:d10:0",
+                "room_number": "201",
+                "guest_name": "Verdi",
+                "document_label": "SC5170/2026",
+                "is_draft": False,
+                "is_refund": False,
+                "assigned_group_key": GROUP_CARDS_POS,
+                "assigned_group_label": "Carte & POS",
+                "payment_active_name": "Visa",
+                "amount_cents": 8500,
+                "checked": False,
+                "teya_match_status": "NONE",
+                "teya_message": "",
+                "has_teya_alert": False,
+                "operator_note": "",
+            },
+            {
+                "id": 11,
+                "pms_credit_key": "DOCUMENT:d11:0",
+                "room_number": "202",
+                "guest_name": "Neri",
+                "document_label": "SC5171/2026",
+                "is_draft": False,
+                "is_refund": False,
+                "assigned_group_key": GROUP_CARDS_POS,
+                "assigned_group_label": "Carte & POS",
+                "payment_active_name": "Mastercard",
+                "amount_cents": 4000,
+                "checked": True,
+                "teya_match_status": "NONE",
+                "teya_message": "",
+                "has_teya_alert": False,
+                "operator_note": "",
+            },
+        ],
+        "unmatched_entries": [],
+        "teya_unmatched": [],
+    }
+    called_items: list[int] = []
+
+    class _FakeCore:
+        def get_credits_audit_config(self):
+            return {"last_selected_groups": list(DEFAULT_SELECTED_GROUPS)}
+
+        def get_credits_audit_session(self, _d):
+            return sess_before
+
+        def verify_credits_audit_item_teya(self, _d, item_id, **_kw):
+            called_items.append(int(item_id))
+            updated = dict(sess_before)
+            updated["items"] = [
+                {
+                    **sess_before["items"][0],
+                    "checked": True,
+                    "verification_source": "Teya",
+                    "teya_match_status": "MATCHED",
+                    "teya_message": "Trovato su Teya: VISA *4321",
+                },
+                dict(sess_before["items"][1]),
+            ]
+            return updated
+
+    monkeypatch.setattr(cad_mod, "get_core_service_client", lambda: _FakeCore())
+    dlg = cad_mod.CreditsAuditDialog(initial_date=date(2026, 12, 13), auto_load_saved=True)
+
+    w0 = dlg.table.cellWidget(0, 7)
+    assert w0 is not None
+    btns0 = w0.findChildren(QPushButton)
+    cmbs0 = w0.findChildren(QComboBox)
+    assert len(btns0) == 1
+    assert len(cmbs0) == 1
+    assert [cmbs0[0].itemText(i) for i in range(1, 4)] == [
+        "Verificato WorldLine",
+        "Verificato SumUp",
+        "Verificato Teya",
+    ]
+    w1 = dlg.table.cellWidget(1, 7)
+    assert w1 is not None
+    assert len(w1.findChildren(QPushButton)) == 0
+
+    btns0[0].click()
+    for _ in range(100):
+        app.processEvents()
+        if called_items and dlg.btn_sync_pms.isEnabled():
+            break
+        import time
+
+        time.sleep(0.02)
+
+    assert called_items == [10]
+    w0_after = dlg.table.cellWidget(0, 7)
+    assert w0_after is not None
+    assert len(w0_after.findChildren(QPushButton)) == 0
+    assert any("Trovato su Teya" in lbl.text() for lbl in w0_after.findChildren(QLabel))
+    assert w0_after.findChildren(QComboBox)[0].currentData() == "Teya"
+    assert "Verificato Teya" in dlg.quad_sub_lbl.text()
+    assert dlg._session_data["items"][0]["checked"] is True
     dlg.close()

@@ -73,6 +73,15 @@ class CreditsAuditSettingsWidget(QWidget):
         btn_auto = QPushButton(self.tr("🔍 Auto-rileva Metodi di Pagamento dal PMS"))
         btn_auto.clicked.connect(self._on_auto_detect)
         map_lay.addWidget(btn_auto)
+
+        gw_form = QFormLayout()
+        self.verification_sources_edit = QLineEdit()
+        self.verification_sources_edit.setPlaceholderText(self.tr("es. WorldLine, SumUp, Teya"))
+        self.verification_sources_edit.setToolTip(
+            self.tr("Fonti/gateway selezionabili quando spunti un accredito (es. Verificato WorldLine, SumUp, Teya).")
+        )
+        gw_form.addRow(self.tr("Fonti / Gateway verifica spunta:"), self.verification_sources_edit)
+        map_lay.addLayout(gw_form)
         root.addWidget(map_grp)
 
         # 2. Recapiti e Canale predefinito
@@ -145,6 +154,8 @@ class CreditsAuditSettingsWidget(QWidget):
         self.email_subject_edit.setText(str(cfg.get("email_subject") or ""))
         self.email_body_edit.setPlainText(str(cfg.get("email_template") or ""))
         self.wa_body_edit.setPlainText(str(cfg.get("whatsapp_template") or ""))
+        v_sources = cfg.get("verification_sources") or ["WorldLine", "SumUp", "Teya"]
+        self.verification_sources_edit.setText(", ".join(str(s).strip() for s in v_sources if str(s).strip()))
 
     def _on_auto_detect(self) -> None:
         """Richiede al Server l'auto-rilevamento dei `PaymentActives` dal PMS (`_on_auto_detect`)."""
@@ -165,9 +176,11 @@ class CreditsAuditSettingsWidget(QWidget):
             gk: [t.strip() for t in self._group_name_edits[gk].text().split(",") if t.strip()]
             for gk in TARGET_GROUP_KEYS
         }
+        v_sources = [t.strip() for t in self.verification_sources_edit.text().split(",") if t.strip()]
         payload = {
             "group_payment_active_ids": self._group_ids,
             "group_payment_active_names": names_map,
+            "verification_sources": v_sources or ["WorldLine", "SumUp", "Teya"],
             "default_delivery_channel": self.channel_combo.currentData() or "email",
             "email_recipients": self.email_recips_edit.text().strip(),
             "whatsapp_recipients": self.wa_recips_edit.text().strip(),
