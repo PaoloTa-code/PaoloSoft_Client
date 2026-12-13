@@ -135,3 +135,52 @@ def test_credits_audit_dialog_defaults_postit_breakdown_and_teya_captcha(monkeyp
     assert tile is not None
     assert tile.shortcut == "Ctrl+I"
     dlg.close()
+
+
+def test_credits_audit_sync_from_pms_starts_background_task(monkeypatch) -> None:
+    """Verifica che `sync_from_pms` usi `BackgroundTask` con `pass_progress_cb=True` e `worker.start()` (`test_credits_audit_sync_from_pms_starts_background_task`)."""
+    app = QApplication.instance() or QApplication([])
+
+    from features.credits_audit.ui import credits_audit_dialog as cad_mod
+    from ui.ports_adapter import register_ui_ports_defaults
+
+    register_ui_ports_defaults()
+
+    synced_payload = {
+        "audit_date": "2026-12-13",
+        "status": "OPEN",
+        "selected_groups": list(DEFAULT_SELECTED_GROUPS),
+        "items": [],
+        "unmatched_entries": [],
+        "teya_unmatched": [],
+    }
+
+    class _FakeCore:
+        def get_credits_audit_config(self):
+            return {"last_selected_groups": list(DEFAULT_SELECTED_GROUPS)}
+
+        def get_credits_audit_session(self, _d):
+            return None
+
+        def sync_credits_audit_session(self, _d, **_kw):
+            if _kw.get("progress_cb"):
+                _kw["progress_cb"](1, 2, "Test sync...")
+            return synced_payload
+
+    monkeypatch.setattr(cad_mod, "get_core_service_client", lambda: _FakeCore())
+    dlg = cad_mod.CreditsAuditDialog(initial_date=date(2026, 12, 13), auto_load_saved=False)
+    dlg.sync_from_pms()
+
+    # Attendi il completamento del QThread reale
+    for _ in range(100):
+        app.processEvents()
+        if dlg.btn_sync_pms.isEnabled():
+            break
+        import time
+
+        time.sleep(0.02)
+
+    assert dlg.btn_sync_pms.isEnabled() is True
+    assert dlg.btn_verify_teya.isEnabled() is True
+    assert dlg._session_data is not None
+    dlg.close()

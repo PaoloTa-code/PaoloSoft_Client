@@ -398,12 +398,17 @@ class CreditsAuditHistoryWidget(QWidget):
             self._active_worker = None
             QMessageBox.warning(self, self.tr("Errore sincronizzazione"), str(err))
 
-        self._active_worker = create_background_task(
+        worker = create_background_task(
             _task,
-            on_progress=_on_prog,
-            on_result=_on_done,
-            on_error=_on_err,
+            pass_progress_cb=True,
+            parent=self,
         )
+        worker.step_progress.connect(_on_prog)
+        worker.result_ready.connect(_on_done)
+        worker.error.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        self._active_worker = worker
+        worker.start()
 
     def export_summary_pdf(self) -> None:
         """Esporta il PDF A4 Landscape del riepilogo periodo (`export_summary_pdf`)."""

@@ -744,12 +744,17 @@ class CreditsAuditDialog(QDialog):
             self._active_worker = None
             QMessageBox.warning(self, self.tr("Errore sincronizzazione PMS"), str(err))
 
-        self._active_worker = create_background_task(
+        worker = create_background_task(
             _task,
-            on_progress=_on_prog,
-            on_result=_on_done,
-            on_error=_on_err,
+            pass_progress_cb=True,
+            parent=self,
         )
+        worker.step_progress.connect(_on_prog)
+        worker.result_ready.connect(_on_done)
+        worker.error.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        self._active_worker = worker
+        worker.start()
 
     def verify_with_teya(self) -> None:
         """Avvia su richiesta il confronto delle transazioni del giorno con Teya (`verify_with_teya`)."""
@@ -809,12 +814,17 @@ class CreditsAuditDialog(QDialog):
                 return
             QMessageBox.warning(self, self.tr("Errore verifica Teya"), str(err))
 
-        self._active_worker = create_background_task(
+        worker = create_background_task(
             _task,
-            on_progress=_on_prog,
-            on_result=_on_done,
-            on_error=_on_err,
+            pass_progress_cb=True,
+            parent=self,
         )
+        worker.step_progress.connect(_on_prog)
+        worker.result_ready.connect(_on_done)
+        worker.error.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        self._active_worker = worker
+        worker.start()
 
     # ------------------------------------------------------------------
     # Applicazione dati & filtri multiselezione
