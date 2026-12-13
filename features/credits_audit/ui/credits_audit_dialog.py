@@ -444,7 +444,8 @@ class CreditsAuditDialog(QDialog):
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(7, 310)
         hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table, 3)
 
@@ -1111,11 +1112,7 @@ class CreditsAuditDialog(QDialog):
                     f.setBold(True)
                     amt_item.setFont(f)
 
-                teya_item = QTableWidgetItem(str(it.get("teya_message") or ""))
-                if teya_status == TEYA_MATCH_MATCHED:
-                    teya_item.setForeground(QColor("#166534"))
-                elif teya_status in (TEYA_MATCH_CIRCUIT_MISMATCH, TEYA_MATCH_NOT_FOUND):
-                    teya_item.setForeground(QColor("#B45309"))
+                teya_item = QTableWidgetItem("")
 
                 note_item = QTableWidgetItem(str(it.get("operator_note") or ""))
                 note_item.setFlags(
@@ -1176,9 +1173,9 @@ class CreditsAuditDialog(QDialog):
                         )
                         cb_src.setProperty("verification_source", src)
                         cb_src.setStyleSheet(
-                            "QCheckBox { font-size: 11px; font-weight: 700; color: #065F46; spacing: 3px; }"
+                            "QCheckBox { font-size: 11px; font-weight: 600; color: #065F46; spacing: 3px; }"
                             if is_selected
-                            else "QCheckBox { font-size: 11px; color: #334155; spacing: 3px; }"
+                            else "QCheckBox { font-size: 11px; font-weight: 600; color: #334155; spacing: 3px; }"
                         )
                         cb_src.blockSignals(True)
                         cb_src.setChecked(is_selected)
