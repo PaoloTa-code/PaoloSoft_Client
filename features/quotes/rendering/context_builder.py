@@ -424,9 +424,27 @@ class DocumentContextBuilder:
         for m in document.meetings:
             if m.meeting_date:
                 m_name = months_list[m.meeting_date.month]
-                date_str = f"{m.meeting_date.day} {m_name} {m.meeting_date.year}"
+                end_d = getattr(m, "effective_end_date", None) or m.meeting_date
+                if end_d > m.meeting_date:
+                    end_m_name = months_list[end_d.month]
+                    if end_d.month == m.meeting_date.month and end_d.year == m.meeting_date.year:
+                        date_str = f"{m.meeting_date.day} - {end_d.day} {m_name} {m.meeting_date.year}"
+                    else:
+                        date_str = (
+                            f"{m.meeting_date.day} {m_name} {m.meeting_date.year} - "
+                            f"{end_d.day} {end_m_name} {end_d.year}"
+                        )
+                    end_date_str = f"{end_d.day} {end_m_name} {end_d.year}"
+                else:
+                    date_str = f"{m.meeting_date.day} {m_name} {m.meeting_date.year}"
+                    end_date_str = date_str
             else:
                 date_str = ""
+                end_date_str = ""
+
+            eff_s_t, eff_e_t = m.effective_time_range
+            explicit_time = bool((getattr(m, "start_time", "") or "").strip() and (getattr(m, "end_time", "") or "").strip())
+            time_range_str = f"{eff_s_t} - {eff_e_t}" if explicit_time else ""
 
             occupancy = m.occupancy_details or ""
             snapshot_max = m.max_occupancy
@@ -447,6 +465,11 @@ class DocumentContextBuilder:
                 "snapshot_meeting_room_description": desc,
                 "snapshot_max_occupancy": snapshot_max,
                 "date_str": date_str,
+                "end_date_str": end_date_str,
+                "duration_days": getattr(m, "duration_days", 1),
+                "start_time": getattr(m, "start_time", "") or "",
+                "end_time": getattr(m, "end_time", "") or "",
+                "time_range_str": time_range_str,
                 "duration_slot": m.duration_slot,
                 "layout": m.layout,
                 "occupancy_details": occupancy,

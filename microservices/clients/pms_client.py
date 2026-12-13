@@ -516,6 +516,37 @@ class PmsServiceClient(BaseServiceClient):
                         }
                         for r in request.rooms
                     ],
+                    "meetings": [
+                        {
+                            "meeting_room_name": m.meeting_room_name,
+                            "start_date": m.start_date.isoformat(),
+                            "end_date": m.end_date.isoformat(),
+                            "start_time": m.start_time,
+                            "end_time": m.end_time,
+                            "quantity": max(1, int(m.quantity or 1)),
+                            "list_total_price": round(float(m.list_total_price), 2),
+                            "agreed_total_price": round(float(m.agreed_total_price), 2),
+                            "meeting_room_id": m.meeting_room_id,
+                            "meeting_room_name_it": m.meeting_room_name_it,
+                            "meeting_room_name_en": m.meeting_room_name_en,
+                            "duration_slot": m.duration_slot,
+                            "layout_name": m.layout_name,
+                            "max_occupancy": int(m.max_occupancy or 0),
+                            "occupancy_details": m.occupancy_details,
+                            "pms_resource_type_id": m.pms_resource_type_id,
+                            "pms_resource_id": m.pms_resource_id,
+                            "pms_resource_code": m.pms_resource_code,
+                            "pms_layout_id": m.pms_layout_id,
+                            "charge_category_id": m.charge_category_id,
+                            "rate_id": m.rate_id,
+                            "master_room_index": m.master_room_index,
+                            "master_reserved_resource_id": m.master_reserved_resource_id,
+                            "stay_note": m.stay_note,
+                            "cleaning_note": m.cleaning_note,
+                            "meal_note": m.meal_note,
+                        }
+                        for m in (getattr(request, "meetings", ()) or ())
+                    ],
                     "rate_plan_name": request.rate_plan_name,
                     "reservation_note": request.reservation_note,
                     "disable_auto_messages": request.disable_auto_messages,
@@ -567,6 +598,10 @@ class PmsServiceClient(BaseServiceClient):
                         for c in (getattr(request, "bill_charges", ()) or ())
                     ],
                     "series_group_id": getattr(request, "series_group_id", None),
+                    "company_name": getattr(request, "company_name", None),
+                    "market_segment_id": getattr(request, "market_segment_id", None),
+                    "allow_meeting_overbooking": bool(getattr(request, "allow_meeting_overbooking", False)),
+                    "attach_to_existing_reservation": bool(getattr(request, "attach_to_existing_reservation", False)),
                     "headless": headless,
                 },
                 progress_cb=progress_cb,
@@ -1376,3 +1411,117 @@ class PmsServiceClient(BaseServiceClient):
             params["headless"] = "true" if headless else "false"
         res = self._http().post("/api/v1/pms/pos-catalog/sync", params=params)
         return self._parse_pos_catalog_payload(res)
+
+    def get_time_resources(
+        self,
+        *,
+        force_refresh: bool = False,
+        unattended: bool = True,
+        layer1_only: bool = True,
+    ) -> dict[str, Any]:
+        """Recupera dal Server il catalogo sale meeting (risorse orarie), layout e segmenti mercato PMS (`get_time_resources`).
+
+        Args:
+            force_refresh (bool): Se `True`, forza l'aggiornamento live ignorando la cache lato Server.
+            unattended (bool): Se `True`, opera senza interazioni browser bloccanti.
+            layer1_only (bool): Se `True`, limita la chiamata al solo Layer 1 HTTP diretto.
+
+        Returns:
+            dict[str, Any]: Dizionario con `time_resource_types`, `meeting_rooms`, `layouts`, `market_segments` e `warning`.
+        """
+        try:
+            res = self._http().get(
+                "/api/v1/pms/time-resources",
+                params={
+                    "force_refresh": "true" if force_refresh else "false",
+                    "unattended": "true" if unattended else "false",
+                    "layer1_only": "true" if layer1_only else "false",
+                },
+            )
+            if isinstance(res, dict):
+                return res
+        except ServiceClientError as exc:
+            return {
+                "ok": False,
+                "source": "fallback",
+                "time_resource_types": [],
+                "meeting_rooms": [],
+                "layouts": [],
+                "market_segments": [],
+                "warning": str(exc),
+            }
+        return {
+            "ok": False,
+            "source": "fallback",
+            "time_resource_types": [],
+            "meeting_rooms": [],
+            "layouts": [],
+            "market_segments": [],
+            "warning": "Risposta risorse orarie PMS non valida.",
+        }
+
+    def check_time_resource_availability(
+        self,
+        *,
+        start_date: date | str,
+        end_date: date | str,
+        start_time: str = "09:00",
+        end_time: str = "18:00",
+        resource_type_id: str = "",
+        resource_id: str = "",
+        exclude_reserved_resource_id: Optional[str] = None,
+        unattended: bool = True,
+        layer1_only: bool = True,
+    ) -> dict[str, Any]:
+        """Verifica dal Server la disponibilità oraria in tempo reale di una sala meeting su TeamSystem (`check_time_resource_availability`).
+
+        Args:
+            start_date (date | str): Data inizio evento.
+            end_date (date | str): Data fine evento.
+            start_time (str): Orario inizio `HH:MM`.
+            end_time (str): Orario fine `HH:MM`.
+            resource_type_id (str): ID opzionale tipologia risorsa oraria.
+            resource_id (str): ID opzionale della singola sala fisica.
+            exclude_reserved_resource_id (Optional[str]): Eventuale `ReservedResource.id` da escludere.
+            unattended (bool): Se `True`, evita aperture browser interattive.
+            layer1_only (bool): Se `True`, utilizza solo Layer 1 HTTP diretto.
+
+        Returns:
+            dict[str, Any]: Dizionario con `checked`, `available`, `available_resource_ids` e `available_resources`.
+        """
+        s_iso = start_date.isoformat() if hasattr(start_date, "isoformat") else str(start_date)[:10]
+        e_iso = end_date.isoformat() if hasattr(end_date, "isoformat") else str(end_date)[:10]
+        try:
+            res = self._http().post(
+                "/api/v1/pms/time-resources/availability",
+                json={
+                    "start_date": s_iso,
+                    "end_date": e_iso,
+                    "start_time": str(start_time or "09:00").strip()[:5],
+                    "end_time": str(end_time or "18:00").strip()[:5],
+                    "resource_type_id": str(resource_type_id or "").strip(),
+                    "resource_id": str(resource_id or "").strip(),
+                    "exclude_reserved_resource_id": exclude_reserved_resource_id,
+                    "unattended": bool(unattended),
+                    "layer1_only": bool(layer1_only),
+                },
+            )
+            if isinstance(res, dict):
+                return res
+        except ServiceClientError as exc:
+            return {
+                "ok": False,
+                "checked": False,
+                "available": None,
+                "available_resource_ids": [],
+                "available_resources": [],
+                "warning": str(exc),
+            }
+        return {
+            "ok": False,
+            "checked": False,
+            "available": None,
+            "available_resource_ids": [],
+            "available_resources": [],
+            "warning": "Risposta disponibilità sala meeting non valida.",
+        }

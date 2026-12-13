@@ -2,6 +2,7 @@
 from __future__ import annotations
 from core.exceptions import SettingsPortNotRegisteredError
 
+from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -27,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
+from core.service_ports import get_pms_service_client
 from .common import _get_supported_languages
 from .layout_dialog import LayoutEditDialog
 from .registry import SettingsPageRegistry
@@ -114,7 +116,40 @@ class MeetingRoomDialog(QDialog):
         common_form.addRow(self.tr("Tariffa Netta Predefinita (€):"), self.net_rate_input)
         common_form.addRow(self.tr("Capienza Massima Generale (Pax):"), self.max_pax_input)
 
-        self.pms_send_cb = QCheckBox(self.tr("Invia automaticamente la Sala Meeting sul conto TeamSystem PMS"))
+        # Collegamento Risorsa Oraria TeamSystem PMS (nativo)
+        self.pms_time_resource_combo = QComboBox()
+        self.pms_time_resource_combo.addItem(self.tr("Auto (Abbinamento per nome sala)"), None)
+        self.refresh_pms_rooms_btn = QPushButton(self.tr("↻ Carica Sale PMS"))
+        self.refresh_pms_rooms_btn.setMaximumWidth(140)
+        self.refresh_pms_rooms_btn.clicked.connect(lambda: self._load_pms_time_resources(force_refresh=True))
+        pms_tr_row = QHBoxLayout()
+        pms_tr_row.setContentsMargins(0, 0, 0, 0)
+        pms_tr_row.setSpacing(6)
+        pms_tr_row.addWidget(self.pms_time_resource_combo, 1)
+        pms_tr_row.addWidget(self.refresh_pms_rooms_btn)
+
+        self.default_start_time_input = QLineEdit()
+        self.default_start_time_input.setPlaceholderText("09:00")
+        self.default_start_time_input.setMaximumWidth(75)
+        self.default_end_time_input = QLineEdit()
+        self.default_end_time_input.setPlaceholderText("18:00")
+        self.default_end_time_input.setMaximumWidth(75)
+        def_time_row = QHBoxLayout()
+        def_time_row.setContentsMargins(0, 0, 0, 0)
+        def_time_row.setSpacing(6)
+        def_time_row.addWidget(QLabel(self.tr("Dalle")))
+        def_time_row.addWidget(self.default_start_time_input)
+        def_time_row.addWidget(QLabel(self.tr("alle")))
+        def_time_row.addWidget(self.default_end_time_input)
+        def_time_row.addStretch()
+
+        common_form.addRow(self.tr("Sala PMS (Risorsa Oraria):"), pms_tr_row)
+        common_form.addRow(self.tr("Orario Default PMS:"), def_time_row)
+        self._load_pms_time_resources(force_refresh=False)
+
+        self.pms_send_cb = QCheckBox(
+            self.tr("Addebito POS legacy (solo se non inserita come Risorsa Oraria PMS)")
+        )
         self.pms_product_combo = QComboBox()
         self.pms_product_combo.addItem(self.tr("-- Nessun articolo POS collegato --"), None)
         try:
@@ -251,6 +286,13 @@ class MeetingRoomDialog(QDialog):
                 self._pms_vat_id = getattr(room, "pms_vat_id", None)
                 self.pms_desc_input.setText(str(getattr(room, "pms_description", "") or ""))
                 self.pms_send_cb.setChecked(bool(getattr(room, "send_to_pms", False)))
+                self.default_start_time_input.setText(str(getattr(room, "default_start_time", "") or ""))
+                self.default_end_time_input.setText(str(getattr(room, "default_end_time", "") or ""))
+                self._select_saved_pms_time_resource(
+                    resource_id=str(getattr(room, "pms_resource_id", "") or "").strip(),
+                    resource_code=str(getattr(room, "pms_resource_code", "") or "").strip(),
+                    resource_type_id=str(getattr(room, "pms_resource_type_id", "") or "").strip(),
+                )
                 saved_pid = str(getattr(room, "pms_product_id", "") or "").strip()
                 if saved_pid:
                     self.pms_product_combo.blockSignals(True)
@@ -276,6 +318,7 @@ class MeetingRoomDialog(QDialog):
                         "max_occupancy": lay.max_occupancy or 30,
                         "is_default": bool(lay.is_default),
                         "sort_order": lay.sort_order,
+                        "pms_layout_id": getattr(lay, "pms_layout_id", None),
                     })
         else:
             self.order_input.setValue(len(rooms))
@@ -426,6 +469,10 @@ class MeetingRoomDialog(QDialog):
             "name": {code: inp.text().strip() for code, inp in self.name_inputs.items()},
             "description": {code: inp.toPlainText() for code, inp in self.desc_inputs.items()},
         }
+        sel_tr = self.pms_time_resource_combo.currentData()
+        pms_rt_id = str(sel_tr.get("resource_type_id") or "").strip() if isinstance(sel_tr, dict) else None
+        pms_res_id = str(sel_tr.get("id") or "").strip() if isinstance(sel_tr, dict) else None
+        pms_res_code = str(sel_tr.get("code") or "").strip() if isinstance(sel_tr, dict) else ""
         payload = {
             "sort_order": self.order_input.value(),
             "default_net_rate": self.net_rate_input.value(),
@@ -436,6 +483,11 @@ class MeetingRoomDialog(QDialog):
             "pms_vat_id": self._pms_vat_id,
             "pms_description": self.pms_desc_input.text().strip(),
             "send_to_pms": bool(self.pms_send_cb.isChecked()),
+            "pms_resource_type_id": pms_rt_id or None,
+            "pms_resource_id": pms_res_id or None,
+            "pms_resource_code": pms_res_code,
+            "default_start_time": self.default_start_time_input.text().strip()[:5],
+            "default_end_time": self.default_end_time_input.text().strip()[:5],
             "translations": translations,
             "layouts": [
                 {
@@ -443,6 +495,7 @@ class MeetingRoomDialog(QDialog):
                     "max_occupancy": l_item.get("max_occupancy", 30),
                     "sort_order": idx,
                     "is_default": bool(l_item.get("is_default", False)),
+                    "pms_layout_id": l_item.get("pms_layout_id"),
                 }
                 for idx, l_item in enumerate(self.layouts_data)
             ],
@@ -490,3 +543,77 @@ class MeetingRoomDialog(QDialog):
         if data is not None:
             return str(getattr(data, "id", "") or "").strip() or None
         return None
+
+    def _load_pms_time_resources(self, *, force_refresh: bool = False) -> None:
+        """Popola la combobox delle sale meeting (risorse orarie) dal PMS via HTTP (`_load_pms_time_resources`).
+
+        Args:
+            force_refresh (bool): Se `True`, richiede al Server il refresh live dal PMS.
+        """
+        prev_data = self.pms_time_resource_combo.currentData()
+        prev_id = str(prev_data.get("id") or "") if isinstance(prev_data, dict) else ""
+        prev_code = str(prev_data.get("code") or "") if isinstance(prev_data, dict) else ""
+        prev_rt_id = str(prev_data.get("resource_type_id") or "") if isinstance(prev_data, dict) else ""
+
+        rooms_list: list[dict] = []
+        try:
+            res = get_pms_service_client().get_time_resources(
+                force_refresh=force_refresh,
+                unattended=True,
+                layer1_only=True,
+            )
+            if isinstance(res, dict):
+                rooms_list = [r for r in (res.get("meeting_rooms") or []) if isinstance(r, dict) and r.get("id")]
+        except Exception:
+            rooms_list = []
+
+        self.pms_time_resource_combo.blockSignals(True)
+        self.pms_time_resource_combo.clear()
+        self.pms_time_resource_combo.addItem(self.tr("Auto (Abbinamento per nome sala)"), None)
+        for rm in rooms_list:
+            code = str(rm.get("code") or "").strip()
+            rt_name = str(rm.get("resource_type_name") or "").strip()
+            label = f"{code} ({rt_name})" if (code and rt_name) else (code or rm["id"])
+            self.pms_time_resource_combo.addItem(label, rm)
+        self.pms_time_resource_combo.blockSignals(False)
+        if prev_id or prev_code:
+            self._select_saved_pms_time_resource(
+                resource_id=prev_id,
+                resource_code=prev_code,
+                resource_type_id=prev_rt_id,
+            )
+
+    def _select_saved_pms_time_resource(
+        self,
+        *,
+        resource_id: str,
+        resource_code: str,
+        resource_type_id: str,
+    ) -> None:
+        """Seleziona nella combobox la risorsa oraria PMS salvata o aggiunge un placeholder coerente (`_select_saved_pms_time_resource`).
+
+        Args:
+            resource_id (str): ID `Resource.id` salvato.
+            resource_code (str): Codice/nome sala PMS salvato.
+            resource_type_id (str): ID `ResourceType.id` salvato.
+        """
+        if not resource_id and not resource_code:
+            self.pms_time_resource_combo.setCurrentIndex(0)
+            return
+        for idx in range(1, self.pms_time_resource_combo.count()):
+            d = self.pms_time_resource_combo.itemData(idx)
+            if not isinstance(d, dict):
+                continue
+            if resource_id and str(d.get("id") or "") == resource_id:
+                self.pms_time_resource_combo.setCurrentIndex(idx)
+                return
+            if resource_code and str(d.get("code") or "").strip().lower() == resource_code.lower():
+                self.pms_time_resource_combo.setCurrentIndex(idx)
+                return
+        placeholder = {
+            "id": resource_id,
+            "code": resource_code or resource_id,
+            "resource_type_id": resource_type_id,
+        }
+        self.pms_time_resource_combo.addItem(f"{placeholder['code']} (salvata)", placeholder)
+        self.pms_time_resource_combo.setCurrentIndex(self.pms_time_resource_combo.count() - 1)

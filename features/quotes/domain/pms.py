@@ -16,6 +16,7 @@ from services.contracts.pms import (
     PMS_RESERVATION_STATUSES,
     PmsBillChargeItem,
     PmsInsertionResult,
+    PmsMeetingRoomReservationItem,
     PmsOptionExpirationBatchResult,
     PmsOptionExpirationItemResult,
     PmsPaymentMethod,
@@ -137,15 +138,21 @@ def render_option_release_template(template: str, context: dict[str, Any]) -> st
     return _OPTION_RELEASE_PLACEHOLDER_RE.sub(_replace, str(template))
 
 
-def build_pms_bill_charges_from_document(doc: Document) -> tuple[PmsBillChargeItem, ...]:
-    """Costruisce gli addebiti POS (`PmsBillChargeItem`) associati a supplementi e sale meeting del documento (`build_pms_bill_charges_from_document`).
+def build_pms_bill_charges_from_document(
+    doc: Document,
+    *,
+    include_meetings: bool = True,
+) -> tuple[PmsBillChargeItem, ...]:
+    """Costruisce gli addebiti POS (`PmsBillChargeItem`) associati a supplementi ed eventualmente sale meeting (`build_pms_bill_charges_from_document`).
 
     Esclude le righe con `send_to_pms=False` e gli omaggi a `0,00 €` (`default_price <= 0`).
-    Ogni addebito viene aggregato in una singola riga alla data di check-in (o data meeting per le sale)
-    con quantità effettiva totale (`calculate_effective_pms_quantity`).
+    Quando le sale meeting vengono inserite come risorse orarie native TeamSystem (`ReservedResource`),
+    impostare `include_meetings=False` per evitare doppia fatturazione sul conto prenotazione.
 
     Args:
         doc (Document): Entità di dominio preventivo o conferma.
+        include_meetings (bool): Se `True` (default compatibile), include le sale con `send_to_pms=True` come POS extra;
+            se `False`, esclude le sale meeting perché gestite come risorse orarie native sul PMS.
 
     Returns:
         tuple[PmsBillChargeItem, ...]: Tupla ordinata degli addebiti pronti per l'invio su conto PMS.
@@ -181,33 +188,111 @@ def build_pms_bill_charges_from_document(doc: Document) -> tuple[PmsBillChargeIt
             )
         )
 
-    for meeting in doc.meetings:
-        if not bool(getattr(meeting, "send_to_pms", False)):
-            continue
-        unit_gross = round_currency(float(meeting.unit_gross_rate or 0.0))
-        if unit_gross <= 0.0:
-            continue
-        qty = max(1, int(meeting.quantity or 1))
-        desc = str(getattr(meeting, "pms_description", "") or meeting.snapshot_meeting_room_name or "").strip()
-        cat_name = str(getattr(meeting, "pms_charge_category_name", "") or "").strip() or "Servizi"
-        charges.append(
-            PmsBillChargeItem(
-                charge_category_name=cat_name,
-                description=desc or "Sala Meeting",
-                unit_price_eur=unit_gross,
-                quantity=qty,
-                competence_date=meeting.meeting_date or doc.stay_period.check_in,
-                reservation_code=str(doc.hash_id or ""),
-                booker_name=booker_name,
-                charge_category_id=str(getattr(meeting, "pms_charge_category_id", "") or "").strip(),
-                vat_id=str(getattr(meeting, "pms_vat_id", "") or "").strip(),
-                pms_product_id=str(getattr(meeting, "pms_product_id", "") or "").strip(),
-                target_room_index=None,
-                dedupe_scope="exact",
+    if include_meetings:
+        for meeting in doc.meetings:
+            if not bool(getattr(meeting, "send_to_pms", False)):
+                continue
+            unit_gross = round_currency(float(meeting.unit_gross_rate or 0.0))
+            if unit_gross <= 0.0:
+                continue
+            qty = max(1, int(meeting.quantity or 1))
+            desc = str(getattr(meeting, "pms_description", "") or meeting.snapshot_meeting_room_name or "").strip()
+            cat_name = str(getattr(meeting, "pms_charge_category_name", "") or "").strip() or "Servizi"
+            charges.append(
+                PmsBillChargeItem(
+                    charge_category_name=cat_name,
+                    description=desc or "Sala Meeting",
+                    unit_price_eur=unit_gross,
+                    quantity=qty,
+                    competence_date=meeting.meeting_date or doc.stay_period.check_in,
+                    reservation_code=str(doc.hash_id or ""),
+                    booker_name=booker_name,
+                    charge_category_id=str(getattr(meeting, "pms_charge_category_id", "") or "").strip(),
+                    vat_id=str(getattr(meeting, "pms_vat_id", "") or "").strip(),
+                    pms_product_id=str(getattr(meeting, "pms_product_id", "") or "").strip(),
+                    target_room_index=None,
+                    dedupe_scope="exact",
+                )
             )
-        )
 
     return tuple(charges)
+
+
+def compute_net_resource_prices(
+    doc: Document,
+    *,
+    has_pms_bill_charges: Optional[bool] = None,
+    include_meetings_as_resources: bool = True,
+) -> tuple[list[float], list[float]]:
+    """Calcola i prezzi netti scontati per camere e sale meeting native sul PMS (`compute_net_resource_prices`).
+
+    Ripartisce in centesimi esatti l'eventuale sconto globale del documento sulle risorse native
+    (camere e, se `include_meetings_as_resources=True`, sale meeting) garantendo la quadratura
+    `Camere + Sale Meeting + Addebiti POS == grand_total`.
+
+    Args:
+        doc (Document): Entità di dominio preventivo o conferma.
+        has_pms_bill_charges (Optional[bool]): Flag esplicito presenza addebiti POS a prezzo pieno; se `None`, dedotto.
+        include_meetings_as_resources (bool): Se `True`, include `doc.meetings` nel pool risorse native PMS.
+
+    Returns:
+        tuple[list[float], list[float]]: Coppia `(net_room_prices, net_meeting_prices)`.
+    """
+    from features.quotes.domain.money import (
+        allocate_proportional_cents,
+        from_cents,
+        to_cents,
+    )
+
+    raw_rooms = [round_currency(r.calculate_total(doc.stay_period)) for r in doc.rooms]
+    raw_meetings = [round_currency(m.calculate_total()) for m in doc.meetings]
+
+    if not raw_rooms and not (include_meetings_as_resources and raw_meetings):
+        return raw_rooms, raw_meetings
+
+    subtotal_cents = to_cents(doc.subtotal)
+    if subtotal_cents <= 0:
+        return raw_rooms, raw_meetings
+
+    discount_savings_cents = to_cents(doc.discount.calculate_savings(doc.subtotal))
+    if doc.discount.kind == DiscountType.NONE or discount_savings_cents <= 0:
+        return raw_rooms, raw_meetings
+
+    pool_raw = list(raw_rooms) + (list(raw_meetings) if include_meetings_as_resources else [])
+    pool_cents = [to_cents(v) for v in pool_raw]
+    pool_sum_cents = sum(pool_cents)
+    if pool_sum_cents <= 0:
+        return raw_rooms, raw_meetings
+
+    if has_pms_bill_charges is None:
+        has_pms_bill_charges = bool(
+            build_pms_bill_charges_from_document(doc, include_meetings=not include_meetings_as_resources)
+        )
+
+    if has_pms_bill_charges:
+        target_discount_cents = min(pool_sum_cents, discount_savings_cents)
+    else:
+        non_pool_cents = max(0, subtotal_cents - pool_sum_cents)
+        target_discount_cents = allocate_proportional_cents(
+            discount_savings_cents, [pool_sum_cents, non_pool_cents]
+        )[0]
+
+    per_item_discounts = allocate_proportional_cents(
+        min(pool_sum_cents, target_discount_cents), pool_cents
+    )
+    discounted_pool = [
+        from_cents(max(0, raw_c - disc_c))
+        for raw_c, disc_c in zip(pool_cents, per_item_discounts)
+    ]
+
+    room_count = len(raw_rooms)
+    net_rooms = discounted_pool[:room_count]
+    net_meetings = (
+        discounted_pool[room_count:]
+        if include_meetings_as_resources
+        else raw_meetings
+    )
+    return net_rooms, net_meetings
 
 
 def compute_net_room_prices(
@@ -227,47 +312,34 @@ def compute_net_room_prices(
     Returns:
         list[float]: Collezione degli elementi estratti o elaborati.
     """
-    from features.quotes.domain.money import (
-        allocate_proportional_cents,
-        from_cents,
-        to_cents,
+    net_rooms, _ = compute_net_resource_prices(
+        doc,
+        has_pms_bill_charges=has_pms_bill_charges,
+        include_meetings_as_resources=False,
     )
+    return net_rooms
 
-    raw_totals = [round_currency(r.calculate_total(doc.stay_period)) for r in doc.rooms]
-    if not raw_totals:
-        return []
 
-    subtotal_cents = to_cents(doc.subtotal)
-    if subtotal_cents <= 0:
-        return raw_totals
+def compute_net_meeting_prices(
+    doc: Document,
+    *,
+    has_pms_bill_charges: Optional[bool] = None,
+) -> list[float]:
+    """Calcola i prezzi netti scontati (IVA inclusa) delle sale meeting inserite come risorse native PMS (`compute_net_meeting_prices`).
 
-    discount_savings_cents = to_cents(doc.discount.calculate_savings(doc.subtotal))
-    if doc.discount.kind == DiscountType.NONE or discount_savings_cents <= 0:
-        return raw_totals
+    Args:
+        doc (Document): Entità di dominio preventivo o conferma.
+        has_pms_bill_charges (Optional[bool]): Flag opzionale presenza addebiti POS a prezzo pieno.
 
-    raw_cents = [to_cents(v) for v in raw_totals]
-    rooms_sum_cents = sum(raw_cents)
-    if rooms_sum_cents <= 0:
-        return raw_totals
-
-    if has_pms_bill_charges is None:
-        has_pms_bill_charges = bool(build_pms_bill_charges_from_document(doc))
-
-    if has_pms_bill_charges:
-        target_discount_cents = min(rooms_sum_cents, discount_savings_cents)
-    else:
-        extras_cents = max(0, subtotal_cents - rooms_sum_cents)
-        target_discount_cents = allocate_proportional_cents(
-            discount_savings_cents, [rooms_sum_cents, extras_cents]
-        )[0]
-
-    per_room_discounts = allocate_proportional_cents(
-        min(rooms_sum_cents, target_discount_cents), raw_cents
+    Returns:
+        list[float]: Elenco dei totali lordi concordati per ciascuna riga `doc.meetings`.
+    """
+    _, net_meetings = compute_net_resource_prices(
+        doc,
+        has_pms_bill_charges=has_pms_bill_charges,
+        include_meetings_as_resources=True,
     )
-    return [
-        from_cents(max(0, raw_c - disc_c))
-        for raw_c, disc_c in zip(raw_cents, per_room_discounts)
-    ]
+    return net_meetings
 
 
 from features.quotes.domain.pms_note_builder import (
@@ -332,9 +404,141 @@ def validate_document_for_pms(doc: Document, is_group: bool = False) -> Optional
         return f"{doc_type_str} deve essere prima salvato con un codice identificativo ufficiale."
     if not doc.guest_name.first_name.strip() or not doc.guest_name.last_name.strip():
         return "Nome e Cognome dell'ospite sono obbligatori."
-    if not doc.rooms:
-        return "Il documento non contiene alcuna camera da inserire nel PMS."
+    if not doc.rooms and not doc.meetings:
+        return "Il documento non contiene alcuna camera né sala meeting da inserire nel PMS."
     return None
+
+
+def _default_meeting_housekeeping_note(meeting: Any) -> str:
+    """Genera la nota predefinita `HOUSEKEEPING` con pax e allestimento per una sala meeting (`_default_meeting_housekeeping_note`).
+
+    Args:
+        meeting (Any): Riga `MeetingRoomLineItem`.
+
+    Returns:
+        str: Testo operativo sintetico (es. `'30 pax a Platea'`) oppure stringa vuota.
+    """
+    occ = str(getattr(meeting, "occupancy_details", "") or "").strip()
+    layout = str(getattr(meeting, "layout", "") or "").strip()
+    if occ:
+        if layout and layout.casefold() not in occ.casefold():
+            return f"{occ} — {layout}"
+        return occ
+    pax = int(getattr(meeting, "max_occupancy", 0) or 0)
+    parts: list[str] = []
+    if pax > 0:
+        parts.append(f"{pax} pax")
+    if layout:
+        parts.append(layout)
+    return " ".join(parts).strip()
+
+
+def build_pms_meeting_items_from_domain(
+    doc: Document,
+    meeting_rooms_map: Optional[dict[int, Any]] = None,
+    agreed_meeting_prices: Optional[list[float]] = None,
+) -> list[PmsMeetingRoomReservationItem]:
+    """Converte le righe `doc.meetings` in `PmsMeetingRoomReservationItem` pronti per TeamSystem (`build_pms_meeting_items_from_domain`).
+
+    Args:
+        doc (Document): Entità di dominio preventivo o conferma.
+        meeting_rooms_map (Optional[dict[int, Any]]): Mappa opzionale `{meeting_room_id: MeetingRoom|RemoteCatalogItemDto}`.
+        agreed_meeting_prices (Optional[list[float]]): Eventuali prezzi lordi scontati calcolati da `compute_net_resource_prices`.
+
+    Returns:
+        list[PmsMeetingRoomReservationItem]: Lista ordinata di risorse orarie meeting pronte per il PMS.
+    """
+    from features.quotes.domain.line_items import infer_meeting_time_range
+
+    mr_map = meeting_rooms_map or {}
+    prices = (
+        agreed_meeting_prices
+        if agreed_meeting_prices is not None and len(agreed_meeting_prices) == len(doc.meetings)
+        else [round_currency(m.calculate_total()) for m in doc.meetings]
+    )
+    items: list[PmsMeetingRoomReservationItem] = []
+    for meeting, agreed_price in zip(doc.meetings, prices):
+        raw_list_price = round_currency(meeting.calculate_total())
+        mr_obj = mr_map.get(meeting.meeting_room_id) if meeting.meeting_room_id else None
+        mr_it = ""
+        mr_en = ""
+        cat_rt_id = ""
+        cat_res_id = ""
+        cat_res_code = ""
+        cat_def_start = ""
+        cat_def_end = ""
+        cat_layout_id = ""
+        if mr_obj is not None:
+            if hasattr(mr_obj, "get_localized"):
+                mr_it = mr_obj.get_localized("name", "IT")
+                mr_en = mr_obj.get_localized("name", "EN")
+            cat_rt_id = str(getattr(mr_obj, "pms_resource_type_id", "") or "").strip()
+            cat_res_id = str(getattr(mr_obj, "pms_resource_id", "") or "").strip()
+            cat_res_code = str(getattr(mr_obj, "pms_resource_code", "") or "").strip()
+            cat_def_start = str(getattr(mr_obj, "default_start_time", "") or "").strip()
+            cat_def_end = str(getattr(mr_obj, "default_end_time", "") or "").strip()
+            target_lay = str(meeting.layout or "").strip().lower()
+            if target_lay and getattr(mr_obj, "layouts", None):
+                for lay in mr_obj.layouts:
+                    lay_pms = str(getattr(lay, "pms_layout_id", "") or "").strip()
+                    if not lay_pms:
+                        continue
+                    names = []
+                    if hasattr(lay, "get_translations_map"):
+                        names.extend(str(v).strip().lower() for v in lay.get_translations_map("name").values() if v)
+                    elif hasattr(lay, "get_localized"):
+                        names.extend([
+                            str(lay.get_localized("name", "IT") or "").strip().lower(),
+                            str(lay.get_localized("name", "EN") or "").strip().lower(),
+                        ])
+                    if target_lay in names:
+                        cat_layout_id = lay_pms
+                        break
+
+        start_d = meeting.meeting_date or doc.stay_period.check_in
+        end_d = getattr(meeting, "effective_end_date", None) or start_d
+        if end_d < start_d:
+            end_d = start_d
+
+        raw_st = str(getattr(meeting, "start_time", "") or "").strip() or cat_def_start
+        raw_et = str(getattr(meeting, "end_time", "") or "").strip() or cat_def_end
+        eff_start_t, eff_end_t = infer_meeting_time_range(meeting.duration_slot, raw_st, raw_et)
+
+        cleaning_n = str(getattr(meeting, "cleaning_note", "") or "").strip()
+        if not cleaning_n:
+            cleaning_n = _default_meeting_housekeeping_note(meeting)
+
+        items.append(
+            PmsMeetingRoomReservationItem(
+                meeting_room_name=meeting.snapshot_meeting_room_name or mr_it or "Sala Meeting",
+                meeting_room_id=meeting.meeting_room_id,
+                meeting_room_name_it=mr_it,
+                meeting_room_name_en=mr_en,
+                start_date=start_d,
+                end_date=end_d,
+                start_time=eff_start_t,
+                end_time=eff_end_t,
+                quantity=max(1, int(meeting.quantity or 1)),
+                list_total_price=raw_list_price,
+                agreed_total_price=agreed_price,
+                duration_slot=meeting.duration_slot or "",
+                layout_name=meeting.layout or "",
+                max_occupancy=int(meeting.max_occupancy or 0),
+                occupancy_details=meeting.occupancy_details or "",
+                pms_resource_type_id=(str(getattr(meeting, "pms_resource_type_id", "") or "").strip() or cat_rt_id),
+                pms_resource_id=(str(getattr(meeting, "pms_resource_id", "") or "").strip() or cat_res_id),
+                pms_resource_code=(str(getattr(meeting, "pms_resource_code", "") or "").strip() or cat_res_code),
+                pms_layout_id=(str(getattr(meeting, "pms_layout_id", "") or "").strip() or cat_layout_id),
+                charge_category_id="",
+                rate_id="",
+                master_room_index=None,
+                master_reserved_resource_id="",
+                stay_note=str(getattr(meeting, "stay_note", "") or "").strip(),
+                cleaning_note=cleaning_n,
+                meal_note=str(getattr(meeting, "meal_note", "") or "").strip(),
+            )
+        )
+    return items
 
 
 def build_pms_reservation_request_from_domain(
@@ -355,6 +559,10 @@ def build_pms_reservation_request_from_domain(
     convert_existing_option: bool = False,
     manual_deposit_amount: Optional[float] = None,
     bill_charges: Optional[tuple[PmsBillChargeItem, ...]] = None,
+    company_name: Optional[str] = None,
+    market_segment_id: Optional[str] = None,
+    allow_meeting_overbooking: bool = False,
+    attach_to_existing_reservation: bool = False,
 ) -> PmsReservationRequest:
     """Costruisce `PmsReservationRequest` da `Document` puro e cataloghi in memoria senza ORM (`build_pms_reservation_request_from_domain`).
 
@@ -390,6 +598,7 @@ def build_pms_reservation_request_from_domain(
     rt_map = cat.get("room_types") or {}
     bb_map = cat.get("board_bases") or {}
     rp_map = cat.get("rate_plans") or {}
+    mr_map = cat.get("meeting_rooms") or {}
 
     rp_name = doc.rate_plan.name if doc.rate_plan and doc.rate_plan.name else ""
     if doc.rate_plan and doc.rate_plan.rate_plan_id and doc.rate_plan.rate_plan_id in rp_map:
@@ -398,14 +607,16 @@ def build_pms_reservation_request_from_domain(
         if rp_it:
             rp_name = rp_it
 
+    has_native_meetings = bool(doc.meetings)
     eff_bill_charges = (
         tuple(bill_charges)
         if bill_charges is not None
-        else build_pms_bill_charges_from_document(doc)
+        else build_pms_bill_charges_from_document(doc, include_meetings=not has_native_meetings)
     )
-    net_prices = compute_net_room_prices(
+    net_prices, net_meeting_prices = compute_net_resource_prices(
         doc,
         has_pms_bill_charges=bool(eff_bill_charges),
+        include_meetings_as_resources=has_native_meetings,
     )
     room_items: list[PmsRoomReservationItem] = []
     for room, agreed_price in zip(doc.rooms, net_prices):
@@ -453,6 +664,18 @@ def build_pms_reservation_request_from_domain(
                 pms_room_code=room_pms_code,
             )
         )
+
+    meeting_items = build_pms_meeting_items_from_domain(
+        doc,
+        meeting_rooms_map=mr_map,
+        agreed_meeting_prices=net_meeting_prices,
+    )
+
+    eff_check_in = doc.stay_period.check_in
+    eff_check_out = doc.stay_period.check_out
+    if not room_items and meeting_items:
+        eff_check_in = min(m.start_date for m in meeting_items)
+        eff_check_out = max(m.end_date for m in meeting_items)
 
     is_quote = doc.kind == DocumentKind.QUOTATION
     manual_deposit = round_currency(float(manual_deposit_amount or 0.0))
@@ -530,8 +753,8 @@ def build_pms_reservation_request_from_domain(
         last_name=doc.guest_name.last_name.strip(),
         email=(doc.guest_name.email or "").strip(),
         phone=(doc.guest_name.phone or "").strip(),
-        check_in=doc.stay_period.check_in,
-        check_out=doc.stay_period.check_out,
+        check_in=eff_check_in,
+        check_out=eff_check_out,
         rooms=tuple(room_items),
         rate_plan_name=rp_name or "Tariffa Flessibile",
         reservation_note=note_text,
@@ -555,6 +778,11 @@ def build_pms_reservation_request_from_domain(
             else None
         ),
         bill_charges=eff_bill_charges,
+        meetings=tuple(meeting_items),
+        company_name=(str(company_name).strip() if company_name else None),
+        market_segment_id=(str(market_segment_id).strip() if market_segment_id else None),
+        allow_meeting_overbooking=bool(allow_meeting_overbooking),
+        attach_to_existing_reservation=bool(attach_to_existing_reservation and existing_pms_code),
     )
 
 

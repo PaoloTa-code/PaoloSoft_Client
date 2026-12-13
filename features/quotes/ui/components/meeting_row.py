@@ -1,7 +1,7 @@
 """Modulo `features/quotes/ui/components/meeting_row.py` dedicato a sala meeting riga (del modulo Preventivi e Conferme)."""
 import re
 from typing import Any, Callable, Optional
-from PyQt6.QtCore import Qt, QDate
+from PyQt6.QtCore import Qt, QDate, QTime
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
@@ -10,14 +10,20 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
+    QTimeEdit,
+    QVBoxLayout,
+    QWidget,
 )
 
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
 from core.paths import resource_path
-from features.quotes.domain.line_items import MeetingRoomLineItem
+from features.quotes.domain.line_items import MeetingRoomLineItem, infer_meeting_time_range
 from features.quotes.domain.value_objects import Language
 from features.quotes.ui.components.base import GeneratorRowComponent
 from features.quotes.ui.components.catalog_snapshot import CatalogSnapshot
@@ -83,7 +89,22 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("dd/MM/yyyy")
         self.date_edit.setDate(default_date)
-        self.date_edit.setMaximumWidth(130)
+        self.date_edit.setMaximumWidth(120)
+
+        self.end_date_edit = QDateEdit()
+        self.end_date_edit.setCalendarPopup(True)
+        self.end_date_edit.setDisplayFormat("dd/MM/yyyy")
+        self.end_date_edit.setDate(default_date)
+        self.end_date_edit.setMaximumWidth(120)
+        self._last_start_qdate: QDate = QDate(default_date)
+
+        dates_row = QHBoxLayout()
+        dates_row.setContentsMargins(0, 0, 0, 0)
+        dates_row.setSpacing(6)
+        dates_row.addWidget(self.date_edit)
+        dates_row.addWidget(QLabel(self.tr("al")))
+        dates_row.addWidget(self.end_date_edit)
+        dates_row.addStretch()
 
         self.duration_combo = QComboBox()
         self.duration_combo.setEditable(True)
@@ -94,6 +115,25 @@ class MeetingRowComponent(GeneratorRowComponent):
                 "Full Day (8 ore)",
             ]
         )
+
+        self.start_time_edit = QTimeEdit()
+        self.start_time_edit.setDisplayFormat("HH:mm")
+        self.start_time_edit.setTime(QTime(14, 0))
+        self.start_time_edit.setMaximumWidth(80)
+
+        self.end_time_edit = QTimeEdit()
+        self.end_time_edit.setDisplayFormat("HH:mm")
+        self.end_time_edit.setTime(QTime(18, 0))
+        self.end_time_edit.setMaximumWidth(80)
+
+        times_row = QHBoxLayout()
+        times_row.setContentsMargins(0, 0, 0, 0)
+        times_row.setSpacing(6)
+        times_row.addWidget(QLabel(self.tr("Dalle")))
+        times_row.addWidget(self.start_time_edit)
+        times_row.addWidget(QLabel(self.tr("alle")))
+        times_row.addWidget(self.end_time_edit)
+        times_row.addStretch()
 
         self.layout_combo = QComboBox()
 
@@ -118,20 +158,87 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.qty_combo.addItems([str(i) for i in range(1, 21)])
         self.qty_combo.setCurrentText("1")
 
+        self.notes_toggle_btn = QPushButton(self.tr("▶ Note PMS Sala (opzionali)"))
+        self.notes_toggle_btn.setCheckable(True)
+        self.notes_toggle_btn.setChecked(False)
+        self.notes_toggle_btn.setFlat(True)
+        self.notes_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.notes_toggle_btn.setStyleSheet("text-align: left; color: #475569; font-weight: bold;")
+
+        self.notes_container = QWidget()
+        notes_form = QFormLayout(self.notes_container)
+        notes_form.setContentsMargins(4, 2, 0, 2)
+        notes_form.setSpacing(4)
+        self.stay_note_edit = QLineEdit()
+        self.stay_note_edit.setPlaceholderText(self.tr("Nota Check-in / Accoglienza sala (opzionale)"))
+        self.cleaning_note_edit = QLineEdit()
+        self.cleaning_note_edit.setPlaceholderText(self.tr("Nota Pulizie / Allestimento (se vuota: pax + layout)"))
+        self.meal_note_edit = QLineEdit()
+        self.meal_note_edit.setPlaceholderText(self.tr("Nota Ristorazione / Coffee Break / Light Lunch (opzionale)"))
+        notes_form.addRow(self.tr("Note Soggiorno:"), self.stay_note_edit)
+        notes_form.addRow(self.tr("Note Allestimento:"), self.cleaning_note_edit)
+        notes_form.addRow(self.tr("Note Ristorazione:"), self.meal_note_edit)
+        self.notes_container.setVisible(False)
+        self.notes_toggle_btn.toggled.connect(self._on_toggle_notes)
+
         self.remove_btn = QPushButton(self.tr("Remove Meeting Room"))
         self.remove_btn.setIcon(QIcon(resource_path("assets/icons/trash.svg")))
         self.remove_btn.clicked.connect(lambda: self._on_remove(self))
 
         row_layout.addRow(self.tr("Sala:"), self.meeting_combo)
-        row_layout.addRow(self.tr("Data:"), self.date_edit)
+        row_layout.addRow(self.tr("Date:"), dates_row)
         row_layout.addRow(self.tr("Durata:"), self.duration_combo)
+        row_layout.addRow(self.tr("Orario PMS:"), times_row)
         row_layout.addRow(self.tr("Disposizione / Layout:"), self.layout_combo)
         row_layout.addRow(self.tr("Max Pax / Occupazione:"), self.pax_spin)
         row_layout.addRow(self.tr("Tariffa Netta (€):"), self.net_rate_spin)
         row_layout.addRow(self.tr("IVA (%):"), self.vat_spin)
         row_layout.addRow(self.tr("Qt.:"), self.qty_combo)
+        row_layout.addRow("", self.notes_toggle_btn)
+        row_layout.addRow("", self.notes_container)
         row_layout.addRow("", self.remove_btn)
         row_widget.setLayout(row_layout)
+
+    def _on_toggle_notes(self, checked: bool) -> None:
+        """Mostra o nasconde le note PMS opzionali della sala meeting (`_on_toggle_notes`).
+
+        Args:
+            checked (bool): Stato espanso del riquadro note.
+        """
+        self.notes_container.setVisible(checked)
+        self.notes_toggle_btn.setText(
+            self.tr("▼ Note PMS Sala (opzionali)") if checked else self.tr("▶ Note PMS Sala (opzionali)")
+        )
+
+    def _on_start_date_changed(self, new_date: QDate) -> None:
+        """Sincronizza la data fine quando l'utente modifica la data inizio su evento giornaliero (`_on_start_date_changed`).
+
+        Args:
+            new_date (QDate): Nuova data di inizio selezionata.
+        """
+        if self.end_date_edit.date() == self._last_start_qdate or self.end_date_edit.date() < new_date:
+            self.end_date_edit.blockSignals(True)
+            self.end_date_edit.setDate(new_date)
+            self.end_date_edit.blockSignals(False)
+        self._last_start_qdate = QDate(new_date)
+        self._on_change()
+
+    def _on_duration_changed(self, slot_text: str) -> None:
+        """Aggiorna automaticamente gli orari PMS suggeriti al cambio della fascia durata (`_on_duration_changed`).
+
+        Args:
+            slot_text (str): Testo della fascia durata selezionata.
+        """
+        st_s, et_s = infer_meeting_time_range(slot_text)
+        sh, sm = (int(p) for p in st_s.split(":"))
+        eh, em = (int(p) for p in et_s.split(":"))
+        self.start_time_edit.blockSignals(True)
+        self.end_time_edit.blockSignals(True)
+        self.start_time_edit.setTime(QTime(sh, sm))
+        self.end_time_edit.setTime(QTime(eh, em))
+        self.start_time_edit.blockSignals(False)
+        self.end_time_edit.blockSignals(False)
+        self._on_change()
 
     def on_meeting_selection_changed(self) -> None:
         """Gestisce l'evento o il callback relativo a sala meeting selezione modificato (`on_meeting_selection_changed`) di `MeetingRowComponent`.
@@ -288,26 +395,38 @@ class MeetingRowComponent(GeneratorRowComponent):
         """
         cb = on_change or self._on_change
         self.meeting_combo.currentIndexChanged.connect(self.on_meeting_selection_changed)
-        self.date_edit.dateChanged.connect(cb)
-        self.duration_combo.currentTextChanged.connect(cb)
+        self.date_edit.dateChanged.connect(self._on_start_date_changed)
+        self.end_date_edit.dateChanged.connect(cb)
+        self.duration_combo.currentTextChanged.connect(self._on_duration_changed)
+        self.start_time_edit.timeChanged.connect(cb)
+        self.end_time_edit.timeChanged.connect(cb)
         self.layout_combo.currentIndexChanged.connect(self.on_layout_selection_changed)
         self.pax_spin.valueChanged.connect(cb)
         self.net_rate_spin.valueChanged.connect(cb)
         self.vat_spin.valueChanged.connect(cb)
         self.qty_combo.currentTextChanged.connect(cb)
+        self.stay_note_edit.textChanged.connect(cb)
+        self.cleaning_note_edit.textChanged.connect(cb)
+        self.meal_note_edit.textChanged.connect(cb)
 
     def disconnect_signals(self) -> None:
         """Esegue l'operazione di disconnect segnali Qt (`disconnect_signals`) di `MeetingRowComponent`."""
         for sig in (
             self.meeting_combo.currentIndexChanged,
             self.date_edit.dateChanged,
+            self.end_date_edit.dateChanged,
             self.duration_combo.currentTextChanged,
+            self.start_time_edit.timeChanged,
+            self.end_time_edit.timeChanged,
             self.layout_combo.currentIndexChanged,
             self.layout_combo.currentTextChanged,
             self.pax_spin.valueChanged,
             self.net_rate_spin.valueChanged,
             self.vat_spin.valueChanged,
             self.qty_combo.currentTextChanged,
+            self.stay_note_edit.textChanged,
+            self.cleaning_note_edit.textChanged,
+            self.meal_note_edit.textChanged,
         ):
             try:
                 sig.disconnect()
@@ -337,15 +456,35 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.populate_layouts(preserve_custom=True, catalog_snapshot=catalog_snapshot)
 
         if dm.meeting_date:
-            self.date_edit.setDate(
-                QDate(
-                    dm.meeting_date.year,
-                    dm.meeting_date.month,
-                    dm.meeting_date.day,
-                )
+            start_q = QDate(
+                dm.meeting_date.year,
+                dm.meeting_date.month,
+                dm.meeting_date.day,
             )
+            self.date_edit.setDate(start_q)
+            self._last_start_qdate = QDate(start_q)
+            end_d = getattr(dm, "meeting_end_date", None) or dm.meeting_date
+            self.end_date_edit.setDate(QDate(end_d.year, end_d.month, end_d.day))
         if dm.duration_slot:
             self.duration_combo.setCurrentText(dm.duration_slot)
+        eff_st, eff_et = infer_meeting_time_range(
+            dm.duration_slot or "",
+            str(getattr(dm, "start_time", "") or ""),
+            str(getattr(dm, "end_time", "") or ""),
+        )
+        sh, sm = (int(p) for p in eff_st.split(":"))
+        eh, em = (int(p) for p in eff_et.split(":"))
+        self.start_time_edit.setTime(QTime(sh, sm))
+        self.end_time_edit.setTime(QTime(eh, em))
+
+        s_note = str(getattr(dm, "stay_note", "") or "")
+        c_note = str(getattr(dm, "cleaning_note", "") or "")
+        m_note = str(getattr(dm, "meal_note", "") or "")
+        self.stay_note_edit.setText(s_note)
+        self.cleaning_note_edit.setText(c_note)
+        self.meal_note_edit.setText(m_note)
+        if s_note or c_note or m_note:
+            self.notes_toggle_btn.setChecked(True)
         if dm.layout:
             lay_idx = self.layout_combo.findText(dm.layout)
             if lay_idx >= 0:
@@ -383,6 +522,10 @@ class MeetingRowComponent(GeneratorRowComponent):
             "pms_vat_id": getattr(dm, "pms_vat_id", None),
             "pms_description": getattr(dm, "pms_description", ""),
             "send_to_pms": bool(getattr(dm, "send_to_pms", False)),
+            "pms_resource_type_id": getattr(dm, "pms_resource_type_id", None),
+            "pms_resource_id": getattr(dm, "pms_resource_id", None),
+            "pms_resource_code": getattr(dm, "pms_resource_code", ""),
+            "pms_layout_id": getattr(dm, "pms_layout_id", None),
         }
 
     def to_domain(
@@ -416,6 +559,10 @@ class MeetingRowComponent(GeneratorRowComponent):
         pms_vat_id: Optional[str] = None
         pms_description = ""
         send_to_pms = False
+        pms_resource_type_id: Optional[str] = None
+        pms_resource_id: Optional[str] = None
+        pms_resource_code = ""
+        pms_layout_id: Optional[str] = None
         if mr_id:
             mr_obj = next(
                 (m for m in CatalogHttpCache.get_items("meeting_rooms") if m.id == mr_id),
@@ -436,6 +583,12 @@ class MeetingRowComponent(GeneratorRowComponent):
                 pms_vat_id = getattr(mr_obj, "pms_vat_id", None)
                 pms_description = str(getattr(mr_obj, "pms_description", "") or "")
                 send_to_pms = bool(getattr(mr_obj, "send_to_pms", False))
+                pms_resource_type_id = getattr(mr_obj, "pms_resource_type_id", None)
+                pms_resource_id = getattr(mr_obj, "pms_resource_id", None)
+                pms_resource_code = str(getattr(mr_obj, "pms_resource_code", "") or "")
+        lay_data = self.layout_combo.currentData()
+        if isinstance(lay_data, dict) and lay_data.get("pms_layout_id"):
+            pms_layout_id = str(lay_data["pms_layout_id"]).strip()
         if meeting_snap and meeting_snap.get("meeting_room_id") == mr_id:
             if meeting_snap.get("pms_charge_category_id") or meeting_snap.get("pms_product_id") or meeting_snap.get("send_to_pms"):
                 pms_product_id = meeting_snap.get("pms_product_id")
@@ -444,6 +597,12 @@ class MeetingRowComponent(GeneratorRowComponent):
                 pms_vat_id = meeting_snap.get("pms_vat_id")
                 pms_description = str(meeting_snap.get("pms_description") or "")
                 send_to_pms = bool(meeting_snap.get("send_to_pms", False))
+            if not pms_resource_id and meeting_snap.get("pms_resource_id"):
+                pms_resource_type_id = meeting_snap.get("pms_resource_type_id")
+                pms_resource_id = meeting_snap.get("pms_resource_id")
+                pms_resource_code = str(meeting_snap.get("pms_resource_code") or "")
+            if not pms_layout_id and meeting_snap.get("pms_layout_id"):
+                pms_layout_id = meeting_snap.get("pms_layout_id")
 
         try:
             m_qty = int(self.qty_combo.currentText().strip())
@@ -475,6 +634,11 @@ class MeetingRowComponent(GeneratorRowComponent):
                 else:
                     occupancy_txt = f"{pax_val} pax disposti a {layout_val}"
 
+        start_py = self.date_edit.date().toPyDate()
+        end_py = self.end_date_edit.date().toPyDate()
+        if end_py < start_py:
+            end_py = start_py
+
         return MeetingRoomLineItem(
             meeting_room_id=mr_id,
             quantity=max(1, m_qty),
@@ -484,7 +648,7 @@ class MeetingRowComponent(GeneratorRowComponent):
             duration_slot=self.duration_combo.currentText().strip(),
             layout=layout_val,
             occupancy_details=occupancy_txt,
-            meeting_date=self.date_edit.date().toPyDate(),
+            meeting_date=start_py,
             snapshot_meeting_room_description=mr_desc,
             max_occupancy=pax_val,
             pms_product_id=pms_product_id,
@@ -493,4 +657,14 @@ class MeetingRowComponent(GeneratorRowComponent):
             pms_vat_id=pms_vat_id,
             pms_description=pms_description or mr_name,
             send_to_pms=send_to_pms,
+            meeting_end_date=end_py if end_py != start_py else None,
+            start_time=self.start_time_edit.time().toString("HH:mm"),
+            end_time=self.end_time_edit.time().toString("HH:mm"),
+            stay_note=self.stay_note_edit.text().strip(),
+            cleaning_note=self.cleaning_note_edit.text().strip(),
+            meal_note=self.meal_note_edit.text().strip(),
+            pms_resource_type_id=pms_resource_type_id,
+            pms_resource_id=pms_resource_id,
+            pms_resource_code=pms_resource_code,
+            pms_layout_id=pms_layout_id,
         )

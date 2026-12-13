@@ -90,21 +90,49 @@ class GeneratorExportMixin:
             explicit_room_rps = set(report.get("explicit_room_rps") or set())
             all_rooms_have_rp = bool(report.get("all_rooms_have_rp", False))
         else:
-            if not self.room_inputs:
+            meeting_inputs = list(getattr(self, "meeting_inputs", ()) or ())
+            if not self.room_inputs and not meeting_inputs:
                 QMessageBox.warning(
                     self,
                     self.tr("Validation Error"),
-                    self.tr("Please add at least one room."),
+                    self.tr("Aggiungi almeno una camera o una sala meeting."),
                 )
                 return False
 
-            if self.check_out.date() <= self.check_in.date():
+            if self.room_inputs and self.check_out.date() <= self.check_in.date():
                 QMessageBox.warning(
                     self,
                     self.tr("Validation Error"),
                     self.tr("La data di check-out deve essere successiva alla data di check-in (soggiorno minimo 1 notte)."),
                 )
                 return False
+
+            for m_idx, m_inp in enumerate(meeting_inputs, start=1):
+                end_edit = getattr(m_inp, "end_date_edit", None)
+                if end_edit is not None and end_edit.date() < m_inp.date_edit.date():
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Validation Error"),
+                        self.tr(
+                            "La data di fine per la Sala Meeting {idx} non può precedere la data di inizio."
+                        ).format(idx=m_idx),
+                    )
+                    return False
+                st_edit = getattr(m_inp, "start_time_edit", None)
+                et_edit = getattr(m_inp, "end_time_edit", None)
+                if st_edit is not None and et_edit is not None:
+                    s_t = st_edit.time()
+                    e_t = et_edit.time()
+                    if not (s_t.hour() == 0 and s_t.minute() == 0 and e_t.hour() == 0 and e_t.minute() == 0):
+                        if e_t <= s_t:
+                            QMessageBox.warning(
+                                self,
+                                self.tr("Validation Error"),
+                                self.tr(
+                                    "L'orario di fine della Sala Meeting {idx} deve essere successivo all'orario di inizio."
+                                ).format(idx=m_idx),
+                            )
+                            return False
 
             for idx, r_inp in enumerate(self.room_inputs, start=1):
                 if r_inp.check_out_date <= r_inp.check_in_date:
@@ -184,7 +212,8 @@ class GeneratorExportMixin:
                     self._sync_room_inherited_rate_plan_labels()
                 global_rp = inferred_rp_id
 
-        if global_rp is None and not all_rooms_have_rp:
+        has_lodging_rooms = bool(is_series or self.room_inputs)
+        if has_lodging_rooms and global_rp is None and not all_rooms_have_rp:
             QMessageBox.warning(
                 self,
                 self.tr("Validation Error"),

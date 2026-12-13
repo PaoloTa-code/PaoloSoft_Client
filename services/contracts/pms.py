@@ -356,28 +356,291 @@ class PmsRoomReservationItem:
         return round_currency(self.agreed_total_price / qty)
 
 
+_PMS_TIME_HHMM_RE = re.compile(r"^\s*(\d{1,2})[:.](\d{2})(?::\d{2})?\s*$")
+
+
+def normalize_pms_time_range(start_time: str, end_time: str) -> tuple[str, str]:
+    """Normalizza e valida una fascia oraria `HH:MM` per una risorsa oraria TeamSystem (`normalize_pms_time_range`).
+
+    Replica la regola TeamSystem SPA (`00:00` → `00:00` convertito in `00:00` → `23:59`,
+    con vincolo stretto `start_time < end_time`).
+
+    Args:
+        start_time (str): Orario di inizio nel formato `'HH:MM'`.
+        end_time (str): Orario di fine nel formato `'HH:MM'`.
+
+    Returns:
+        tuple[str, str]: Coppia normalizzata `(from_hhmm, to_hhmm)`.
+
+    Raises:
+        PmsReservationValidationError: Se il formato orario non è valido o se l'ora di fine non è successiva all'inizio.
+    """
+    def _parse(val: str, label: str) -> str:
+        """Valida e formatta un singolo orario `HH:MM` (`_parse`).
+
+        Args:
+            val (str): Valore orario grezzo.
+            label (str): Etichetta campo per eventuali errori.
+
+        Returns:
+            str: Stringa `'HH:MM'` normalizzata.
+
+        Raises:
+            PmsReservationValidationError: Se il formato orario non è valido.
+        """
+        m = _PMS_TIME_HHMM_RE.match(str(val or ""))
+        if not m:
+            raise PmsReservationValidationError(
+                f"Orario di {label} non valido per la sala meeting ('{val}'): atteso formato HH:MM."
+            )
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if hh == 24 and mm == 0:
+            return "23:59"
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise PmsReservationValidationError(
+                f"Orario di {label} fuori intervallo per la sala meeting ('{val}')."
+            )
+        return f"{hh:02d}:{mm:02d}"
+
+    s_norm = _parse(start_time, "inizio")
+    e_norm = _parse(end_time, "fine")
+    if s_norm == "00:00" and e_norm == "00:00":
+        e_norm = "23:59"
+    if e_norm <= s_norm:
+        raise PmsReservationValidationError(
+            f"L'orario di fine ({e_norm}) deve essere successivo all'orario di inizio ({s_norm}) per la sala meeting."
+        )
+    return s_norm, e_norm
+
+
+@dataclass(frozen=True)
+class PmsResourceLayoutItem:
+    """Rappresenta un allestimento (`ResourceLayout`) configurato per le risorse orarie sul PMS (`PmsResourceLayoutItem`).
+
+    Attributes:
+        id (str): Identificativo univoco TeamSystem (`ResourceLayout.id`).
+        code (str): Codice/nome breve dell'allestimento sul PMS.
+        occupation (int): Capienza massima associata all'allestimento.
+        description (str): Eventuale descrizione estesa dell'allestimento.
+    """
+
+    id: str
+    code: str
+    occupation: int = 0
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class PmsTimeResourceItem:
+    """Rappresenta una singola sala fisica (`Resource`) appartenente a una tipologia oraria TeamSystem (`PmsTimeResourceItem`).
+
+    Attributes:
+        id (str): Identificativo univoco TeamSystem della sala fisica (`Resource.id`).
+        code (str): Denominazione/codice della sala su TeamSystem (es. `'Sala Julia Sala'`, `'Sala Francisca'`).
+        description (str): Eventuale descrizione della sala.
+        resource_type_id (str): ID della `ResourceType` oraria padre.
+        resource_type_name (str): Nome della `ResourceType` oraria padre (es. `'Sala Meeting'`).
+        layout_id (str): Eventuale `ResourceLayout.id` predefinito della sala.
+        layout_code (str): Eventuale nome dell'allestimento predefinito.
+    """
+
+    id: str
+    code: str
+    description: str = ""
+    resource_type_id: str = ""
+    resource_type_name: str = ""
+    layout_id: str = ""
+    layout_code: str = ""
+
+
+@dataclass(frozen=True)
+class PmsTimeResourceType:
+    """Rappresenta una tipologia di risorsa oraria (`ResourceType` con `timeConfiguration`) su TeamSystem (`PmsTimeResourceType`).
+
+    Attributes:
+        id (str): Identificativo univoco TeamSystem (`ResourceType.id`).
+        name (str): Denominazione localizzata (es. `'Sala Meeting'`).
+        code (str): Eventuale codice breve (spesso vuoto/null su risorse orarie TeamSystem).
+        description (str): Descrizione estesa della tipologia.
+        unit_of_measurement (str): Unità di misura oraria (`'DAY'`, `'HALF_DAY'`, `'HOUR'`, `'HALF_HOUR'`, `'QUARTER'`).
+        charge_category_id (str): ID categoria di addebito configurata in `timeConfiguration.chargeCategoryId`.
+        activity_from (str): Inizio fascia operativa consentita (`'HH:MM'`, es. `'00:00'`).
+        activity_to (str): Fine fascia operativa consentita (`'HH:MM'`, es. `'23:59'`).
+        rack_rate_cents (int): Tariffa rack predefinita in centesimi interi.
+        min_rate_cents (int): Tariffa minima configurata in centesimi interi.
+        inventory (int): Numero di sale fisiche appartenenti alla tipologia.
+        default_layout_id (str): Eventuale `defaultLayoutId` della tipologia.
+        layouts (tuple[PmsResourceLayoutItem, ...]): Allestimenti configurati su TeamSystem (`configurationsLayout`).
+        resources (tuple[PmsTimeResourceItem, ...]): Sale fisiche prenotabili (`resources[]`).
+    """
+
+    id: str
+    name: str
+    code: str = ""
+    description: str = ""
+    unit_of_measurement: str = "DAY"
+    charge_category_id: str = ""
+    activity_from: str = "00:00"
+    activity_to: str = "23:59"
+    rack_rate_cents: int = 0
+    min_rate_cents: int = 0
+    inventory: int = 0
+    default_layout_id: str = ""
+    layouts: tuple[PmsResourceLayoutItem, ...] = ()
+    resources: tuple[PmsTimeResourceItem, ...] = ()
+
+
+@dataclass(frozen=True)
+class PmsMeetingRoomReservationItem:
+    """Rappresenta una sala meeting (risorsa oraria `ReservedResource` con `time != null`) da inserire in TeamSystem PMS (`PmsMeetingRoomReservationItem`).
+
+    Attributes:
+        meeting_room_name (str): Nome della sala nel documento (es. `'Sala Julia'`).
+        start_date (date): Data di inizio occupazione sala (`start`).
+        end_date (date): Data di fine occupazione sala (`end`, può coincidere con `start_date` per eventi giornalieri).
+        start_time (str): Orario di inizio (`HH:MM`, es. `'09:00'`).
+        end_time (str): Orario di fine (`HH:MM`, es. `'18:00'`, strettamente successivo a `start_time`).
+        quantity (int): Quantità documentale di riferimento (default `1`).
+        list_total_price (float): Prezzo lordo IVA inclusa di listino per la riga sala meeting.
+        agreed_total_price (float): Prezzo lordo IVA inclusa concordato/scontato sull'intero periodo `[start_date..end_date]`.
+        meeting_room_id (Optional[int]): Eventuale ID catalogo locale `MeetingRoom.id`.
+        meeting_room_name_it (str): Nome localizzato italiano dal catalogo locale.
+        meeting_room_name_en (str): Nome localizzato inglese dal catalogo locale.
+        duration_slot (str): Fascia descrittiva del documento (es. `'Full Day (8 ore)'`).
+        layout_name (str): Allestimento richiesto (es. `'a Platea'`, `'a Ferro di Cavallo'`).
+        max_occupancy (int): Capienza / numero partecipanti stimati.
+        occupancy_details (str): Dettaglio occupazione / allestimento (es. `'30 pax disposti a Platea'`).
+        pms_resource_type_id (str): Eventuale `ResourceType.id` esplicito TeamSystem.
+        pms_resource_id (str): Eventuale `Resource.id` della sala fisica TeamSystem.
+        pms_resource_code (str): Eventuale nome/codice sala fisica TeamSystem (es. `'Sala Julia Sala'`).
+        pms_layout_id (str): Eventuale `ResourceLayout.id` TeamSystem (`reservedResourceLayoutId`).
+        charge_category_id (str): Eventuale override `chargeCategoryId` (default da `timeConfiguration.chargeCategoryId`).
+        rate_id (str): Eventuale override `rateId` (default tariffa `BASE` della struttura).
+        master_room_index (Optional[int]): Indice 0-based di una camera della stessa prenotazione da collegare come `masterReservedResourceId`.
+        master_reserved_resource_id (str): Eventuale `ReservedResource.id` già esistente da usare come `masterReservedResourceId`.
+        stay_note (str): Nota sala `CHECKIN` (Soggiorno / Accoglienza).
+        cleaning_note (str): Nota sala `HOUSEKEEPING` (Allestimento / Pulizie).
+        meal_note (str): Nota sala `RESTAURANT` (Coffee break / Light lunch / Ristorazione).
+    """
+
+    meeting_room_name: str
+    start_date: date
+    end_date: date
+    start_time: str = "09:00"
+    end_time: str = "18:00"
+    quantity: int = 1
+    list_total_price: float = 0.0
+    agreed_total_price: float = 0.0
+    meeting_room_id: Optional[int] = None
+    meeting_room_name_it: str = ""
+    meeting_room_name_en: str = ""
+    duration_slot: str = ""
+    layout_name: str = ""
+    max_occupancy: int = 0
+    occupancy_details: str = ""
+    pms_resource_type_id: str = ""
+    pms_resource_id: str = ""
+    pms_resource_code: str = ""
+    pms_layout_id: str = ""
+    charge_category_id: str = ""
+    rate_id: str = ""
+    master_room_index: Optional[int] = None
+    master_reserved_resource_id: str = ""
+    stay_note: str = ""
+    cleaning_note: str = ""
+    meal_note: str = ""
+
+    def __post_init__(self) -> None:
+        """Valida i vincoli temporali, orari ed economici della sala meeting (`__post_init__`).
+
+        Raises:
+            PmsReservationValidationError: Se le date, gli orari o i prezzi violano i vincoli PMS.
+        """
+        if self.end_date < self.start_date:
+            raise PmsReservationValidationError(
+                f"La data di fine ({self.end_date.isoformat()}) della sala '{self.meeting_room_name}' "
+                f"non può precedere la data di inizio ({self.start_date.isoformat()})."
+            )
+        s_norm, e_norm = normalize_pms_time_range(self.start_time, self.end_time)
+        object.__setattr__(self, "start_time", s_norm)
+        object.__setattr__(self, "end_time", e_norm)
+        if float(self.list_total_price) < 0.0 or float(self.agreed_total_price) < 0.0:
+            raise PmsReservationValidationError(
+                f"Il prezzo della sala '{self.meeting_room_name}' non può essere negativo."
+            )
+        if self.master_room_index is not None and int(self.master_room_index) < 0:
+            raise PmsReservationValidationError(
+                "L'indice della camera master collegata alla sala meeting non può essere negativo."
+            )
+
+    @property
+    def duration_days(self) -> int:
+        """Restituisce il numero di giornate inclusive occupate dalla sala (`duration_days`).
+
+        Returns:
+            int: Conteggio giornate `(end_date - start_date).days + 1` (`>= 1`).
+        """
+        return max(1, (self.end_date - self.start_date).days + 1)
+
+    @property
+    def agreed_total_price_cents(self) -> int:
+        """Restituisce il prezzo totale concordato (lordo IVA) espresso in centesimi interi (`agreed_total_price_cents`).
+
+        Returns:
+            int: Importo totale in centesimi (`ROUND_HALF_UP`).
+        """
+        dec = Decimal(str(max(0.0, float(self.agreed_total_price))))
+        return int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+    @property
+    def per_day_agreed_price(self) -> float:
+        """Restituisce la tariffa giornaliera lorda concordata della sala (`per_day_agreed_price`).
+
+        Returns:
+            float: Importo giornaliero in Euro arrotondato a 2 decimali.
+        """
+        return round_currency(float(self.agreed_total_price) / self.duration_days)
+
+    @property
+    def per_day_agreed_price_cents(self) -> int:
+        """Restituisce il `manualPrice` giornaliero lordo TeamSystem in centesimi interi (`per_day_agreed_price_cents`).
+
+        Returns:
+            int: Centesimi interi per giornata da inviare in `ReservedResource.manualPrice`.
+        """
+        dec_cents = Decimal(str(max(0.0, float(self.agreed_total_price)))) * Decimal("100")
+        return int((dec_cents / Decimal(self.duration_days)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 @dataclass(frozen=True)
 class PmsReservationRequest:
-    """Schema Pydantic `PmsReservationRequest` per la validazione e serializzazione di PMS TeamSystem prenotazione richiesta (dell'applicazione PaoloSoft).
+    """Richiesta completa per l'inserimento o aggiornamento di una prenotazione (camere e/o sale meeting) su PMS (`PmsReservationRequest`).
 
     Attributes:
         document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.
         document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).
         source_quote_hash (Optional[str]): Codice hash del preventivo originario da cui deriva la conferma.
-        first_name (str): Stringa o testo per primo nome (`first_name`).
-        last_name (str): Stringa o testo per ultimo nome (`last_name`).
-        email (str): Parametro relativo a email (`email`).
-        phone (str): Parametro relativo a telefono (`phone`).
-        check_in (date): Data di arrivo (check-in) prevista per il soggiorno.
-        check_out (date): Data di partenza (check-out) prevista per il soggiorno.
-        rooms (tuple[PmsRoomReservationItem, ...]): Parametro relativo a camere (`rooms`).
-        rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).
-        reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).
+        first_name (str): Nome dell'ospite/referente prenotazione.
+        last_name (str): Cognome dell'ospite/referente prenotazione.
+        email (str): Indirizzo email del referente.
+        phone (str): Recapito telefonico del referente.
+        check_in (date): Data di arrivo / inizio evento.
+        check_out (date): Data di partenza / fine evento (può coincidere con `check_in` per sole sale meeting giornaliere).
+        rooms (tuple[PmsRoomReservationItem, ...]): Elenco camere hotel da prenotare (può essere vuoto se `meetings` è popolato).
+        rate_plan_name (str): Piano tariffario di riferimento per le camere.
+        reservation_note (str): Nota principale prenotazione su TeamSystem.
         deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).
         is_group (bool): Indica se la prenotazione da creare su TeamSystem è una prenotazione di Gruppo (`isGroup=true`).
         group_name (Optional[str]): Denominazione del gruppo inviata nel campo `group` di TeamSystem quando `is_group=True`.
-        deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta manualmente o precompilata per la caparra (es. `'Bonifico Bper'`, `'Contanti'`, `'Visa'`).
-        deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem selezionato per la caparra.
+        deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta per la caparra.
+        deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem per la caparra.
+        bill_charges (tuple[PmsBillChargeItem, ...]): Addebiti POS extra da registrare sul conto aperto.
+        series_group_id (Optional[int]): ID gruppo opzionale in caso di Serie di Gruppi.
+        meetings (tuple[PmsMeetingRoomReservationItem, ...]): Sale meeting (risorse orarie) da inserire sul PMS.
+        company_name (Optional[str]): Eventuale ragione sociale Azienda (`Customer` di tipo `COMPANY`) collegata alla prenotazione.
+        market_segment_id (Optional[str]): Eventuale `marketSegmentId` TeamSystem associato alla prenotazione.
+        allow_meeting_overbooking (bool): Se `True` consente overbooking sulle sale (`overbooking='ALLOW'`); default `False` (`'ERROR'`).
+        attach_to_existing_reservation (bool): Se `True` aggancia le sale meeting alla prenotazione PMS esistente `existing_pms_code` via `createReservedResource`.
     """
 
     document_id: Optional[int]
@@ -413,6 +676,11 @@ class PmsReservationRequest:
     deposit_payment_method_id: Optional[str] = None
     bill_charges: tuple["PmsBillChargeItem", ...] = ()
     series_group_id: Optional[int] = None
+    meetings: tuple[PmsMeetingRoomReservationItem, ...] = ()
+    company_name: Optional[str] = None
+    market_segment_id: Optional[str] = None
+    allow_meeting_overbooking: bool = False
+    attach_to_existing_reservation: bool = False
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `PmsReservationRequest`.
@@ -422,12 +690,20 @@ class PmsReservationRequest:
         """
         if not self.first_name.strip() or not self.last_name.strip():
             raise PmsReservationValidationError("Nome e Cognome dell'ospite sono obbligatori per l'inserimento nel PMS.")
-        if not self.rooms:
-            raise PmsReservationValidationError("Almeno una camera è richiesta per l'inserimento nel PMS.")
-        if self.check_out <= self.check_in:
+        if not self.rooms and not self.meetings:
+            raise PmsReservationValidationError(
+                "Almeno una camera o una sala meeting è richiesta per l'inserimento nel PMS."
+            )
+        if self.rooms and self.check_out <= self.check_in:
             raise PmsReservationValidationError("La data di partenza deve essere successiva alla data di arrivo.")
+        if not self.rooms and self.meetings and self.check_out < self.check_in:
+            raise PmsReservationValidationError("La data di fine evento non può precedere la data di inizio.")
         if self.deposit_amount is not None and self.deposit_amount < 0:
             raise PmsReservationValidationError("L'importo della caparra confirmatoria non può essere negativo.")
+        if self.attach_to_existing_reservation and not (self.existing_pms_code or "").strip():
+            raise PmsReservationValidationError(
+                "Per collegare risorse a una prenotazione esistente è necessario indicare il codice prenotazione PMS."
+            )
 
     @property
     def pms_customer_full_name(self) -> str:
@@ -440,12 +716,48 @@ class PmsReservationRequest:
 
     @property
     def total_agreed_rooms_amount(self) -> float:
-        """Esegue l'operazione di totale agreed camere importo (`total_agreed_rooms_amount`) di `PmsReservationRequest`.
+        """Restituisce l'importo totale concordato delle camere hotel (`total_agreed_rooms_amount`).
 
         Returns:
-            float: Valore numerico o monetario calcolato.
+            float: Somma degli importi camere in Euro.
         """
         return round_currency(sum(r.agreed_total_price for r in self.rooms))
+
+    @property
+    def total_agreed_meetings_amount(self) -> float:
+        """Restituisce l'importo totale concordato delle sale meeting (`total_agreed_meetings_amount`).
+
+        Returns:
+            float: Somma degli importi sale meeting in Euro (IVA inclusa).
+        """
+        return round_currency(sum(m.agreed_total_price for m in self.meetings))
+
+    @property
+    def total_agreed_resources_amount(self) -> float:
+        """Restituisce l'importo totale concordato di tutte le risorse native PMS (camere + sale meeting) (`total_agreed_resources_amount`).
+
+        Returns:
+            float: Somma di camere e sale meeting in Euro.
+        """
+        return round_currency(self.total_agreed_rooms_amount + self.total_agreed_meetings_amount)
+
+    @property
+    def has_meetings(self) -> bool:
+        """Indica se la richiesta include almeno una sala meeting (`has_meetings`).
+
+        Returns:
+            bool: `True` se `meetings` contiene almeno un elemento.
+        """
+        return bool(self.meetings)
+
+    @property
+    def is_meeting_only(self) -> bool:
+        """Indica se la prenotazione riguarda esclusivamente sale meeting senza camere hotel (`is_meeting_only`).
+
+        Returns:
+            bool: `True` se `meetings` è popolato e `rooms` è vuoto.
+        """
+        return bool(self.meetings and not self.rooms)
 
     @property
     def effective_deposit_amount(self) -> float:

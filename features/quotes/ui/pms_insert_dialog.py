@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Optional
 
-from PyQt6.QtCore import QDate, Qt, QTimer
+from PyQt6.QtCore import QDate, QTime, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -43,11 +44,14 @@ from features.quotes.domain.pms import (
     PMS_RESERVATION_STATUSES,
     PmsBillChargeItem,
     PmsInsertionResult,
+    PmsMeetingRoomReservationItem,
     PmsReservationRequest,
     apply_option_release_statement_to_note,
+    compute_net_resource_prices,
     compute_net_room_prices,
     map_circuit_to_teamsystem,
 )
+from services.contracts.pms import normalize_pms_time_range
 from core.service_ports import get_pms_service_client
 
 TOTAL_PMS_STEPS = 10
@@ -110,11 +114,17 @@ class PmsInsertDialog(QDialog):
         self.last_result: Optional[PmsInsertionResult] = None
         self._worker: Optional[Any] = None
         self._payment_methods_worker: Optional[Any] = None
+        self._time_resources_worker: Optional[Any] = None
+        self._meeting_avail_worker: Optional[Any] = None
         self._user_edited_payment_method: bool = False
         self._pms_payment_methods_loaded_live: bool = False
         self._elapsed_seconds: int = 0
         self._room_note_edits: list[dict[str, QLineEdit]] = []
         self._room_pms_code_combos: list[QComboBox] = []
+        self._meeting_row_widgets: list[dict[str, Any]] = []
+        self._pms_time_rooms: list[dict[str, Any]] = []
+        self._pms_layouts: list[dict[str, Any]] = []
+        self._pms_market_segments: list[dict[str, Any]] = []
         self._pos_charge_rows: list[dict[str, Any]] = []
         self._option_release_note_template: str = self._load_option_release_note_template()
 
@@ -129,6 +139,8 @@ class PmsInsertDialog(QDialog):
         )
         if getattr(self.request, "is_group", False):
             doc_type_label = f"{doc_type_label} ({self.tr('Gruppo')})"
+        elif getattr(self.request, "is_meeting_only", False):
+            doc_type_label = f"{doc_type_label} ({self.tr('Sale Meeting')})"
         self.setWindowTitle(
             self.tr("Inserimento {doc_type} in TeamSystem PMS - #{ref}").format(
                 doc_type=doc_type_label,
@@ -174,6 +186,7 @@ class PmsInsertDialog(QDialog):
         self._build_header_row(root)
         self._build_status_banners(root)
         self._build_summary_group(root)
+        self._build_meetings_group(root)
         self._build_pos_charges_group(root)
         self._build_notes_group(root)
         self._build_options_group(root)
@@ -182,6 +195,8 @@ class PmsInsertDialog(QDialog):
             self._on_option_settings_changed()
         elif self._run_async:
             self._load_pms_payment_methods_async(force_refresh=False)
+        if self._run_async and getattr(self.request, "meetings", ()):
+            self._load_pms_time_resources_async(force_refresh=False)
 
     def _build_header_row(self, root: QVBoxLayout) -> None:
         """Costruisce e restituisce intestazione riga (`_build_header_row`) di `PmsInsertDialog`.
@@ -340,6 +355,47 @@ class PmsInsertDialog(QDialog):
                 f"— <b>€ {r.agreed_total_price:.2f}</b>"
             )
 
+        meetings_html_lines = []
+        for idx, m in enumerate(getattr(self.request, "meetings", ()) or (), start=1):
+            date_span = (
+                m.start_date.strftime("%d/%m/%Y")
+                if m.end_date == m.start_date
+                else f"{m.start_date.strftime('%d/%m/%Y')} → {m.end_date.strftime('%d/%m/%Y')}"
+            )
+            pms_res_lbl = str(getattr(m, "pms_resource_code", "") or "").strip()
+            pms_res_badge = (
+                f" <span style='background-color: #dcfce7; color: #166534; padding: 1px 5px; "
+                f"border-radius: 3px; font-weight: bold;'>→ PMS: {html.escape(pms_res_lbl)}</span>"
+                if pms_res_lbl
+                else ""
+            )
+            details_parts = [f"{date_span} ({m.start_time} → {m.end_time})"]
+            if m.layout_name:
+                details_parts.append(html.escape(m.layout_name))
+            if int(getattr(m, "attendees", 0) or 0) > 0:
+                details_parts.append(f"{int(m.attendees)} pax")
+            meetings_html_lines.append(
+                f"• <b>Sala Meeting {idx}:</b> {html.escape(m.meeting_room_name)}{pms_res_badge} — "
+                f"{', '.join(details_parts)} — <b>€ {m.agreed_total_price:.2f}</b>"
+            )
+
+        resource_html_lines = rooms_html_lines + meetings_html_lines
+
+        if getattr(self.request, "is_meeting_only", False):
+            total_days = max(1, (self.request.check_out - self.request.check_in).days + 1)
+            if self.request.check_in == self.request.check_out:
+                period_html = f"<b>Evento:</b> {self.request.check_in.strftime('%d/%m/%Y')} (1 giorno)"
+            else:
+                period_html = (
+                    f"<b>Evento:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
+                    f"{self.request.check_out.strftime('%d/%m/%Y')} ({total_days} giorni)"
+                )
+        else:
+            period_html = (
+                f"<b>Soggiorno:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
+                f"{self.request.check_out.strftime('%d/%m/%Y')} ({nights} notti)"
+            )
+
         group_badge_line = ""
         if getattr(self.request, "is_group", False):
             grp_lbl = (getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "").strip()
@@ -377,11 +433,10 @@ class PmsInsertDialog(QDialog):
             f"{group_badge_line}"
             f"<b>Persona fisica (Prenotante):</b> {html.escape(self.request.pms_customer_full_name)} "
             f"&nbsp;&nbsp;|&nbsp;&nbsp; <b>Rif.:</b> #{html.escape(self.request.document_hash)} "
-            f"&nbsp;&nbsp;|&nbsp;&nbsp; <b>Soggiorno:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
-            f"{self.request.check_out.strftime('%d/%m/%Y')} ({nights} notti)<br>"
+            f"&nbsp;&nbsp;|&nbsp;&nbsp; {period_html}<br>"
             f"<b>Contatti:</b> {contacts_str}<br>"
             f"{payment_badge_line}"
-            f"{'<br>'.join(rooms_html_lines)}"
+            f"{'<br>'.join(resource_html_lines)}"
             f"</div>"
         )
         self.summary_lbl = QLabel(summary_html)
@@ -394,11 +449,283 @@ class PmsInsertDialog(QDialog):
         self.summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.summary_scroll.setStyleSheet("QScrollArea { background: transparent; }")
         self.summary_scroll.setWidget(self.summary_lbl)
-        summary_max_h = min(145, max(82, 54 + len(self.request.rooms) * 22))
+        summary_max_h = min(155, max(82, 54 + len(resource_html_lines) * 22))
         self.summary_scroll.setMaximumHeight(summary_max_h)
         self.summary_scroll.setMinimumHeight(min(summary_max_h, 76))
         sum_layout.addWidget(self.summary_scroll)
         root.addWidget(summary_group)
+
+    @staticmethod
+    def _parse_hhmm_to_qtime(raw_hhmm: str, fallback: str = "09:00") -> QTime:
+        """Converte una stringa `HH:MM` in `QTime` valido per i selettori orari sale meeting (`_parse_hhmm_to_qtime`).
+
+        Args:
+            raw_hhmm (str): Orario sorgente in formato `HH:MM`.
+            fallback (str): Orario di ripiego in caso di formato non valido.
+
+        Returns:
+            QTime: Istanza `QTime` valida.
+        """
+        for candidate in (str(raw_hhmm or "").strip(), fallback):
+            parts = candidate.split(":")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                hh, mm = int(parts[0]), int(parts[1])
+                if 0 <= hh <= 23 and 0 <= mm <= 59:
+                    return QTime(hh, mm)
+        return QTime(9, 0)
+
+    def _build_meetings_group(self, root: QVBoxLayout) -> None:
+        """Costruisce la sezione dedicata alle Sale Meeting PMS (Risorse Orarie TeamSystem) (`_build_meetings_group`).
+
+        Args:
+            root (QVBoxLayout): Layout principale del dialogo.
+        """
+        self._meeting_row_widgets = []
+        meetings = list(getattr(self.request, "meetings", ()) or ())
+        if not meetings:
+            return
+
+        self.meetings_group = QGroupBox(
+            self.tr("Sale Meeting PMS (Risorse Orarie TeamSystem)")
+        )
+        self.meetings_group.setStyleSheet("QGroupBox { font-weight: bold; }")
+        outer_vbox = QVBoxLayout(self.meetings_group)
+        outer_vbox.setContentsMargins(10, 6, 10, 8)
+        outer_vbox.setSpacing(6)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.meetings_pms_status_lbl = QLabel(
+            self.tr("Configura sala fisica PMS, fascia oraria, eventuale layout/camera collegata e note sala.")
+        )
+        self.meetings_pms_status_lbl.setStyleSheet(
+            "font-weight: normal; font-size: 11px; color: #475569;"
+        )
+        toolbar.addWidget(self.meetings_pms_status_lbl, 1)
+
+        self.refresh_time_resources_btn = QPushButton(self.tr("↻ Aggiorna Sale PMS"))
+        self.refresh_time_resources_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_time_resources_btn.setToolTip(
+            self.tr("Carica in tempo reale dal PMS TeamSystem le sale meeting fisiche, gli allestimenti e i segmenti mercato")
+        )
+        self.refresh_time_resources_btn.setStyleSheet(
+            "QPushButton { padding: 3px 9px; font-weight: bold; font-size: 11px; "
+            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc; color: #334155; } "
+            "QPushButton:hover { background-color: #e2e8f0; }"
+        )
+        self.refresh_time_resources_btn.clicked.connect(
+            lambda _checked=False: self.refresh_pms_time_resources()
+        )
+        toolbar.addWidget(self.refresh_time_resources_btn)
+
+        self.check_meeting_avail_btn = QPushButton(self.tr("🔍 Verifica Disponibilità"))
+        self.check_meeting_avail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_meeting_avail_btn.setToolTip(
+            self.tr("Interroga TeamSystem PMS per verificare che le sale siano libere nelle date e fasce orarie selezionate")
+        )
+        self.check_meeting_avail_btn.setStyleSheet(
+            "QPushButton { padding: 3px 9px; font-weight: bold; font-size: 11px; "
+            "border: 1px solid #0ea5e9; border-radius: 4px; background-color: #e0f2fe; color: #0369a1; } "
+            "QPushButton:hover { background-color: #bae6fd; }"
+        )
+        self.check_meeting_avail_btn.clicked.connect(
+            lambda _checked=False: self.check_meetings_availability()
+        )
+        toolbar.addWidget(self.check_meeting_avail_btn)
+        outer_vbox.addLayout(toolbar)
+
+        lodging_targets: list[tuple[Optional[int], str]] = [
+            (None, self.tr("Nessuna camera collegata"))
+        ]
+        lodging_idx = 0
+        for r in self.request.rooms:
+            for u in range(max(1, r.quantity)):
+                unit_lbl = f" #{u + 1}" if r.quantity > 1 else ""
+                lodging_targets.append((lodging_idx, f"Camera {lodging_idx + 1} — {r.room_name}{unit_lbl}"))
+                lodging_idx += 1
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        holder = QWidget()
+        holder.setStyleSheet("background: transparent;")
+        rows_vbox = QVBoxLayout(holder)
+        rows_vbox.setContentsMargins(0, 2, 4, 2)
+        rows_vbox.setSpacing(6)
+
+        field_style = (
+            "QLineEdit, QComboBox, QDateEdit, QTimeEdit { font-weight: normal; font-size: 11px; "
+            "padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #0f172a; }"
+        )
+
+        for idx, m in enumerate(meetings, start=1):
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; }"
+            )
+            card_vbox = QVBoxLayout(card)
+            card_vbox.setContentsMargins(8, 6, 8, 6)
+            card_vbox.setSpacing(5)
+
+            # Riga 1: nome sala, selettore risorsa fisica PMS, badge disponibilità
+            row1 = QHBoxLayout()
+            row1.setSpacing(8)
+            title_lbl = QLabel(
+                f"<b>Sala {idx}:</b> {html.escape(m.meeting_room_name)} "
+                f"<span style='color:#475569;'>(€ {m.agreed_total_price:.2f})</span>"
+            )
+            title_lbl.setStyleSheet("font-weight: normal; font-size: 12px; color: #0f172a; border: none; background: transparent;")
+            row1.addWidget(title_lbl)
+
+            pms_lbl = QLabel(self.tr("Sala PMS:"))
+            pms_lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #475569; border: none; background: transparent;")
+            row1.addWidget(pms_lbl)
+
+            res_combo = QComboBox()
+            res_combo.setMinimumWidth(190)
+            res_combo.setStyleSheet(field_style)
+            res_combo.addItem(self.tr("Auto (riconoscimento automatico)"), None)
+            if m.pms_resource_id or m.pms_resource_code:
+                init_label = m.pms_resource_code or m.pms_resource_id
+                res_combo.addItem(
+                    init_label,
+                    {
+                        "id": str(m.pms_resource_id or "").strip(),
+                        "code": str(m.pms_resource_code or "").strip(),
+                        "resource_type_id": str(m.pms_resource_type_id or "").strip(),
+                    },
+                )
+                res_combo.setCurrentIndex(1)
+            row1.addWidget(res_combo, 1)
+
+            avail_lbl = QLabel("—")
+            avail_lbl.setMinimumWidth(92)
+            avail_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            avail_lbl.setStyleSheet(
+                "font-weight: bold; font-size: 11px; color: #64748b; "
+                "background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px;"
+            )
+            row1.addWidget(avail_lbl)
+            card_vbox.addLayout(row1)
+
+            # Riga 2: Dal / Al / Ora Da / Ora A / Layout PMS / Collega a Camera
+            row2 = QHBoxLayout()
+            row2.setSpacing(6)
+
+            lbl_dal = QLabel(self.tr("Dal:"))
+            lbl_dal.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
+            s_date_edit = QDateEdit()
+            s_date_edit.setCalendarPopup(True)
+            s_date_edit.setDisplayFormat("dd/MM/yyyy")
+            s_date_edit.setDate(QDate(m.start_date.year, m.start_date.month, m.start_date.day))
+            s_date_edit.setStyleSheet(field_style)
+            s_date_edit.setMaximumWidth(105)
+
+            lbl_al = QLabel(self.tr("Al:"))
+            lbl_al.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
+            e_date_edit = QDateEdit()
+            e_date_edit.setCalendarPopup(True)
+            e_date_edit.setDisplayFormat("dd/MM/yyyy")
+            e_date_edit.setDate(QDate(m.end_date.year, m.end_date.month, m.end_date.day))
+            e_date_edit.setStyleSheet(field_style)
+            e_date_edit.setMaximumWidth(105)
+
+            lbl_ora = QLabel(self.tr("Orario:"))
+            lbl_ora.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
+            s_time_edit = QTimeEdit()
+            s_time_edit.setDisplayFormat("HH:mm")
+            s_time_edit.setTime(self._parse_hhmm_to_qtime(m.start_time, "09:00"))
+            s_time_edit.setStyleSheet(field_style)
+            s_time_edit.setMaximumWidth(68)
+
+            lbl_dash = QLabel("→")
+            lbl_dash.setStyleSheet("font-weight: normal; font-size: 11px; color: #64748b; border: none; background: transparent;")
+            e_time_edit = QTimeEdit()
+            e_time_edit.setDisplayFormat("HH:mm")
+            e_time_edit.setTime(self._parse_hhmm_to_qtime(m.end_time, "18:00"))
+            e_time_edit.setStyleSheet(field_style)
+            e_time_edit.setMaximumWidth(68)
+
+            lbl_lay = QLabel(self.tr("Layout PMS:"))
+            lbl_lay.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
+            layout_combo = QComboBox()
+            layout_combo.setStyleSheet(field_style)
+            layout_combo.setMinimumWidth(120)
+            layout_combo.addItem(self.tr("Auto / Note Pulizie"), "")
+            if m.pms_layout_id:
+                layout_combo.addItem(m.layout_name or m.pms_layout_id, str(m.pms_layout_id).strip())
+                layout_combo.setCurrentIndex(1)
+
+            row2.addWidget(lbl_dal)
+            row2.addWidget(s_date_edit)
+            row2.addWidget(lbl_al)
+            row2.addWidget(e_date_edit)
+            row2.addWidget(lbl_ora)
+            row2.addWidget(s_time_edit)
+            row2.addWidget(lbl_dash)
+            row2.addWidget(e_time_edit)
+            row2.addWidget(lbl_lay)
+            row2.addWidget(layout_combo, 1)
+
+            master_room_combo: Optional[QComboBox] = None
+            if self.request.rooms:
+                lbl_master = QLabel(self.tr("Collega Camera:"))
+                lbl_master.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
+                master_room_combo = QComboBox()
+                master_room_combo.setStyleSheet(field_style)
+                master_room_combo.setMinimumWidth(145)
+                for r_val, r_lbl in lodging_targets:
+                    master_room_combo.addItem(r_lbl, r_val)
+                if m.master_room_index is not None:
+                    f_idx = master_room_combo.findData(int(m.master_room_index))
+                    if f_idx >= 0:
+                        master_room_combo.setCurrentIndex(f_idx)
+                row2.addWidget(lbl_master)
+                row2.addWidget(master_room_combo, 1)
+            card_vbox.addLayout(row2)
+
+            # Riga 3: Note sala (CHECKIN / HOUSEKEEPING / RESTAURANT)
+            row3 = QHBoxLayout()
+            row3.setSpacing(6)
+            stay_ed = QLineEdit(str(m.stay_note or ""))
+            stay_ed.setPlaceholderText(self.tr("Nota Accoglienza / Soggiorno (CHECKIN)"))
+            clean_ed = QLineEdit(str(m.cleaning_note or ""))
+            clean_ed.setPlaceholderText(self.tr("Nota Allestimento / Pulizia (HOUSEKEEPING)"))
+            meal_ed = QLineEdit(str(m.meal_note or ""))
+            meal_ed.setPlaceholderText(self.tr("Nota Catering / Coffee Break (RESTAURANT)"))
+            for ed in (stay_ed, clean_ed, meal_ed):
+                ed.setStyleSheet(field_style)
+                ed.textChanged.connect(lambda _t: self._update_estimated_steps())
+                row3.addWidget(ed, 1)
+            card_vbox.addLayout(row3)
+
+            rows_vbox.addWidget(card)
+            self._meeting_row_widgets.append(
+                {
+                    "meeting": m,
+                    "resource_combo": res_combo,
+                    "avail_lbl": avail_lbl,
+                    "start_date_edit": s_date_edit,
+                    "end_date_edit": e_date_edit,
+                    "start_time_edit": s_time_edit,
+                    "end_time_edit": e_time_edit,
+                    "layout_combo": layout_combo,
+                    "master_room_combo": master_room_combo,
+                    "stay": stay_ed,
+                    "cleaning": clean_ed,
+                    "meal": meal_ed,
+                }
+            )
+
+        rows_vbox.addStretch()
+        scroll.setWidget(holder)
+        scroll_h = min(225, max(108, 12 + len(meetings) * 106))
+        scroll.setMinimumHeight(min(scroll_h, 112))
+        scroll.setMaximumHeight(235)
+        outer_vbox.addWidget(scroll)
+        root.addWidget(self.meetings_group)
 
     def _collect_complimentary_pos_items(self) -> list[dict[str, Any]]:
         """Individua eventuali addebiti POS a importo nullo (`0,00 €`) sul documento sorgente (`_collect_complimentary_pos_items`).
@@ -425,15 +752,16 @@ class PmsInsertDialog(QDialog):
                         "quantity": qty,
                     }
                 )
-        for m in getattr(self.source_doc, "meetings", ()) or ():
-            if bool(getattr(m, "send_to_pms", False)) and float(getattr(m, "unit_gross_rate", 0.0) or 0.0) <= 0.0:
-                out.append(
-                    {
-                        "description": str(getattr(m, "pms_description", "") or m.snapshot_meeting_room_name or ""),
-                        "category": str(getattr(m, "pms_charge_category_name", "") or "Omaggio"),
-                        "quantity": int(getattr(m, "quantity", 1) or 1),
-                    }
-                )
+        if not getattr(self.request, "meetings", ()):
+            for m in getattr(self.source_doc, "meetings", ()) or ():
+                if bool(getattr(m, "send_to_pms", False)) and float(getattr(m, "unit_gross_rate", 0.0) or 0.0) <= 0.0:
+                    out.append(
+                        {
+                            "description": str(getattr(m, "pms_description", "") or m.snapshot_meeting_room_name or ""),
+                            "category": str(getattr(m, "pms_charge_category_name", "") or "Omaggio"),
+                            "quantity": int(getattr(m, "quantity", 1) or 1),
+                        }
+                    )
         return out
 
     def _build_pos_charges_group(self, root: QVBoxLayout) -> None:
@@ -596,6 +924,27 @@ class PmsInsertDialog(QDialog):
             out.append(replace(chg, target_room_index=chosen_idx))
         return tuple(out)
 
+    def _compute_effective_resource_totals(self, has_pos_charges: bool) -> tuple[list[float], list[float]]:
+        """Calcola i totali netti di camere e sale meeting coerenti con la presenza di addebiti POS (`_compute_effective_resource_totals`).
+
+        Args:
+            has_pos_charges (bool): `True` se almeno un addebito POS è selezionato per l'invio.
+
+        Returns:
+            tuple[list[float], list[float]]: Coppia `(room_totals, meeting_totals)` allineata allo sconto globale.
+        """
+        has_native_meetings = bool(getattr(self.request, "meetings", ()))
+        if self.source_doc is not None:
+            return compute_net_resource_prices(
+                self.source_doc,
+                has_pms_bill_charges=has_pos_charges,
+                include_meetings_as_resources=has_native_meetings,
+            )
+        return (
+            [float(r.agreed_total_price or 0.0) for r in self.request.rooms],
+            [float(m.agreed_total_price or 0.0) for m in (getattr(self.request, "meetings", ()) or ())],
+        )
+
     def _compute_effective_room_totals(self, has_pos_charges: bool) -> list[float]:
         """Calcola i totali netti camere coerenti con la presenza di addebiti POS (`_compute_effective_room_totals`).
 
@@ -605,24 +954,35 @@ class PmsInsertDialog(QDialog):
         Returns:
             list[float]: Elenco dei totali camere allineati all'eventuale sconto globale.
         """
-        if self.source_doc is not None:
-            return compute_net_room_prices(self.source_doc, has_pms_bill_charges=has_pos_charges)
-        return [float(r.agreed_total_price or 0.0) for r in self.request.rooms]
+        room_totals, _meeting_totals = self._compute_effective_resource_totals(has_pos_charges)
+        return room_totals
 
     def _update_pos_reconciliation_banner(self) -> None:
-        """Aggiorna il banner contabile `Camere PMS + Addebiti POS = Totale PMS` (`_update_pos_reconciliation_banner`)."""
+        """Aggiorna il banner contabile `Camere + Sale Meeting + Addebiti POS = Totale PMS` (`_update_pos_reconciliation_banner`)."""
         if not hasattr(self, "pos_reconcile_lbl"):
             return
         selected = self.get_selected_bill_charges()
-        room_totals = self._compute_effective_room_totals(bool(selected))
+        room_totals, meeting_totals = self._compute_effective_resource_totals(bool(selected))
         rooms_sum = sum(room_totals)
+        meetings_sum = sum(meeting_totals)
         pos_sum = sum(c.total_eur for c in selected)
-        pms_total = rooms_sum + pos_sum
+        pms_total = rooms_sum + meetings_sum + pos_sum
         doc_part = (
             f" &nbsp;|&nbsp; {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
             if self.doc_grand_total is not None
             else ""
         )
+        if getattr(self.request, "meetings", ()):
+            parts: list[str] = []
+            if self.request.rooms or rooms_sum > 0:
+                parts.append(f"{self.tr('Camere')} € {rooms_sum:.2f}")
+            parts.append(f"{self.tr('Sale Meeting')} € {meetings_sum:.2f}")
+            parts.append(f"{self.tr('Addebiti POS')} € {pos_sum:.2f}")
+            self.pos_reconcile_lbl.setText(
+                f"🧮 {self.tr('Quadratura PMS')}: {' + '.join(parts)} = "
+                f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
+            )
+            return
         self.pos_reconcile_lbl.setText(
             f"🧮 {self.tr('Quadratura PMS')}: "
             f"{self.tr('Camere')} € {rooms_sum:.2f} + "
@@ -845,7 +1205,8 @@ class PmsInsertDialog(QDialog):
         self.room_notes_scroll.setMaximumHeight(260)
         rn_outer_vbox.addWidget(self.room_notes_scroll)
 
-        self.room_notes_container.setVisible(expand_initially)
+        self.room_notes_container.setVisible(bool(expand_initially and self.request.rooms))
+        self.room_notes_toggle_btn.setVisible(bool(self.request.rooms))
         self.room_notes_toggle_btn.toggled.connect(self._on_toggle_room_notes)
         self._update_room_notes_toggle_text()
         note_layout.addWidget(self.room_notes_toggle_btn)
@@ -1087,6 +1448,98 @@ class PmsInsertDialog(QDialog):
         dt_row.addStretch()
         self.opt_dt_container.setVisible(bool(self.request.is_optioned))
         options_vbox.addWidget(self.opt_dt_container)
+
+        if getattr(self.request, "meetings", ()):
+            self.meeting_options_container = QWidget()
+            mo_vbox = QVBoxLayout(self.meeting_options_container)
+            mo_vbox.setContentsMargins(0, 2, 0, 0)
+            mo_vbox.setSpacing(5)
+
+            mo_row1 = QHBoxLayout()
+            mo_row1.setContentsMargins(0, 0, 0, 0)
+            mo_row1.setSpacing(8)
+
+            comp_lbl = QLabel(self.tr("Azienda / Società PMS:"))
+            comp_lbl.setStyleSheet("font-weight: normal; color: #334155;")
+            self.company_name_edit = QLineEdit(str(getattr(self.request, "company_name", None) or ""))
+            self.company_name_edit.setPlaceholderText(
+                self.tr("Opzionale — crea/collega anagrafica azienda (COMPANY) su TeamSystem")
+            )
+            self.company_name_edit.setMinimumHeight(26)
+            self.company_name_edit.setStyleSheet("font-weight: normal; font-size: 12px;")
+            mo_row1.addWidget(comp_lbl)
+            mo_row1.addWidget(self.company_name_edit, 1)
+
+            self.market_segment_lbl = QLabel(self.tr("Segmento Mercato:"))
+            self.market_segment_lbl.setStyleSheet("font-weight: normal; color: #334155;")
+            self.market_segment_combo = QComboBox()
+            self.market_segment_combo.setMinimumWidth(145)
+            self.market_segment_combo.setStyleSheet("font-weight: normal; font-size: 12px;")
+            self.market_segment_combo.addItem(self.tr("Nessuno"), "")
+            req_seg = str(getattr(self.request, "market_segment_id", None) or "").strip()
+            if req_seg:
+                self.market_segment_combo.addItem(req_seg, req_seg)
+                self.market_segment_combo.setCurrentIndex(1)
+            self.market_segment_lbl.setVisible(bool(req_seg))
+            self.market_segment_combo.setVisible(bool(req_seg))
+            mo_row1.addWidget(self.market_segment_lbl)
+            mo_row1.addWidget(self.market_segment_combo)
+            mo_vbox.addLayout(mo_row1)
+
+            mo_row2 = QHBoxLayout()
+            mo_row2.setContentsMargins(0, 0, 0, 0)
+            mo_row2.setSpacing(10)
+
+            init_attach = bool(getattr(self.request, "attach_to_existing_reservation", False))
+            self.attach_existing_cb = QCheckBox(
+                self.tr("Collega sale a prenotazione PMS esistente:")
+            )
+            self.attach_existing_cb.setChecked(init_attach)
+            self.attach_existing_cb.setStyleSheet("font-weight: normal; color: #0369a1;")
+            self.attach_existing_cb.setToolTip(
+                self.tr(
+                    "Se attivo, aggiunge le sale meeting via createReservedResource a una prenotazione "
+                    "già presente su TeamSystem invece di crearne una nuova."
+                )
+            )
+            self.attach_pms_code_edit = QLineEdit(
+                str(self.request.existing_pms_code or "") if init_attach else ""
+            )
+            self.attach_pms_code_edit.setPlaceholderText(self.tr("Codice PMS (es. 2026/123)"))
+            self.attach_pms_code_edit.setMaximumWidth(155)
+            self.attach_pms_code_edit.setMinimumHeight(25)
+            self.attach_pms_code_edit.setStyleSheet("font-weight: normal; font-size: 12px;")
+            self.attach_pms_code_edit.setEnabled(init_attach)
+            self.attach_existing_cb.toggled.connect(self._on_attach_existing_toggled)
+
+            self.allow_meeting_overbooking_cb = QCheckBox(
+                self.tr("Consenti overbooking sale meeting")
+            )
+            self.allow_meeting_overbooking_cb.setChecked(
+                bool(getattr(self.request, "allow_meeting_overbooking", False))
+            )
+            self.allow_meeting_overbooking_cb.setStyleSheet("font-weight: normal; color: #9a3412;")
+            self.allow_meeting_overbooking_cb.setToolTip(
+                self.tr(
+                    "Disattivato di default (overbooking=ERROR): blocca l'inserimento se la sala è già occupata. "
+                    "Attiva solo se desideri forzare la prenotazione in sovrapposizione (overbooking=ALLOW)."
+                )
+            )
+
+            conv_cb_existing = getattr(self, "convert_option_cb", None)
+            if conv_cb_existing is not None and conv_cb_existing.isChecked():
+                self.attach_existing_cb.setChecked(False)
+                self.attach_existing_cb.setEnabled(False)
+                self.attach_pms_code_edit.setEnabled(False)
+
+            mo_row2.addWidget(self.attach_existing_cb)
+            mo_row2.addWidget(self.attach_pms_code_edit)
+            mo_row2.addWidget(self.allow_meeting_overbooking_cb)
+            mo_row2.addStretch()
+            mo_vbox.addLayout(mo_row2)
+
+            options_vbox.addWidget(self.meeting_options_container)
+
         root.addWidget(options_group)
 
         self.is_optioned_cb.toggled.connect(self._on_option_settings_changed)
@@ -1169,8 +1622,15 @@ class PmsInsertDialog(QDialog):
                 """
                 if checked:
                     self.start_btn.setText(self.tr("Converti Opzione in Confermata nel PMS"))
+                    if hasattr(self, "attach_existing_cb"):
+                        self.attach_existing_cb.setChecked(False)
+                        self.attach_existing_cb.setEnabled(False)
+                    if hasattr(self, "attach_pms_code_edit"):
+                        self.attach_pms_code_edit.setEnabled(False)
                 else:
                     self.start_btn.setText(self.tr("Inserisci Nuova Prenotazione in PMS"))
+                    if hasattr(self, "attach_existing_cb"):
+                        self.attach_existing_cb.setEnabled(True)
             conv_cb.toggled.connect(_on_conv_toggled)
         self.start_btn.setStyleSheet(
             "background-color: #7c3aed; color: #ffffff; font-weight: bold; padding: 8px 20px; border-radius: 6px;"
@@ -1234,13 +1694,51 @@ class PmsInsertDialog(QDialog):
             f"📝 {self.tr('Note Alloggi per Camera (Soggiorno, Pulizia, Pasti)')}{status} {arrow}"
         )
 
+    def _has_active_meeting_notes(self) -> bool:
+        """Verifica se almeno una riga sala meeting contiene note PMS compilate (`_has_active_meeting_notes`).
+
+        Returns:
+            bool: `True` se presente almeno una nota su una sala meeting, `False` altrimenti.
+        """
+        if getattr(self, "_meeting_row_widgets", None):
+            return any(
+                bool(
+                    entry["stay"].text().strip()
+                    or entry["cleaning"].text().strip()
+                    or entry["meal"].text().strip()
+                )
+                for entry in self._meeting_row_widgets
+            )
+        return any(
+            bool(m.stay_note.strip() or m.cleaning_note.strip() or m.meal_note.strip())
+            for m in (getattr(self.request, "meetings", ()) or ())
+        )
+
+    def _on_attach_existing_toggled(self, checked: bool) -> None:
+        """Abilita il campo codice PMS esistente e aggiorna il pulsante avvio quando si collegano sale a prenotazione esistente (`_on_attach_existing_toggled`).
+
+        Args:
+            checked (bool): Stato della checkbox `attach_existing_cb`.
+        """
+        if hasattr(self, "attach_pms_code_edit"):
+            self.attach_pms_code_edit.setEnabled(bool(checked))
+            if checked and not self.attach_pms_code_edit.text().strip():
+                self.attach_pms_code_edit.setFocus()
+        if hasattr(self, "start_btn") and getattr(self, "convert_option_cb", None) is None:
+            if checked:
+                self.start_btn.setText(self.tr("Aggiungi Sale a Prenotazione PMS"))
+            elif hasattr(self, "is_optioned_cb") and self.is_optioned_cb.isChecked():
+                self.start_btn.setText(self.tr("Inserisci in PMS come Opzione"))
+            else:
+                self.start_btn.setText(self.tr("Avvia Inserimento in PMS"))
+
     def _compute_estimated_steps(self) -> int:
         """Calcola estimated passi (`_compute_estimated_steps`) di `PmsInsertDialog`.
 
         Returns:
             int: Valore numerico o monetario calcolato.
         """
-        has_rn = self._has_active_room_notes()
+        has_rn = self._has_active_room_notes() or self._has_active_meeting_notes()
         is_opt = (
             self.is_optioned_cb.isChecked()
             if hasattr(self, "is_optioned_cb")
@@ -1680,6 +2178,365 @@ class PmsInsertDialog(QDialog):
             return
         self._load_pms_payment_methods_async(force_refresh=True)
 
+    def _fetch_time_resources_sync(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        """Interroga il Server HTTP via Layer 1 per ottenere sale meeting fisiche, layout e segmenti mercato PMS (`_fetch_time_resources_sync`).
+
+        Args:
+            force_refresh (bool): Se `True`, ignora eventuali cache lato Server.
+
+        Returns:
+            dict[str, Any]: Dizionario con `meeting_rooms`, `layouts`, `market_segments` e `warning`.
+        """
+        try:
+            if hasattr(self.pms_service, "get_time_resources"):
+                res = self.pms_service.get_time_resources(
+                    force_refresh=force_refresh,
+                    unattended=True,
+                    layer1_only=True,
+                )
+                if isinstance(res, dict):
+                    return res
+            if hasattr(self.pms_service, "as_pms_client"):
+                client = self.pms_service.as_pms_client(headless_override=True)
+                fn = getattr(client, "fetch_pms_time_resources", None)
+                if callable(fn):
+                    res = fn(
+                        force_refresh=force_refresh,
+                        unattended=True,
+                        allow_browser_refresh=False,
+                    )
+                    if isinstance(res, dict):
+                        return res
+        except Exception:
+            return {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []}
+        return {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []}
+
+    def _populate_time_resources_controls(self, payload: dict[str, Any]) -> None:
+        """Popola i combobox di sale fisiche PMS, layout e segmenti mercato preservando le selezioni correnti (`_populate_time_resources_controls`).
+
+        Args:
+            payload (dict[str, Any]): Risposta normalizzata di `get_time_resources`.
+        """
+        rooms_raw = [r for r in (payload.get("meeting_rooms") or []) if isinstance(r, dict)]
+        layouts_raw = [lay for lay in (payload.get("layouts") or []) if isinstance(lay, dict)]
+        segments_raw = [seg for seg in (payload.get("market_segments") or []) if isinstance(seg, dict)]
+        self._pms_time_rooms = rooms_raw
+        self._pms_layouts = layouts_raw
+        self._pms_market_segments = segments_raw
+
+        for entry in getattr(self, "_meeting_row_widgets", ()):
+            res_combo: QComboBox = entry["resource_combo"]
+            cur_data = res_combo.currentData()
+            cur_id = str(cur_data.get("id") or "").strip() if isinstance(cur_data, dict) else ""
+            cur_code = str(cur_data.get("code") or "").strip().casefold() if isinstance(cur_data, dict) else ""
+            orig_m: PmsMeetingRoomReservationItem = entry["meeting"]
+
+            res_combo.blockSignals(True)
+            try:
+                res_combo.clear()
+                res_combo.addItem(self.tr("Auto (riconoscimento automatico)"), None)
+                matched_idx = 0
+                for room_item in rooms_raw:
+                    r_id = str(room_item.get("id") or "").strip()
+                    r_code = str(room_item.get("code") or "").strip()
+                    rt_id = str(room_item.get("resource_type_id") or "").strip()
+                    rt_name = str(room_item.get("resource_type_name") or "").strip()
+                    act_from = str(room_item.get("activity_from") or "").strip()
+                    act_to = str(room_item.get("activity_to") or "").strip()
+                    label = r_code or r_id
+                    if rt_name and rt_name.casefold() not in label.casefold():
+                        label = f"{label} ({rt_name})"
+                    if act_from and act_to and (act_from, act_to) != ("00:00", "23:59"):
+                        label = f"{label} [{act_from}-{act_to}]"
+                    data_obj = {
+                        "id": r_id,
+                        "code": r_code,
+                        "resource_type_id": rt_id,
+                    }
+                    res_combo.addItem(label, data_obj)
+                    idx_now = res_combo.count() - 1
+                    if cur_id and r_id == cur_id:
+                        matched_idx = idx_now
+                    elif not matched_idx and cur_code and r_code.casefold() == cur_code:
+                        matched_idx = idx_now
+                if not matched_idx and (orig_m.pms_resource_id or orig_m.pms_resource_code):
+                    o_id = str(orig_m.pms_resource_id or "").strip()
+                    o_code = str(orig_m.pms_resource_code or "").strip().casefold()
+                    for i in range(1, res_combo.count()):
+                        d_it = res_combo.itemData(i) or {}
+                        if o_id and str(d_it.get("id") or "").strip() == o_id:
+                            matched_idx = i
+                            break
+                        if o_code and str(d_it.get("code") or "").strip().casefold() == o_code:
+                            matched_idx = i
+                            break
+                    if not matched_idx:
+                        res_combo.addItem(
+                            orig_m.pms_resource_code or orig_m.pms_resource_id,
+                            {
+                                "id": orig_m.pms_resource_id,
+                                "code": orig_m.pms_resource_code,
+                                "resource_type_id": orig_m.pms_resource_type_id,
+                            },
+                        )
+                        matched_idx = res_combo.count() - 1
+                res_combo.setCurrentIndex(matched_idx)
+            finally:
+                res_combo.blockSignals(False)
+
+            layout_combo: QComboBox = entry["layout_combo"]
+            cur_lay_id = str(layout_combo.currentData() or orig_m.pms_layout_id or "").strip()
+            layout_combo.blockSignals(True)
+            try:
+                layout_combo.clear()
+                layout_combo.addItem(self.tr("Auto / Note Pulizie"), "")
+                sel_lay_idx = 0
+                for lay in layouts_raw:
+                    l_id = str(lay.get("id") or "").strip()
+                    l_code = str(lay.get("code") or "").strip()
+                    l_occ = int(lay.get("occupation") or 0)
+                    if not l_id:
+                        continue
+                    l_lbl = f"{l_code} (max {l_occ} pax)" if l_occ > 0 else (l_code or l_id)
+                    layout_combo.addItem(l_lbl, l_id)
+                    if cur_lay_id and l_id == cur_lay_id:
+                        sel_lay_idx = layout_combo.count() - 1
+                if cur_lay_id and sel_lay_idx == 0:
+                    layout_combo.addItem(orig_m.layout_name or cur_lay_id, cur_lay_id)
+                    sel_lay_idx = layout_combo.count() - 1
+                layout_combo.setCurrentIndex(sel_lay_idx)
+            finally:
+                layout_combo.blockSignals(False)
+
+        if hasattr(self, "market_segment_combo") and hasattr(self, "market_segment_lbl"):
+            seg_combo: QComboBox = self.market_segment_combo
+            cur_seg = str(seg_combo.currentData() or getattr(self.request, "market_segment_id", None) or "").strip()
+            seg_combo.blockSignals(True)
+            try:
+                seg_combo.clear()
+                seg_combo.addItem(self.tr("Nessuno"), "")
+                sel_seg_idx = 0
+                for seg in segments_raw:
+                    s_id = str(seg.get("id") or "").strip()
+                    s_name = str(seg.get("name") or "").strip()
+                    if not s_id:
+                        continue
+                    seg_combo.addItem(s_name or s_id, s_id)
+                    if cur_seg and s_id == cur_seg:
+                        sel_seg_idx = seg_combo.count() - 1
+                if cur_seg and sel_seg_idx == 0:
+                    seg_combo.addItem(cur_seg, cur_seg)
+                    sel_seg_idx = seg_combo.count() - 1
+                seg_combo.setCurrentIndex(sel_seg_idx)
+            finally:
+                seg_combo.blockSignals(False)
+            show_seg = bool(segments_raw or cur_seg)
+            self.market_segment_lbl.setVisible(show_seg)
+            self.market_segment_combo.setVisible(show_seg)
+
+        status_lbl = getattr(self, "meetings_pms_status_lbl", None)
+        if status_lbl is not None:
+            if rooms_raw:
+                status_lbl.setText(
+                    self.tr("✓ {count} sale meeting fisiche caricate da TeamSystem PMS.").format(
+                        count=len(rooms_raw)
+                    )
+                )
+                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #15803d;")
+            elif payload.get("warning"):
+                status_lbl.setText(f"⚠️ {payload.get('warning')}")
+                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #b45309;")
+
+    def _on_time_resources_loaded(self, payload: Any) -> None:
+        """Applica il catalogo risorse orarie caricato in background (`_on_time_resources_loaded`).
+
+        Args:
+            payload (Any): Risposta restituita dal worker Layer 1.
+        """
+        self._time_resources_worker = None
+        btn = getattr(self, "refresh_time_resources_btn", None)
+        if btn is not None:
+            btn.setEnabled(not self.is_running())
+            btn.setText(self.tr("↻ Aggiorna Sale PMS"))
+        if isinstance(payload, dict):
+            self._populate_time_resources_controls(payload)
+
+    def _load_pms_time_resources_async(self, *, force_refresh: bool = False) -> None:
+        """Avvia il caricamento asincrono Layer 1 delle sale meeting e dei layout PMS (`_load_pms_time_resources_async`).
+
+        Args:
+            force_refresh (bool): Se `True`, forza l'aggiornamento live bypassando la cache.
+        """
+        if self._time_resources_worker is not None and self._time_resources_worker.isRunning():
+            return
+        btn = getattr(self, "refresh_time_resources_btn", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(self.tr("… Caricamento"))
+        worker = create_background_task(
+            lambda: self._fetch_time_resources_sync(force_refresh=force_refresh),
+            error_fallback=lambda _exc: {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []},
+            parent=self,
+        )
+        worker.result_ready.connect(self._on_time_resources_loaded)
+        worker.finished.connect(worker.deleteLater)
+        self._time_resources_worker = worker
+        worker.start()
+
+    def refresh_pms_time_resources(self) -> None:
+        """Ricarica esplicitamente le sale meeting fisiche e i layout dal PMS via Layer 1 (`refresh_pms_time_resources`)."""
+        if not self._run_async:
+            payload = self._fetch_time_resources_sync(force_refresh=True)
+            self._on_time_resources_loaded(payload)
+            return
+        self._load_pms_time_resources_async(force_refresh=True)
+
+    def _check_meetings_availability_sync(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Esegue la verifica sincrona di disponibilità su TeamSystem per ogni riga sala meeting (`_check_meetings_availability_sync`).
+
+        Args:
+            specs (list[dict[str, Any]]): Parametri per ciascuna riga (`start_date`, `end_date`, `start_time`, `end_time`, `resource_type_id`, `resource_id`).
+
+        Returns:
+            list[dict[str, Any]]: Risultati ordinati per indice riga.
+        """
+        results: list[dict[str, Any]] = []
+        for sp in specs:
+            try:
+                if hasattr(self.pms_service, "check_time_resource_availability"):
+                    res = self.pms_service.check_time_resource_availability(
+                        start_date=sp["start_date"],
+                        end_date=sp["end_date"],
+                        start_time=sp["start_time"],
+                        end_time=sp["end_time"],
+                        resource_type_id=sp.get("resource_type_id", ""),
+                        resource_id=sp.get("resource_id", ""),
+                        unattended=True,
+                        layer1_only=True,
+                    )
+                else:
+                    res = {"ok": False, "checked": False, "available": None, "warning": "Metodo non disponibile"}
+            except Exception as exc:
+                res = {"ok": False, "checked": False, "available": None, "warning": str(exc)}
+            results.append(res if isinstance(res, dict) else {"ok": False, "checked": False, "available": None})
+        return results
+
+    def _on_meetings_availability_checked(self, results: Any) -> None:
+        """Aggiorna i badge di disponibilità per ogni riga sala meeting (`_on_meetings_availability_checked`).
+
+        Args:
+            results (Any): Elenco dizionari esito controllo disponibilità dal PMS.
+        """
+        self._meeting_avail_worker = None
+        btn = getattr(self, "check_meeting_avail_btn", None)
+        if btn is not None:
+            btn.setEnabled(not self.is_running())
+            btn.setText(self.tr("🔍 Verifica Disponibilità"))
+        if not isinstance(results, list):
+            return
+        for entry, res in zip(getattr(self, "_meeting_row_widgets", ()), results):
+            lbl: QLabel = entry["avail_lbl"]
+            avail = res.get("available") if isinstance(res, dict) else None
+            checked = bool(res.get("checked")) if isinstance(res, dict) else False
+            free_list = [
+                str(r.get("code") or r.get("id") or "").strip()
+                for r in (res.get("available_resources") or [])
+                if isinstance(r, dict)
+            ] if isinstance(res, dict) else []
+            if checked and avail is True:
+                lbl.setText(self.tr("✓ Libera"))
+                lbl.setStyleSheet(
+                    "font-weight: bold; font-size: 11px; color: #166534; "
+                    "background-color: #dcfce7; border: 1px solid #86efac; border-radius: 4px; padding: 2px 6px;"
+                )
+                lbl.setToolTip(
+                    self.tr("Sale libere nella fascia: {rooms}").format(rooms=", ".join(free_list))
+                    if free_list
+                    else self.tr("Sala disponibile nella fascia richiesta")
+                )
+            elif checked and avail is False:
+                lbl.setText(self.tr("⚠️ Occupata"))
+                lbl.setStyleSheet(
+                    "font-weight: bold; font-size: 11px; color: #991b1b; "
+                    "background-color: #fee2e2; border: 1px solid #fca5a5; border-radius: 4px; padding: 2px 6px;"
+                )
+                tip = (
+                    self.tr("Sala già occupata! Alternative libere: {rooms}").format(rooms=", ".join(free_list))
+                    if free_list
+                    else self.tr("Nessuna sala libera nella fascia oraria selezionata.")
+                )
+                lbl.setToolTip(tip)
+            else:
+                lbl.setText(self.tr("? N/D"))
+                lbl.setStyleSheet(
+                    "font-weight: bold; font-size: 11px; color: #92400e; "
+                    "background-color: #fef3c7; border: 1px solid #fcd34d; border-radius: 4px; padding: 2px 6px;"
+                )
+                lbl.setToolTip(str((res or {}).get("warning") or self.tr("Verifica live non disponibile.")))
+
+    def check_meetings_availability(self) -> None:
+        """Verifica su TeamSystem PMS la disponibilità di tutte le sale meeting configurate (`check_meetings_availability`)."""
+        rows = getattr(self, "_meeting_row_widgets", ())
+        if not rows:
+            return
+        if self._meeting_avail_worker is not None and self._meeting_avail_worker.isRunning():
+            return
+        specs: list[dict[str, Any]] = []
+        for entry in rows:
+            sd_q = entry["start_date_edit"].date()
+            ed_q = entry["end_date_edit"].date()
+            s_d = date(sd_q.year(), sd_q.month(), sd_q.day())
+            e_d = date(ed_q.year(), ed_q.month(), ed_q.day())
+            s_t = entry["start_time_edit"].time().toString("HH:mm")
+            e_t = entry["end_time_edit"].time().toString("HH:mm")
+            if e_d < s_d:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Date Sala Meeting Non Valide"),
+                    self.tr("La data di fine sala meeting non può essere precedente alla data di inizio."),
+                )
+                return
+            try:
+                s_t_norm, e_t_norm = normalize_pms_time_range(s_t, e_t)
+            except ValueError as exc:
+                QMessageBox.warning(self, self.tr("Orario Sala Meeting Non Valido"), str(exc))
+                return
+            res_data = entry["resource_combo"].currentData()
+            orig_m: PmsMeetingRoomReservationItem = entry["meeting"]
+            res_id = str(res_data.get("id") or "").strip() if isinstance(res_data, dict) else ""
+            rt_id = (
+                str(res_data.get("resource_type_id") or "").strip()
+                if isinstance(res_data, dict)
+                else str(orig_m.pms_resource_type_id or "").strip()
+            )
+            specs.append(
+                {
+                    "start_date": s_d,
+                    "end_date": e_d,
+                    "start_time": s_t_norm,
+                    "end_time": e_t_norm,
+                    "resource_type_id": rt_id,
+                    "resource_id": res_id,
+                }
+            )
+        if not self._run_async:
+            res_list = self._check_meetings_availability_sync(specs)
+            self._on_meetings_availability_checked(res_list)
+            return
+        btn = getattr(self, "check_meeting_avail_btn", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(self.tr("… Verifica"))
+        worker = create_background_task(
+            lambda: self._check_meetings_availability_sync(specs),
+            error_fallback=lambda _exc: [{"ok": False, "checked": False, "available": None} for _ in specs],
+            parent=self,
+        )
+        worker.result_ready.connect(self._on_meetings_availability_checked)
+        worker.finished.connect(worker.deleteLater)
+        self._meeting_avail_worker = worker
+        worker.start()
+
     def _set_progress_bar_color(self, hex_color: str) -> None:
         """Imposta e aggiorna avanzamento barra colore (`_set_progress_bar_color`) di `PmsInsertDialog`.
 
@@ -1813,7 +2670,9 @@ class PmsInsertDialog(QDialog):
             )
 
         selected_bill_charges = self.get_selected_bill_charges()
-        effective_room_totals = self._compute_effective_room_totals(bool(selected_bill_charges))
+        effective_room_totals, effective_meeting_totals = self._compute_effective_resource_totals(
+            bool(selected_bill_charges)
+        )
         updated_rooms = []
         combos = getattr(self, "_room_pms_code_combos", [])
         for idx, (r, edits) in enumerate(zip(self.request.rooms, self._room_note_edits)):
@@ -1838,6 +2697,134 @@ class PmsInsertDialog(QDialog):
                 )
             )
 
+        updated_meetings: list[PmsMeetingRoomReservationItem] = []
+        meeting_rows = getattr(self, "_meeting_row_widgets", [])
+        if meeting_rows:
+            for idx, entry in enumerate(meeting_rows):
+                orig_m: PmsMeetingRoomReservationItem = entry["meeting"]
+                sd_q = entry["start_date_edit"].date()
+                ed_q = entry["end_date_edit"].date()
+                s_date = date(sd_q.year(), sd_q.month(), sd_q.day())
+                e_date = date(ed_q.year(), ed_q.month(), ed_q.day())
+                if e_date < s_date:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Date Sala Meeting Non Valide"),
+                        self.tr(
+                            "La data di fine della sala '{name}' ({end}) non può essere precedente alla data di inizio ({start})."
+                        ).format(
+                            name=orig_m.meeting_room_name,
+                            start=s_date.strftime("%d/%m/%Y"),
+                            end=e_date.strftime("%d/%m/%Y"),
+                        ),
+                    )
+                    return
+                raw_st = entry["start_time_edit"].time().toString("HH:mm")
+                raw_et = entry["end_time_edit"].time().toString("HH:mm")
+                try:
+                    norm_st, norm_et = normalize_pms_time_range(raw_st, raw_et)
+                except ValueError as exc:
+                    QMessageBox.warning(
+                        self,
+                        self.tr("Orario Sala Meeting Non Valido"),
+                        f"{orig_m.meeting_room_name}: {exc}",
+                    )
+                    return
+                res_data = entry["resource_combo"].currentData()
+                if isinstance(res_data, dict):
+                    sel_res_id = str(res_data.get("id") or "").strip()
+                    sel_res_code = str(res_data.get("code") or "").strip()
+                    sel_rt_id = str(res_data.get("resource_type_id") or orig_m.pms_resource_type_id or "").strip()
+                else:
+                    sel_res_id = ""
+                    sel_res_code = ""
+                    sel_rt_id = str(orig_m.pms_resource_type_id or "").strip()
+                sel_layout_id = str(entry["layout_combo"].currentData() or "").strip()
+                master_cb = entry.get("master_room_combo")
+                sel_master_idx = master_cb.currentData() if master_cb is not None else orig_m.master_room_index
+                eff_m_agreed = (
+                    effective_meeting_totals[idx]
+                    if idx < len(effective_meeting_totals)
+                    else orig_m.agreed_total_price
+                )
+                updated_meetings.append(
+                    replace(
+                        orig_m,
+                        start_date=s_date,
+                        end_date=e_date,
+                        start_time=norm_st,
+                        end_time=norm_et,
+                        agreed_total_price=eff_m_agreed,
+                        stay_note=entry["stay"].text().strip(),
+                        cleaning_note=entry["cleaning"].text().strip(),
+                        meal_note=entry["meal"].text().strip(),
+                        pms_resource_type_id=sel_rt_id,
+                        pms_resource_id=sel_res_id,
+                        pms_resource_code=sel_res_code,
+                        pms_layout_id=sel_layout_id,
+                        master_room_index=sel_master_idx,
+                    )
+                )
+        else:
+            for idx, orig_m in enumerate(getattr(self.request, "meetings", ()) or ()):
+                eff_m_agreed = (
+                    effective_meeting_totals[idx]
+                    if idx < len(effective_meeting_totals)
+                    else orig_m.agreed_total_price
+                )
+                updated_meetings.append(replace(orig_m, agreed_total_price=eff_m_agreed))
+
+        attach_cb = getattr(self, "attach_existing_cb", None)
+        attach_existing = bool(
+            (not conv_opt)
+            and (
+                attach_cb.isChecked()
+                if attach_cb is not None
+                else bool(getattr(self.request, "attach_to_existing_reservation", False))
+            )
+        )
+        eff_existing_code = self.request.existing_pms_code
+        if attach_existing:
+            code_edit = getattr(self, "attach_pms_code_edit", None)
+            attach_code = (
+                code_edit.text().strip()
+                if code_edit is not None
+                else str(self.request.existing_pms_code or "").strip()
+            )
+            if not attach_code:
+                QMessageBox.warning(
+                    self,
+                    self.tr("Codice Prenotazione PMS Mancante"),
+                    self.tr(
+                        "Inserisci il codice della prenotazione TeamSystem esistente a cui collegare le sale meeting "
+                        "oppure disattiva l'opzione 'Collega sale a prenotazione PMS esistente'."
+                    ),
+                )
+                return
+            eff_existing_code = attach_code
+
+        company_name_val = (
+            (self.company_name_edit.text().strip() or None)
+            if hasattr(self, "company_name_edit")
+            else getattr(self.request, "company_name", None)
+        )
+        market_segment_val = (
+            (str(self.market_segment_combo.currentData() or "").strip() or None)
+            if hasattr(self, "market_segment_combo")
+            else getattr(self.request, "market_segment_id", None)
+        )
+        allow_meeting_overbooking_val = (
+            self.allow_meeting_overbooking_cb.isChecked()
+            if hasattr(self, "allow_meeting_overbooking_cb")
+            else bool(getattr(self.request, "allow_meeting_overbooking", False))
+        )
+
+        eff_check_in = self.request.check_in
+        eff_check_out = self.request.check_out
+        if not updated_rooms and updated_meetings:
+            eff_check_in = min(m.start_date for m in updated_meetings)
+            eff_check_out = max(m.end_date for m in updated_meetings)
+
         is_grp = (
             self.is_group_cb.isChecked()
             if hasattr(self, "is_group_cb")
@@ -1851,10 +2838,13 @@ class PmsInsertDialog(QDialog):
 
         active_request = replace(
             self.request,
+            check_in=eff_check_in,
+            check_out=eff_check_out,
             reservation_note=edited_note,
             auto_confirm_deposit=auto_emit,
             operator_confirmed_fiscal_emission=auto_emit,
             rooms=tuple(updated_rooms),
+            meetings=tuple(updated_meetings),
             is_optioned=is_opt,
             option_expiration_date=opt_date,
             option_expiration_time=opt_time,
@@ -1863,9 +2853,14 @@ class PmsInsertDialog(QDialog):
             deposit_payment_method=selected_dep_method,
             deposit_payment_method_id=selected_dep_method_id,
             convert_existing_option=conv_opt,
+            existing_pms_code=eff_existing_code,
             is_group=is_grp,
             group_name=grp_name,
             bill_charges=selected_bill_charges,
+            company_name=company_name_val,
+            market_segment_id=market_segment_val,
+            allow_meeting_overbooking=allow_meeting_overbooking_val,
+            attach_to_existing_reservation=attach_existing,
         )
         self._active_request = active_request
         headless_mode = not self.show_browser_cb.isChecked()
@@ -1880,6 +2875,30 @@ class PmsInsertDialog(QDialog):
             edits["meal"].setReadOnly(True)
         for pms_cb in getattr(self, "_room_pms_code_combos", ()):
             pms_cb.setEnabled(False)
+        for m_entry in getattr(self, "_meeting_row_widgets", ()):
+            m_entry["resource_combo"].setEnabled(False)
+            m_entry["start_date_edit"].setEnabled(False)
+            m_entry["end_date_edit"].setEnabled(False)
+            m_entry["start_time_edit"].setEnabled(False)
+            m_entry["end_time_edit"].setEnabled(False)
+            m_entry["layout_combo"].setEnabled(False)
+            if m_entry.get("master_room_combo") is not None:
+                m_entry["master_room_combo"].setEnabled(False)
+            m_entry["stay"].setReadOnly(True)
+            m_entry["cleaning"].setReadOnly(True)
+            m_entry["meal"].setReadOnly(True)
+        for m_attr in (
+            "refresh_time_resources_btn",
+            "check_meeting_avail_btn",
+            "company_name_edit",
+            "market_segment_combo",
+            "attach_existing_cb",
+            "attach_pms_code_edit",
+            "allow_meeting_overbooking_cb",
+        ):
+            mw = getattr(self, m_attr, None)
+            if mw is not None:
+                mw.setEnabled(False)
         if hasattr(self, "is_group_cb"):
             self.is_group_cb.setEnabled(False)
         if hasattr(self, "group_name_edit"):
@@ -1908,6 +2927,9 @@ class PmsInsertDialog(QDialog):
         has_room_notes = any(
             bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
             for r in active_request.rooms
+        ) or any(
+            bool(m.stay_note.strip() or m.cleaning_note.strip() or m.meal_note.strip())
+            for m in active_request.meetings
         )
         has_deposit = bool(
             active_request.register_deposit
@@ -2027,6 +3049,36 @@ class PmsInsertDialog(QDialog):
             edits["meal"].setReadOnly(False)
         for pms_cb in getattr(self, "_room_pms_code_combos", ()):
             pms_cb.setEnabled(True)
+        for m_entry in getattr(self, "_meeting_row_widgets", ()):
+            m_entry["resource_combo"].setEnabled(True)
+            m_entry["start_date_edit"].setEnabled(True)
+            m_entry["end_date_edit"].setEnabled(True)
+            m_entry["start_time_edit"].setEnabled(True)
+            m_entry["end_time_edit"].setEnabled(True)
+            m_entry["layout_combo"].setEnabled(True)
+            if m_entry.get("master_room_combo") is not None:
+                m_entry["master_room_combo"].setEnabled(True)
+            m_entry["stay"].setReadOnly(False)
+            m_entry["cleaning"].setReadOnly(False)
+            m_entry["meal"].setReadOnly(False)
+        for m_attr in (
+            "refresh_time_resources_btn",
+            "check_meeting_avail_btn",
+            "company_name_edit",
+            "market_segment_combo",
+            "allow_meeting_overbooking_cb",
+        ):
+            mw = getattr(self, m_attr, None)
+            if mw is not None:
+                mw.setEnabled(True)
+        conv_cb_now = getattr(self, "convert_option_cb", None)
+        conv_checked = bool(conv_cb_now is not None and conv_cb_now.isChecked())
+        if hasattr(self, "attach_existing_cb"):
+            self.attach_existing_cb.setEnabled(not conv_checked)
+            if hasattr(self, "attach_pms_code_edit"):
+                self.attach_pms_code_edit.setEnabled(
+                    bool((not conv_checked) and self.attach_existing_cb.isChecked())
+                )
         if hasattr(self, "is_group_cb"):
             self.is_group_cb.setEnabled(True)
             if hasattr(self, "group_name_edit"):
@@ -2116,6 +3168,14 @@ class PmsInsertDialog(QDialog):
             stop_background_task(worker)
             self._payment_methods_worker = None
 
+    def _stop_meeting_workers(self) -> None:
+        """Arresto pulito dei worker background di caricamento sale meeting e verifica disponibilità (`_stop_meeting_workers`)."""
+        for attr in ("_time_resources_worker", "_meeting_avail_worker"):
+            worker = getattr(self, attr, None)
+            if worker is not None:
+                stop_background_task(worker)
+                setattr(self, attr, None)
+
     def reject(self) -> None:
         """Esegue l'operazione di rifiuto (`reject`) di `PmsInsertDialog`."""
         if self.is_running():
@@ -2129,6 +3189,7 @@ class PmsInsertDialog(QDialog):
             )
             return
         self._stop_payment_methods_worker()
+        self._stop_meeting_workers()
         super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -2142,4 +3203,5 @@ class PmsInsertDialog(QDialog):
             self.reject()
             return
         self._stop_payment_methods_worker()
+        self._stop_meeting_workers()
         super().closeEvent(event)

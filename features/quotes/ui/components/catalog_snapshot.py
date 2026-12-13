@@ -90,6 +90,7 @@ class CatalogSnapshot:
                         "name_en": name_map.get("EN") or "",
                         "max_occupancy": lay.max_occupancy or 30,
                         "is_default": bool(lay.is_default),
+                        "pms_layout_id": getattr(lay, "pms_layout_id", None),
                     }
                 )
 
@@ -148,6 +149,7 @@ class CatalogSnapshot:
                     "name_en": name_en,
                     "max_occupancy": entry["max_occupancy"],
                     "is_default": entry["is_default"],
+                    "pms_layout_id": entry.get("pms_layout_id"),
                 }
             )
             if entry["is_default"] and not default_name:

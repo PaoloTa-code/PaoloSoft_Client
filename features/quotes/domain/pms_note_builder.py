@@ -82,6 +82,7 @@ class PmsNoteContext:
     nights: str = "0"
     party_composition: str = ""
     rooms_summary: str = ""
+    meetings_summary: str = ""
     rate_plan: str = ""
     board_basis: str = ""
     extra_data: dict[str, Any] = field(default_factory=dict)
@@ -287,6 +288,22 @@ class PmsNoteContext:
             room_descs.append(f"{qty_pfx}{r.snapshot_room_name}{board_sfx}")
         rooms_summary = ", ".join(room_descs)
 
+        meeting_descs = []
+        for m in getattr(doc, "meetings", None) or []:
+            m_name = (m.snapshot_meeting_room_name or "Sala Meeting").strip()
+            s_t, e_t = m.effective_time_range
+            date_lbl = ""
+            if m.meeting_date:
+                end_d = m.effective_end_date or m.meeting_date
+                if end_d > m.meeting_date:
+                    date_lbl = f" {m.meeting_date.strftime('%d/%m')}-{end_d.strftime('%d/%m')}"
+                else:
+                    date_lbl = f" {m.meeting_date.strftime('%d/%m/%Y')}"
+            lay_lbl = f", {m.layout}" if m.layout else ""
+            pax_lbl = f" ({m.max_occupancy} pax)" if m.max_occupancy else ""
+            meeting_descs.append(f"{m_name}{date_lbl} {s_t}-{e_t}{lay_lbl}{pax_lbl}")
+        meetings_summary = ", ".join(meeting_descs)
+
         rate_plan = doc.rate_plan.name if doc.rate_plan and doc.rate_plan.name else ""
         board_basis = doc.rooms[0].snapshot_board_name if doc.rooms and doc.rooms[0].snapshot_board_name else ""
 
@@ -327,6 +344,7 @@ class PmsNoteContext:
             nights=str(doc.stay_period.nights),
             party_composition=party_comp,
             rooms_summary=rooms_summary,
+            meetings_summary=meetings_summary,
             rate_plan=rate_plan,
             board_basis=board_basis,
             extra_data=extra_data or {},
@@ -379,6 +397,7 @@ class PmsNoteContext:
             nights="3",
             party_composition="2 Adulti, 1 Bambino",
             rooms_summary="1x Deluxe (Bed and Breakfast)",
+            meetings_summary="Sala Julia 16/12/2026 09:00-18:00, a Platea (30 pax)",
             rate_plan="Non Rimborsabile (NRF)",
             board_basis="Bed and Breakfast (B&B)",
         )
@@ -425,6 +444,7 @@ class PmsNoteContext:
             nights="3",
             party_composition="2 Adulti, 1 Bambino",
             rooms_summary="1x Deluxe (Bed and Breakfast)",
+            meetings_summary="Sala Julia 16/12/2026 09:00-18:00, a Platea (30 pax)",
             rate_plan="Tariffa Flessibile",
             board_basis="Bed and Breakfast (B&B)",
         )
@@ -508,6 +528,7 @@ class PmsNoteTemplateEngine:
         cls.register_placeholder("nights", lambda c: c.nights, "Numero notti soggiorno")
         cls.register_placeholder("party_composition", lambda c: c.party_composition, "Composizione ospiti (Adulti, Bambini, Infanti)")
         cls.register_placeholder("rooms_summary", lambda c: c.rooms_summary, "Riepilogo tipologia camere e trattamento")
+        cls.register_placeholder("meetings_summary", lambda c: c.meetings_summary, "Riepilogo sale meeting, orari e allestimento")
         cls.register_placeholder("rate_plan", lambda c: c.rate_plan, "Piano tariffario")
         cls.register_placeholder("board_basis", lambda c: c.board_basis, "Trattamento (es. Camera e Colazione)")
 

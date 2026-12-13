@@ -107,11 +107,19 @@ class GeneratorDocumentMapperMixin:
             couts = [r.check_out_date.toPyDate() for r in self.room_inputs]
             check_in = min(cins)
             check_out = max(couts)
+        elif self.meeting_inputs:
+            m_starts = [m.date_edit.date().toPyDate() for m in self.meeting_inputs]
+            m_ends = [
+                (m.end_date_edit.date().toPyDate() if hasattr(m, "end_date_edit") else m.date_edit.date().toPyDate())
+                for m in self.meeting_inputs
+            ]
+            check_in = min(m_starts)
+            check_out = max(m_ends)
         else:
             check_in = self.check_in.date().toPyDate()
             check_out = self.check_out.date().toPyDate()
         if check_out < check_in:
-            check_out = check_in + datetime.timedelta(days=1)
+            check_out = check_in if (not self.room_inputs and self.meeting_inputs) else (check_in + datetime.timedelta(days=1))
         stay = StayPeriod(check_in, check_out)
 
         is_multi_option = (

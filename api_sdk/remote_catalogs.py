@@ -284,6 +284,7 @@ class RemoteMeetingLayoutDto(TranslatableDtoMixin):
     max_occupancy: int = 0
     sort_order: int = 0
     is_default: bool = False
+    pms_layout_id: Optional[str] = None
     translations: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
@@ -340,6 +341,11 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
     pms_vat_rate: Optional[float] = None
     pms_description: str = ""
     send_to_pms: bool = False
+    pms_resource_type_id: Optional[str] = None
+    pms_resource_id: Optional[str] = None
+    pms_resource_code: str = ""
+    default_start_time: str = ""
+    default_end_time: str = ""
     layouts: list[RemoteMeetingLayoutDto] = field(default_factory=list)
     translations: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -373,6 +379,7 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
                 max_occupancy=int(lay.get("max_occupancy") or 0),
                 sort_order=int(lay.get("sort_order") or 0),
                 is_default=bool(lay.get("is_default", False)),
+                pms_layout_id=(str(lay["pms_layout_id"]).strip() if lay.get("pms_layout_id") else None),
                 translations=dict(lay.get("translations") or {}),
             )
             for lay in (data.get("layouts") or [])
@@ -398,6 +405,15 @@ class RemoteCatalogItemDto(TranslatableDtoMixin):
             name=str(data.get("name") or ""),
             is_default=bool(data.get("is_default", False)),
             pms_product_id=(str(data["pms_product_id"]).strip() if data.get("pms_product_id") else None),
+            pms_resource_type_id=(
+                str(data["pms_resource_type_id"]).strip() if data.get("pms_resource_type_id") else None
+            ),
+            pms_resource_id=(
+                str(data["pms_resource_id"]).strip() if data.get("pms_resource_id") else None
+            ),
+            pms_resource_code=str(data.get("pms_resource_code") or "").strip(),
+            default_start_time=str(data.get("default_start_time") or "").strip(),
+            default_end_time=str(data.get("default_end_time") or "").strip(),
             pms_charge_category_id=(
                 str(data["pms_charge_category_id"]).strip() if data.get("pms_charge_category_id") else None
             ),

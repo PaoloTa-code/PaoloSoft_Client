@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+import re
 from typing import Optional
 from features.quotes.domain.enums import PricingLogic, RateType
 from features.quotes.domain.money import to_decimal
@@ -687,6 +688,87 @@ class SectionLineItem(SupplementSectionTemplate):
         return round_currency(strategy.calculate_total(self.default_price, self.quantity, stay, party))
 
 
+_HHMM_RE = re.compile(r"^\s*(\d{1,2})[:.](\d{2})(?::\d{2})?\s*$")
+_SLOT_RANGE_RE = re.compile(
+    r"(?:dalle\s+|from\s+)?(\d{1,2})[:.](\d{2})\s*(?:-|–|—|/|alle|to|a)\s*(\d{1,2})[:.](\d{2})",
+    re.IGNORECASE,
+)
+
+
+def normalize_hhmm_time(raw: str) -> str:
+    """Normalizza una stringa oraria nel formato canonico `HH:MM` (`normalize_hhmm_time`).
+
+    Args:
+        raw (str): Orario grezzo (es. `'9:00'`, `'09.30'`, `'18:00:00'`).
+
+    Returns:
+        str: Orario normalizzato `'HH:MM'` oppure stringa vuota se non valido.
+    """
+    m = _HHMM_RE.match(str(raw or ""))
+    if not m:
+        return ""
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if hh == 24 and mm == 0:
+        return "23:59"
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return f"{hh:02d}:{mm:02d}"
+    return ""
+
+
+def infer_meeting_time_range(
+    duration_slot: str = "",
+    start_time: str = "",
+    end_time: str = "",
+) -> tuple[str, str]:
+    """Determina la fascia oraria `(from_hhmm, to_hhmm)` valida per una sala meeting (`infer_meeting_time_range`).
+
+    Replica la normalizzazione di TeamSystem Hospitality PMS (`00:00` → `00:00` convertito in
+    `00:00` → `23:59`, vincolo stretto `from < to`) con deduzione intelligente da `duration_slot`
+    quando gli orari espliciti non sono valorizzati.
+
+    Args:
+        duration_slot (str): Descrizione fascia oraria del documento (es. `'Half Day Mattina (4 ore)'`).
+        start_time (str): Eventuale ora di inizio esplicita `'HH:MM'`.
+        end_time (str): Eventuale ora di fine esplicita `'HH:MM'`.
+
+    Returns:
+        tuple[str, str]: Coppia `(start_hhmm, end_hhmm)` garantita valida con `start < end`.
+    """
+    s_norm = normalize_hhmm_time(start_time)
+    e_norm = normalize_hhmm_time(end_time)
+    if s_norm and e_norm:
+        if s_norm == "00:00" and e_norm == "00:00":
+            return "00:00", "23:59"
+        if s_norm < e_norm:
+            return s_norm, e_norm
+
+    slot_txt = str(duration_slot or "").strip()
+    if slot_txt:
+        m_rng = _SLOT_RANGE_RE.search(slot_txt)
+        if m_rng:
+            cand_s = normalize_hhmm_time(f"{m_rng.group(1)}:{m_rng.group(2)}")
+            cand_e = normalize_hhmm_time(f"{m_rng.group(3)}:{m_rng.group(4)}")
+            if cand_s and cand_e:
+                if cand_s == "00:00" and cand_e == "00:00":
+                    return "00:00", "23:59"
+                if cand_s < cand_e:
+                    return cand_s, cand_e
+
+        low = slot_txt.lower()
+        if any(tok in low for tok in ("pomerig", "afternoon", " pm")):
+            return "14:00", "18:00"
+        if any(tok in low for tok in ("mattin", "morning", " am")):
+            return "09:00", "13:00"
+        if any(tok in low for tok in ("seral", "sera", "evening", "cena", "dinner")):
+            return "18:00", "23:00"
+        if any(tok in low for tok in ("half day", "mezza giornata", "4 ore", "4h")):
+            return "09:00", "13:00"
+        if any(tok in low for tok in ("24h", "intera", "tutto il giorno", "full day", "8 ore", "giornata")):
+            return "09:00", "18:00"
+
+    return "09:00", "18:00"
+
+
 @dataclass(frozen=True, slots=True)
 class MeetingRoomLineItem(BillableLineItem):
     """Classe `MeetingRoomLineItem` che rappresenta e gestisce sala meeting camera riga elemento (del modulo Preventivi e Conferme).
@@ -700,9 +782,19 @@ class MeetingRoomLineItem(BillableLineItem):
         duration_slot (str): Parametro relativo a duration slot orario (`duration_slot`).
         layout (str): Parametro relativo a allestimento / layout (`layout`).
         occupancy_details (str): Parametro relativo a occupazione dettagli (`occupancy_details`).
-        meeting_date (Optional[date]): Data o timestamp di riferimento per sala meeting data (`meeting_date`).
+        meeting_date (Optional[date]): Data di inizio prenotazione della sala meeting.
         snapshot_meeting_room_description (str): Parametro relativo a snapshot sala meeting camera descrizione (`snapshot_meeting_room_description`).
         max_occupancy (int): Parametro relativo a massimo occupazione (`max_occupancy`).
+        meeting_end_date (Optional[date]): Data di fine opzionale per sale prenotate su più giorni (default uguale a `meeting_date`).
+        start_time (str): Orario di inizio opzionale (`HH:MM`) per la risorsa oraria PMS.
+        end_time (str): Orario di fine opzionale (`HH:MM`) per la risorsa oraria PMS.
+        stay_note (str): Nota soggiorno / check-in (`CHECKIN`) specifica della sala meeting sul PMS.
+        cleaning_note (str): Nota pulizie / allestimento (`HOUSEKEEPING`) specifica della sala meeting sul PMS.
+        meal_note (str): Nota ristorazione / coffee break (`RESTAURANT`) specifica della sala meeting sul PMS.
+        pms_resource_type_id (Optional[str]): ID tipologia risorsa oraria TeamSystem (`ResourceType.id`).
+        pms_resource_id (Optional[str]): ID sala fisica TeamSystem (`Resource.id`).
+        pms_resource_code (str): Codice/nome sala fisica TeamSystem (es. `'Sala Julia Sala'`).
+        pms_layout_id (Optional[str]): ID opzionale allestimento configurato su TeamSystem (`ResourceLayout.id`).
     """
     meeting_room_id: Optional[int]
     quantity: int
@@ -721,6 +813,16 @@ class MeetingRoomLineItem(BillableLineItem):
     pms_vat_id: Optional[str] = None
     pms_description: str = ""
     send_to_pms: bool = False
+    meeting_end_date: Optional[date] = None
+    start_time: str = ""
+    end_time: str = ""
+    stay_note: str = ""
+    cleaning_note: str = ""
+    meal_note: str = ""
+    pms_resource_type_id: Optional[str] = None
+    pms_resource_id: Optional[str] = None
+    pms_resource_code: str = ""
+    pms_layout_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `MeetingRoomLineItem`.
@@ -736,6 +838,42 @@ class MeetingRoomLineItem(BillableLineItem):
             raise LineItemValidationError("Meeting room VAT percentage cannot be negative.")
         if self.max_occupancy < 0:
             raise LineItemValidationError("Meeting room max occupancy cannot be negative.")
+        if (
+            self.meeting_date is not None
+            and self.meeting_end_date is not None
+            and self.meeting_end_date < self.meeting_date
+        ):
+            raise LineItemValidationError("Meeting room end date cannot be before start date.")
+
+    @property
+    def effective_end_date(self) -> Optional[date]:
+        """Restituisce la data di fine effettiva della prenotazione sala (`effective_end_date`).
+
+        Returns:
+            Optional[date]: `meeting_end_date` se valorizzata, altrimenti `meeting_date`.
+        """
+        return self.meeting_end_date or self.meeting_date
+
+    @property
+    def duration_days(self) -> int:
+        """Restituisce il numero di giorni inclusivi coperti dalla sala meeting (`duration_days`).
+
+        Returns:
+            int: Numero di giornate (`>= 1`), calcolato come `(end - start).days + 1`.
+        """
+        if self.meeting_date is None:
+            return 1
+        end_d = self.effective_end_date or self.meeting_date
+        return max(1, (end_d - self.meeting_date).days + 1)
+
+    @property
+    def effective_time_range(self) -> tuple[str, str]:
+        """Restituisce la fascia oraria effettiva `(start_hhmm, end_hhmm)` della sala (`effective_time_range`).
+
+        Returns:
+            tuple[str, str]: Fascia oraria validata `'HH:MM'` per l'invio a TeamSystem PMS.
+        """
+        return infer_meeting_time_range(self.duration_slot, self.start_time, self.end_time)
 
     @property
     def component_title(self) -> str:

@@ -1362,6 +1362,846 @@
         }
       }
     },
+    "/api/v1/credits-audit/config": {
+      "get": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Get Credits Audit Config",
+        "description": "Endpoint HTTP `GET /api/v1/credits-audit/config` (`get_credits_audit_config`).\n\nReturns:\n    CreditsAuditConfigSchema: Configurazione completa del modulo Controllo Accrediti.",
+        "operationId": "get_credits_audit_config_api_v1_credits_audit_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsAuditConfigSchema"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Put Credits Audit Config",
+        "description": "Endpoint HTTP `PUT /api/v1/credits-audit/config` (`put_credits_audit_config`).\n\nArgs:\n    req (CreditsAuditConfigSchema): Nuova configurazione da salvare.\n\nReturns:\n    CreditsAuditConfigSchema: Configurazione salvata e normalizzata.",
+        "operationId": "put_credits_audit_config_api_v1_credits_audit_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditConfigSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsAuditConfigSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/config/auto-detect": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Auto Detect Credits Audit Config",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/config/auto-detect` per mappare automaticamente i `PaymentActives` (`auto_detect_credits_audit_config`).\n\nReturns:\n    CreditsAuditConfigSchema: Configurazione aggiornata con gli ID/nomi rilevati dal PMS.",
+        "operationId": "auto_detect_credits_audit_config_api_v1_credits_audit_config_auto_detect_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsAuditConfigSchema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/sync": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Sync Credits Audit Session",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/sessions/{audit_date}/sync` (100% read-only PMS, indipendente da Teya) (`sync_credits_audit_session`).\n\nArgs:\n    audit_date (date): Data di competenza da sincronizzare.\n    req (Optional[CreditsAuditSyncRequestSchema]): Parametri opzionali di esecuzione.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata serializzata.",
+        "operationId": "sync_credits_audit_session_api_v1_credits_audit_sessions__audit_date__sync_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreditsAuditSyncRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Sync Credits Audit Session Api V1 Credits Audit Sessions  Audit Date  Sync Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/verify-teya": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Verify Credits Audit With Teya",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/sessions/{audit_date}/verify-teya` per verifica on-demand con Teya (`verify_credits_audit_with_teya`).\n\nArgs:\n    audit_date (date): Data della sessione da confrontare con Teya.\n    req (Optional[CreditsAuditVerifyTeyaRequestSchema]): Opzioni esecuzione Teya.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata completa di badge informativi `Verifica Teya` e `teya_unmatched` separato.\n\nRaises:\n    HTTPException: Con `404` se la sessione PMS non è ancora stata sincronizzata, `409` su CAPTCHA Teya o `502` su errore Teya.",
+        "operationId": "verify_credits_audit_with_teya_api_v1_credits_audit_sessions__audit_date__verify_teya_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreditsAuditVerifyTeyaRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Verify Credits Audit With Teya Api V1 Credits Audit Sessions  Audit Date  Verify Teya Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/items/{item_id}/verify-teya": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Verify Single Credits Audit Item With Teya",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/sessions/{audit_date}/items/{item_id}/verify-teya` per verifica puntuale su singola riga (`verify_single_credits_audit_item_with_teya`).\n\nSe la transazione è trovata su Teya (`MATCHED`), spunta automaticamente la riga\n(`checked=True`) e aggiorna il riquadro delle transazioni Teya non abbinate.\n\nArgs:\n    audit_date (date): Data della sessione.\n    item_id (int): Identificativo univoco della riga accredito da verificare.\n    req (Optional[CreditsAuditVerifyTeyaRequestSchema]): Opzioni esecuzione Teya.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata serializzata.\n\nRaises:\n    HTTPException: Con `404` se sessione o riga non esistono, `409` su CAPTCHA Teya o `502` su errore Teya.",
+        "operationId": "verify_single_credits_audit_item_with_teya_api_v1_credits_audit_sessions__audit_date__items__item_id__verify_teya_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CreditsAuditVerifyTeyaRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Verify Single Credits Audit Item With Teya Api V1 Credits Audit Sessions  Audit Date  Items  Item Id  Verify Teya Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}": {
+      "get": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Get Credits Audit Session",
+        "description": "Endpoint HTTP `GET /api/v1/credits-audit/sessions/{audit_date}` (`get_credits_audit_session`).\n\nArgs:\n    audit_date (date): Data richiesta.\n\nReturns:\n    dict[str, Any]: Sessione salvata.\n\nRaises:\n    HTTPException: Con `404` se la sessione non esiste.",
+        "operationId": "get_credits_audit_session_api_v1_credits_audit_sessions__audit_date__get",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Credits Audit Session Api V1 Credits Audit Sessions  Audit Date  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions": {
+      "get": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "List Credits Audit Sessions",
+        "description": "Endpoint HTTP `GET /api/v1/credits-audit/sessions` per lo Storico verifiche (`list_credits_audit_sessions`).\n\nArgs:\n    start_date (Optional[date]): Data iniziale.\n    end_date (Optional[date]): Data finale.\n    status (Optional[str]): Filtro stato (`OPEN`/`CLOSED`).\n    only_with_anomalies (bool): Se `True`, filtra solo giornate con anomalie.\n    limit (int): Limite righe.\n\nReturns:\n    dict[str, Any]: Elenco sessioni trovate.",
+        "operationId": "list_credits_audit_sessions_api_v1_credits_audit_sessions_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "only_with_anomalies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Only With Anomalies"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 90,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Credits Audit Sessions Api V1 Credits Audit Sessions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/summary": {
+      "get": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Get Credits Audit Summary",
+        "description": "Endpoint HTTP `GET /api/v1/credits-audit/summary` per il Riepilogo Periodo aggregato (`get_credits_audit_summary`).\n\nArgs:\n    start_date (date): Prima data inclusa.\n    end_date (date): Ultima data inclusa.\n    groups (Optional[str]): Lista gruppi separata da virgole (default: `cards_pos,other`).\n\nReturns:\n    dict[str, Any]: Riepilogo aggregato e integrale del periodo.",
+        "operationId": "get_credits_audit_summary_api_v1_credits_audit_summary_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "groups",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Credits Audit Summary Api V1 Credits Audit Summary Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/summary/sync-missing": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Sync Missing Credits Audit Sessions",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/summary/sync-missing` per sincronizzare dal PMS le giornate mancanti o aperte (`sync_missing_credits_audit_sessions`).\n\nArgs:\n    req (CreditsAuditRangeSyncRequestSchema): Parametri intervallo e gruppi.\n\nReturns:\n    dict[str, Any]: Riepilogo aggiornato dopo il sync.",
+        "operationId": "sync_missing_credits_audit_sessions_api_v1_credits_audit_summary_sync_missing_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditRangeSyncRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Sync Missing Credits Audit Sessions Api V1 Credits Audit Summary Sync Missing Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/items/{item_id}": {
+      "patch": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Update Credits Audit Item",
+        "description": "Endpoint HTTP `PATCH /api/v1/credits-audit/sessions/{audit_date}/items/{item_id}` (`update_credits_audit_item`).\n\nArgs:\n    audit_date (date): Data controllata.\n    item_id (int): ID riga accredito.\n    req (CreditsAuditItemUpdateSchema): Spunta e/o nota da salvare.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.",
+        "operationId": "update_credits_audit_item_api_v1_credits_audit_sessions__audit_date__items__item_id__patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditItemUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Credits Audit Item Api V1 Credits Audit Sessions  Audit Date  Items  Item Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/items": {
+      "patch": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Batch Update Credits Audit Items",
+        "description": "Endpoint HTTP `PATCH /api/v1/credits-audit/sessions/{audit_date}/items` (`batch_update_credits_audit_items`).\n\nArgs:\n    audit_date (date): Data controllata.\n    req (CreditsAuditBatchItemsUpdateSchema): Elenco aggiornamenti batch.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.",
+        "operationId": "batch_update_credits_audit_items_api_v1_credits_audit_sessions__audit_date__items_patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditBatchItemsUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Batch Update Credits Audit Items Api V1 Credits Audit Sessions  Audit Date  Items Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/unmatched": {
+      "post": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Add Credits Audit Unmatched Entry",
+        "description": "Endpoint HTTP `POST /api/v1/credits-audit/sessions/{audit_date}/unmatched` (`add_credits_audit_unmatched_entry`).\n\nArgs:\n    audit_date (date): Data controllata.\n    req (CreditsAuditUnmatchedCreateSchema): Dati anomalia manuale.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.",
+        "operationId": "add_credits_audit_unmatched_entry_api_v1_credits_audit_sessions__audit_date__unmatched_post",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditUnmatchedCreateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Add Credits Audit Unmatched Entry Api V1 Credits Audit Sessions  Audit Date  Unmatched Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/unmatched/{entry_id}": {
+      "delete": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Delete Credits Audit Unmatched Entry",
+        "description": "Endpoint HTTP `DELETE /api/v1/credits-audit/sessions/{audit_date}/unmatched/{entry_id}` (`delete_credits_audit_unmatched_entry`).\n\nArgs:\n    audit_date (date): Data controllata.\n    entry_id (int): ID voce anomala.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.",
+        "operationId": "delete_credits_audit_unmatched_entry_api_v1_credits_audit_sessions__audit_date__unmatched__entry_id__delete",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Credits Audit Unmatched Entry Api V1 Credits Audit Sessions  Audit Date  Unmatched  Entry Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/credits-audit/sessions/{audit_date}/status": {
+      "patch": {
+        "tags": [
+          "CreditsAudit"
+        ],
+        "summary": "Update Credits Audit Status",
+        "description": "Endpoint HTTP `PATCH /api/v1/credits-audit/sessions/{audit_date}/status` (`update_credits_audit_status`).\n\nArgs:\n    audit_date (date): Data controllata.\n    req (CreditsAuditStatusUpdateSchema): Stato, note turno e/o gruppi selezionati.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata.",
+        "operationId": "update_credits_audit_status_api_v1_credits_audit_sessions__audit_date__status_patch",
+        "parameters": [
+          {
+            "name": "audit_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Audit Date"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditStatusUpdateSchema"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Credits Audit Status Api V1 Credits Audit Sessions  Audit Date  Status Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quotes": {
       "get": {
         "tags": [
@@ -3868,6 +4708,48 @@
         }
       }
     },
+    "/api/v1/jobs/credits-audit/send-summary": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Job Credits Audit Summary",
+        "description": "Endpoint HTTP `POST /credits-audit/send-summary` per il job schedulato Riepilogo Accrediti & Incassi (`job_credits_audit_summary`).\n\nArgs:\n    req (CreditsAuditSummaryJobRequest): Parametri intervallo, filtro gruppi, sync PMS e canali invio.\n    request (Request): Richiesta HTTP corrente con accesso al registry servizi.\n\nReturns:\n    JobExecutionResponse: Risultato strutturato dell'esecuzione.",
+        "operationId": "job_credits_audit_summary_api_v1_jobs_credits_audit_send_summary_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditSummaryJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobExecutionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/db/backup": {
       "post": {
         "tags": [
@@ -5333,7 +6215,7 @@
           "PMS"
         ],
         "summary": "Get Pms Resource Types",
-        "description": "Endpoint HTTP `GET /api/v1/pms/resource-types` per ottenere le tipologie camera esistenti sul PMS (`get_pms_resource_types`).\n\nQuando `live=True`, interroga TeamSystem Hospitality tramite Layer 1 GraphQL (`ResourceTypesEssential`);\nse il PMS non è raggiungibile o privo di credenziali, restituisce automaticamente il catalogo\ndi fallback del profilo struttura con relativo avviso diagnostico.\n\nArgs:\n    live (bool): Se `True`, tenta la lettura live dal PMS; se `False`, restituisce subito il catalogo locale noto.\n    unattended (bool): Se `True`, evita l'apertura di browser interattivi in caso di sfida 2FA/CAPTCHA.\n\nReturns:\n    PmsResourceTypesResponseSchema: Elenco tipologie PMS con sorgente (`'live'` o `'fallback'`).",
+        "description": "Endpoint HTTP `GET /api/v1/pms/resource-types` per ottenere le tipologie camera esistenti sul PMS (`get_pms_resource_types`).\n\nQuando `live=True`, interroga TeamSystem Hospitality tramite Layer 1 GraphQL (`ResourceTypesEssential`);\nse il PMS non è raggiungibile o privo di credenziali, restituisce automaticamente il catalogo\ndi fallback del profilo struttura con relativo avviso diagnostico.\n\nArgs:\n    live (bool): Se `True`, tenta la lettura live dal PMS; se `False`, restituisce subito il catalogo locale noto.\n    unattended (bool): Se `True`, evita l'apertura di browser interattivi in caso di sfida 2FA/CAPTCHA.\n    include_time_resources (bool): Se `True`, include anche le risorse orarie (sale meeting).\n\nReturns:\n    PmsResourceTypesResponseSchema: Elenco tipologie PMS con sorgente (`'live'` o `'fallback'`).",
         "operationId": "get_pms_resource_types_api_v1_pms_resource_types_get",
         "parameters": [
           {
@@ -5355,6 +6237,16 @@
               "default": true,
               "title": "Unattended"
             }
+          },
+          {
+            "name": "include_time_resources",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Time Resources"
+            }
           }
         ],
         "responses": {
@@ -5364,6 +6256,112 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PmsResourceTypesResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/time-resources": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Get Pms Time Resources",
+        "description": "Endpoint HTTP `GET /api/v1/pms/time-resources` per leggere sale meeting (risorse orarie), layout e segmenti da TeamSystem (`get_pms_time_resources`).\n\nArgs:\n    force_refresh (bool): Se `True`, ignora eventuali cache in memoria e reinterroga il PMS.\n    unattended (bool): Se `True`, evita l'apertura di browser interattivi in caso di sfida 2FA/CAPTCHA.\n    layer1_only (bool): Se `True` (default), opera esclusivamente via Layer 1 HTTP diretto con token in cache.\n\nReturns:\n    PmsTimeResourcesResponseSchema: Risorse orarie complete, elenco piatto sale fisiche, layout e segmenti mercato.",
+        "operationId": "get_pms_time_resources_api_v1_pms_time_resources_get",
+        "parameters": [
+          {
+            "name": "force_refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force Refresh"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "layer1_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Layer1 Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsTimeResourcesResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/time-resources/availability": {
+      "post": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Check Pms Time Resource Availability",
+        "description": "Endpoint HTTP `POST /api/v1/pms/time-resources/availability` per verificare la disponibilità oraria live di una sala meeting (`check_pms_time_resource_availability`).\n\nArgs:\n    req (PmsTimeResourceAvailabilityRequestSchema): Intervallo date, fascia oraria ed eventuale ID sala/tipologia.\n\nReturns:\n    PmsTimeResourceAvailabilityResponseSchema: Stato disponibilità (`available`) ed elenco sale libere nella fascia.",
+        "operationId": "check_pms_time_resource_availability_api_v1_pms_time_resources_availability_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PmsTimeResourceAvailabilityRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsTimeResourceAvailabilityResponseSchema"
                 }
               }
             }
@@ -5798,6 +6796,197 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RawPmsDailyChargesRangeSnapshotSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/daily-credits": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Fetch Daily Credits",
+        "description": "Endpoint HTTP `GET /daily-credits` per l'estrazione read-only degli accrediti/incassi della giornata dal PMS (`fetch_daily_credits`).\n\nArgs:\n    target_date (Optional[date]): Data di competenza (default: oggi).\n    headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA.\n    operation_id (Optional[str]): ID operazione opzionale per tracking live.\n\nReturns:\n    RawPmsDailyCreditsSnapshotSchema: Istantanea degli accrediti/incassi della giornata.\n\nRaises:\n    HTTPException: Con codice `409` se il PMS richiede verifica interattiva.",
+        "operationId": "fetch_daily_credits_api_v1_pms_daily_credits_get",
+        "parameters": [
+          {
+            "name": "target_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawPmsDailyCreditsSnapshotSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/daily-credits/range": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Fetch Daily Credits Range",
+        "description": "Endpoint HTTP `GET /daily-credits/range` per l'estrazione read-only multi-giorno degli accrediti dal PMS (`fetch_daily_credits_range`).\n\nArgs:\n    start_date (date): Data iniziale inclusa.\n    end_date (date): Data finale inclusa (massimo 62 giorni).\n    headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA.\n    operation_id (Optional[str]): ID operazione opzionale per tracking live.\n\nReturns:\n    RawPmsDailyCreditsRangeSnapshotSchema: Istantanea multi-giorno raggruppata per data ISO.\n\nRaises:\n    HTTPException: Con codice `400` se l'intervallo supera i 62 giorni o `409` su sfida 2FA/CAPTCHA.",
+        "operationId": "fetch_daily_credits_range_api_v1_pms_daily_credits_range_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawPmsDailyCreditsRangeSnapshotSchema"
                 }
               }
             }
@@ -6313,6 +7502,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PaymentConfigReadSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/transactions/daily": {
+      "get": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Get Daily Transactions",
+        "description": "Endpoint HTTP `GET /transactions/daily` per estrarre le transazioni Teya del giorno (`get_daily_transactions`).\n\nArgs:\n    target_date (date): Data locale (`YYYY-MM-DD`) da interrogare su Teya Business.\n    headless (bool): Se `True`, non apre browser visibili.\n    unattended (bool): Se `True`, solleva `409 TEYA_INTERACTIVE_LOGIN_REQUIRED` se serve CAPTCHA/login.\n    operation_id (Optional[str]): ID operazione opzionale per tracking avanzamento.\n\nReturns:\n    TeyaDailyTransactionsResponseSchema: Transazioni approvate/rimborsate del giorno.\n\nRaises:\n    HTTPException: Con codice `409` (`TEYA_INTERACTIVE_LOGIN_REQUIRED`) se serve verifica interattiva sul Client.",
+        "operationId": "get_daily_transactions_api_v1_payments_transactions_daily_get",
+        "parameters": [
+          {
+            "name": "target_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Target Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeyaDailyTransactionsResponseSchema"
                 }
               }
             }
@@ -7756,6 +9025,174 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NightAuditSummaryExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/credits-audit/pdf": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Credits Audit Pdf",
+        "description": "Endpoint HTTP `POST /credits-audit/pdf` per esportare in PDF A4 il controllo accrediti giornaliero (`generate_credits_audit_pdf`).\n\nArgs:\n    req (CreditsAuditExportRequest): Sessione Controllo Accrediti serializzata e opzioni export.\n\nReturns:\n    RenderedBinaryResponse: Risposta con payload Base64 del PDF generato.\n\nRaises:\n    HTTPException: Con codice `500` se il rendering PDF fallisce.",
+        "operationId": "generate_credits_audit_pdf_api_v1_documents_credits_audit_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/credits-audit/excel": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Credits Audit Excel",
+        "description": "Endpoint HTTP `POST /credits-audit/excel` per esportare in `.xlsx` il controllo accrediti giornaliero (`generate_credits_audit_excel`).\n\nArgs:\n    req (CreditsAuditExportRequest): Sessione Controllo Accrediti serializzata e opzioni export.\n\nReturns:\n    RenderedBinaryResponse: Risposta con payload Base64 del workbook `.xlsx` generato.\n\nRaises:\n    HTTPException: Con codice `500` se la generazione Excel fallisce.",
+        "operationId": "generate_credits_audit_excel_api_v1_documents_credits_audit_excel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/credits-audit/summary/pdf": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Credits Audit Summary Pdf",
+        "description": "Endpoint HTTP `POST /credits-audit/summary/pdf` per esportare in PDF A4 il Riepilogo Periodo Accrediti (`generate_credits_audit_summary_pdf`).\n\nArgs:\n    req (CreditsAuditSummaryExportRequest): Payload riepilogo periodo e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta con file PDF (e base64 opzionale).\n\nRaises:\n    HTTPException: Con codice `500` se il rendering PDF fallisce.",
+        "operationId": "generate_credits_audit_summary_pdf_api_v1_documents_credits_audit_summary_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditSummaryExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/credits-audit/summary/excel": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Credits Audit Summary Excel",
+        "description": "Endpoint HTTP `POST /credits-audit/summary/excel` per esportare in `.xlsx` il Riepilogo Periodo Accrediti (`generate_credits_audit_summary_excel`).\n\nArgs:\n    req (CreditsAuditSummaryExportRequest): Payload riepilogo periodo e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta con file `.xlsx` (e base64 opzionale).\n\nRaises:\n    HTTPException: Con codice `500` se la generazione Excel fallisce.",
+        "operationId": "generate_credits_audit_summary_excel_api_v1_documents_credits_audit_summary_excel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditsAuditSummaryExportRequest"
               }
             }
           },
@@ -11827,6 +13264,627 @@
         "type": "object",
         "title": "CreditCardOcrRequestSchema",
         "description": "Richiesta di riesecuzione OCR sulla carta di credito salvata (`CreditCardOcrRequestSchema`).\n\nAttributes:\n    ocr_mode (Literal['classic', 'ai']): Motore OCR richiesto (`'classic'` o `'ai'`)."
+      },
+      "CreditsAuditBatchItemEntrySchema": {
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id"
+          },
+          "checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "verification_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Source"
+          },
+          "operator_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "title": "CreditsAuditBatchItemEntrySchema",
+        "description": "Voce singola aggiornamento batch spunte (`CreditsAuditBatchItemEntrySchema`).\n\nAttributes:\n    item_id (int): ID riga `credits_audit_items.id`.\n    checked (Optional[bool]): Stato spunta da applicare.\n    verification_source (Optional[str]): Fonte/gateway di verifica opzionale.\n    operator_note (Optional[str]): Eventuale nota operatore."
+      },
+      "CreditsAuditBatchItemsUpdateSchema": {
+        "properties": {
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/CreditsAuditBatchItemEntrySchema"
+            },
+            "type": "array",
+            "title": "Updates"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditBatchItemsUpdateSchema",
+        "description": "Schema aggiornamento batch spunte/note (`CreditsAuditBatchItemsUpdateSchema`).\n\nAttributes:\n    updates (list[CreditsAuditBatchItemEntrySchema]): Elenco modifiche da applicare."
+      },
+      "CreditsAuditConfigSchema": {
+        "properties": {
+          "group_payment_active_ids": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Group Payment Active Ids"
+          },
+          "group_payment_active_names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Group Payment Active Names"
+          },
+          "email_recipients": {
+            "type": "string",
+            "title": "Email Recipients",
+            "default": ""
+          },
+          "email_subject": {
+            "type": "string",
+            "title": "Email Subject",
+            "default": ""
+          },
+          "email_template": {
+            "type": "string",
+            "title": "Email Template",
+            "default": ""
+          },
+          "whatsapp_recipients": {
+            "type": "string",
+            "title": "Whatsapp Recipients",
+            "default": ""
+          },
+          "whatsapp_template": {
+            "type": "string",
+            "title": "Whatsapp Template",
+            "default": ""
+          },
+          "default_delivery_channel": {
+            "type": "string",
+            "title": "Default Delivery Channel",
+            "default": "email"
+          },
+          "summary_email_subject": {
+            "type": "string",
+            "title": "Summary Email Subject",
+            "default": ""
+          },
+          "summary_email_template": {
+            "type": "string",
+            "title": "Summary Email Template",
+            "default": ""
+          },
+          "summary_whatsapp_template": {
+            "type": "string",
+            "title": "Summary Whatsapp Template",
+            "default": ""
+          },
+          "last_selected_groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Last Selected Groups"
+          },
+          "verification_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Verification Sources"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditConfigSchema",
+        "description": "Schema Pydantic configurazione Controllo Accrediti (`CreditsAuditConfigSchema`).\n\nAttributes:\n    group_payment_active_ids (dict[str, list[str]]): Mappa `group_key -> [PaymentActive.id]`.\n    group_payment_active_names (dict[str, list[str]]): Mappa `group_key -> [PaymentActive.name]`.\n    email_recipients (str): Destinatari email predefiniti.\n    email_subject (str): Template oggetto email.\n    email_template (str): Template corpo email.\n    whatsapp_recipients (str): Destinatari WhatsApp predefiniti.\n    whatsapp_template (str): Template WhatsApp.\n    default_delivery_channel (str): Canale predefinito (`email`, `whatsapp`, `both`).\n    summary_email_subject (str): Template oggetto email periodo.\n    summary_email_template (str): Template corpo email periodo.\n    summary_whatsapp_template (str): Template WhatsApp periodo.\n    last_selected_groups (list[str]): Ultima multiselezione gruppi salvata.\n    verification_sources (list[str]): Fonti/gateway di verifica configurati per le spunte."
+      },
+      "CreditsAuditExportRequest": {
+        "properties": {
+          "session": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Session"
+          },
+          "selected_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Groups"
+          },
+          "hotel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Name"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "title": "CreditsAuditExportRequest",
+        "description": "Schema Pydantic `CreditsAuditExportRequest` per esportazione PDF/Excel verifica giornaliera Accrediti (`CreditsAuditExportRequest`).\n\nAttributes:\n    session (dict[str, Any]): Payload serializzato della sessione Controllo Accrediti.\n    selected_groups (Optional[list[str]]): Override opzionale dei gruppi selezionati.\n    hotel_name (Optional[str]): Nome struttura opzionale.\n    output_path (Optional[str]): Percorso salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto codificato Base64."
+      },
+      "CreditsAuditItemUpdateSchema": {
+        "properties": {
+          "checked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "verification_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Source"
+          },
+          "operator_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Note"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditItemUpdateSchema",
+        "description": "Schema aggiornamento singolo accredito (`CreditsAuditItemUpdateSchema`).\n\nAttributes:\n    checked (Optional[bool]): Nuovo stato spunta (`True`/`False`).\n    verification_source (Optional[str]): Fonte/gateway di verifica (es. `'WorldLine'`, `'SumUp'`, `'Teya'`).\n    operator_note (Optional[str]): Nota operatore sulla riga."
+      },
+      "CreditsAuditRangeSyncRequestSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "include_open_sessions": {
+            "type": "boolean",
+            "title": "Include Open Sessions",
+            "default": true
+          },
+          "headless": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headless",
+            "default": true
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": false
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "CreditsAuditRangeSyncRequestSchema",
+        "description": "Schema richiesta sync giorni mancanti/aperti in un intervallo (`CreditsAuditRangeSyncRequestSchema`).\n\nAttributes:\n    start_date (date): Data iniziale inclusa.\n    end_date (date): Data finale inclusa.\n    groups (Optional[list[str]]): Filtro gruppi opzionale.\n    include_open_sessions (bool): Se `True`, ri-sincronizza anche le sessioni ancora `OPEN`.\n    headless (Optional[bool]): Modalità headless.\n    unattended (bool): Flag esecuzione non presidiata.\n    operation_id (Optional[str]): ID operazione opzionale."
+      },
+      "CreditsAuditStatusUpdateSchema": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "selected_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Groups"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditStatusUpdateSchema",
+        "description": "Schema aggiornamento stato giornata, note turno e multiselezione gruppi (`CreditsAuditStatusUpdateSchema`).\n\nAttributes:\n    status (Optional[str]): Nuovo stato (`OPEN` o `CLOSED`).\n    notes (Optional[str]): Note di turno.\n    selected_groups (Optional[list[str]]): Gruppi attivi nella sessione."
+      },
+      "CreditsAuditSummaryExportRequest": {
+        "properties": {
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          },
+          "hotel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Name"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "title": "CreditsAuditSummaryExportRequest",
+        "description": "Schema Pydantic `CreditsAuditSummaryExportRequest` per esportazione PDF/Excel Riepilogo Periodo Accrediti (`CreditsAuditSummaryExportRequest`).\n\nAttributes:\n    summary (dict[str, Any]): Payload serializzato prodotto da `build_credits_audit_period_summary`.\n    hotel_name (Optional[str]): Nome struttura opzionale.\n    output_path (Optional[str]): Percorso salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto codificato Base64."
+      },
+      "CreditsAuditSummaryJobRequest": {
+        "properties": {
+          "date_range_preset": {
+            "type": "string",
+            "title": "Date Range Preset",
+            "default": "yesterday"
+          },
+          "last_n_days": {
+            "type": "integer",
+            "title": "Last N Days",
+            "default": 7
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "sync_from_pms": {
+            "type": "boolean",
+            "title": "Sync From Pms",
+            "default": true
+          },
+          "delivery_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Channel"
+          },
+          "recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipients"
+          },
+          "whatsapp_recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp Recipients"
+          },
+          "only_if_changed": {
+            "type": "boolean",
+            "title": "Only If Changed",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "trigger_source": {
+            "type": "string",
+            "title": "Trigger Source",
+            "default": "cli"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditSummaryJobRequest",
+        "description": "Schema Pydantic `CreditsAuditSummaryJobRequest` per il job schedulato Riepilogo Accrediti & Incassi.\n\nAttributes:\n    date_range_preset (str): Preset intervallo relativo (`yesterday`, `today`, `last_7_days`, ...).\n    last_n_days (int): Numero giorni per `date_range_preset == 'last_n_days'`.\n    start_date (Optional[date]): Data iniziale esplicita opzionale.\n    end_date (Optional[date]): Data finale esplicita opzionale.\n    groups (Optional[list[str]]): Filtro gruppi opzionale (default: `['cards_pos', 'other']`).\n    sync_from_pms (bool): Se `True`, sincronizza dal PMS eventuali giorni mancanti/aperti.\n    delivery_channel (Optional[str]): Canale di recapito (`email`, `whatsapp`, `both`).\n    recipients (Optional[str]): Override destinatari Email.\n    whatsapp_recipients (Optional[str]): Override numeri WhatsApp.\n    only_if_changed (bool): Se `True`, salta l'invio se invariato.\n    dry_run (bool): Se `True`, simula senza inviare comunicazioni.\n    trigger_source (str): Origine del trigger."
+      },
+      "CreditsAuditSyncRequestSchema": {
+        "properties": {
+          "headless": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headless",
+            "default": true
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": false
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditSyncRequestSchema",
+        "description": "Schema richiesta sincronizzazione read-only da TeamSystem PMS (`CreditsAuditSyncRequestSchema`).\n\nAttributes:\n    headless (Optional[bool]): Modalità headless per eventuale rinnovo token PMS.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA.\n    operation_id (Optional[str]): ID operazione per tracking live."
+      },
+      "CreditsAuditUnmatchedCreateSchema": {
+        "properties": {
+          "room_number": {
+            "type": "string",
+            "title": "Room Number",
+            "default": ""
+          },
+          "group_key": {
+            "type": "string",
+            "title": "Group Key",
+            "default": "cards_pos"
+          },
+          "payment_method_label": {
+            "type": "string",
+            "title": "Payment Method Label",
+            "default": ""
+          },
+          "amount_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Cents"
+          },
+          "amount_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Eur"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditUnmatchedCreateSchema",
+        "description": "Schema inserimento manuale scontrino/transazione non presente su PMS (`CreditsAuditUnmatchedCreateSchema`).\n\nAttributes:\n    room_number (str): Numero camera o riferimento.\n    group_key (str): Gruppo (`cards_pos`, `bank_transfer`, `cash`, `other`).\n    payment_method_label (str): Metodo/circuito (es. `'Mastercard'`).\n    amount_cents (Optional[int]): Importo in centesimi interi.\n    amount_eur (Optional[float]): Importo in Euro (convertito in centesimi se `amount_cents` omesso).\n    description (str): Descrizione breve.\n    note (str): Nota per il turno successivo."
+      },
+      "CreditsAuditVerifyTeyaRequestSchema": {
+        "properties": {
+          "headless": {
+            "type": "boolean",
+            "title": "Headless",
+            "default": true
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": true
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "type": "object",
+        "title": "CreditsAuditVerifyTeyaRequestSchema",
+        "description": "Schema richiesta verifica on-demand con Teya (`CreditsAuditVerifyTeyaRequestSchema`).\n\nAttributes:\n    headless (bool): Modalità headless lato server.\n    unattended (bool): Se `True`, solleva `409 TEYA_INTERACTIVE_LOGIN_REQUIRED` se serve login/CAPTCHA.\n    operation_id (Optional[str]): ID operazione per tracking live."
       },
       "DbBackupJobRequest": {
         "properties": {
@@ -16041,6 +18099,178 @@
         "title": "PmsInsertionResultSchema",
         "description": "Schema Pydantic `PmsInsertionResultSchema` per la validazione e serializzazione di PMS TeamSystem inserimento risultato schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    success (bool): Parametro relativo a success (`success`).\n    message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.\n    pms_reference (Optional[str]): Parametro relativo a PMS TeamSystem riferimento (`pms_reference`).\n    warnings (list[str]): Parametro relativo a avvisi (`warnings`).\n    steps_completed (list[str]): Parametro relativo a passi completata (`steps_completed`).\n    execution_time_sec (float): Parametro relativo a esecuzione orario secondi / sezione (`execution_time_sec`)."
       },
+      "PmsMarketSegmentSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PmsMarketSegmentSchema",
+        "description": "Schema Pydantic per un segmento di mercato TeamSystem (`PmsMarketSegmentSchema`).\n\nAttributes:\n    id (str): Identificativo univoco TeamSystem (`MarketSegment.id`).\n    name (str): Denominazione del segmento di mercato."
+      },
+      "PmsMeetingRoomReservationItemSchema": {
+        "properties": {
+          "meeting_room_name": {
+            "type": "string",
+            "title": "Meeting Room Name"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "start_time": {
+            "type": "string",
+            "title": "Start Time",
+            "default": "09:00"
+          },
+          "end_time": {
+            "type": "string",
+            "title": "End Time",
+            "default": "18:00"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "default": 1
+          },
+          "list_total_price": {
+            "type": "number",
+            "title": "List Total Price",
+            "default": 0.0
+          },
+          "agreed_total_price": {
+            "type": "number",
+            "title": "Agreed Total Price",
+            "default": 0.0
+          },
+          "meeting_room_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meeting Room Id"
+          },
+          "meeting_room_name_it": {
+            "type": "string",
+            "title": "Meeting Room Name It",
+            "default": ""
+          },
+          "meeting_room_name_en": {
+            "type": "string",
+            "title": "Meeting Room Name En",
+            "default": ""
+          },
+          "duration_slot": {
+            "type": "string",
+            "title": "Duration Slot",
+            "default": ""
+          },
+          "layout_name": {
+            "type": "string",
+            "title": "Layout Name",
+            "default": ""
+          },
+          "max_occupancy": {
+            "type": "integer",
+            "title": "Max Occupancy",
+            "default": 0
+          },
+          "occupancy_details": {
+            "type": "string",
+            "title": "Occupancy Details",
+            "default": ""
+          },
+          "pms_resource_type_id": {
+            "type": "string",
+            "title": "Pms Resource Type Id",
+            "default": ""
+          },
+          "pms_resource_id": {
+            "type": "string",
+            "title": "Pms Resource Id",
+            "default": ""
+          },
+          "pms_resource_code": {
+            "type": "string",
+            "title": "Pms Resource Code",
+            "default": ""
+          },
+          "pms_layout_id": {
+            "type": "string",
+            "title": "Pms Layout Id",
+            "default": ""
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "rate_id": {
+            "type": "string",
+            "title": "Rate Id",
+            "default": ""
+          },
+          "master_room_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Master Room Index"
+          },
+          "master_reserved_resource_id": {
+            "type": "string",
+            "title": "Master Reserved Resource Id",
+            "default": ""
+          },
+          "stay_note": {
+            "type": "string",
+            "title": "Stay Note",
+            "default": ""
+          },
+          "cleaning_note": {
+            "type": "string",
+            "title": "Cleaning Note",
+            "default": ""
+          },
+          "meal_note": {
+            "type": "string",
+            "title": "Meal Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "meeting_room_name",
+          "start_date",
+          "end_date"
+        ],
+        "title": "PmsMeetingRoomReservationItemSchema",
+        "description": "Schema Pydantic `PmsMeetingRoomReservationItemSchema` per una sala meeting / risorsa oraria PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    meeting_room_name (str): Nome sala meeting del documento.\n    start_date (date): Data di inizio occupazione sala.\n    end_date (date): Data di fine occupazione sala (può coincidere con `start_date`).\n    start_time (str): Orario inizio `HH:MM` (es. `'09:00'`).\n    end_time (str): Orario fine `HH:MM` (es. `'18:00'`).\n    quantity (int): Quantità documentale di riferimento.\n    list_total_price (float): Prezzo lordo listino IVA inclusa.\n    agreed_total_price (float): Prezzo lordo concordato IVA inclusa sull'intero periodo.\n    meeting_room_id (Optional[int]): ID catalogo locale sala meeting.\n    meeting_room_name_it (str): Nome italiano dal catalogo locale.\n    meeting_room_name_en (str): Nome inglese dal catalogo locale.\n    duration_slot (str): Fascia descrittiva del documento.\n    layout_name (str): Allestimento richiesto (es. `'a Platea'`).\n    max_occupancy (int): Capienza / pax stimati.\n    occupancy_details (str): Descrizione estesa occupazione/allestimento.\n    pms_resource_type_id (str): ID tipologia risorsa oraria TeamSystem (`ResourceType.id`).\n    pms_resource_id (str): ID sala fisica TeamSystem (`Resource.id`).\n    pms_resource_code (str): Nome/codice sala fisica TeamSystem (es. `'Sala Julia Sala'`).\n    pms_layout_id (str): ID allestimento PMS opzionale (`reservedResourceLayoutId`).\n    charge_category_id (str): Override opzionale `chargeCategoryId`.\n    rate_id (str): Override opzionale `rateId`.\n    master_room_index (Optional[int]): Indice 0-based camera master nella stessa prenotazione.\n    master_reserved_resource_id (str): ID `ReservedResource` camera master già esistente.\n    stay_note (str): Nota sala `CHECKIN`.\n    cleaning_note (str): Nota sala `HOUSEKEEPING`.\n    meal_note (str): Nota sala `RESTAURANT`."
+      },
       "PmsOperationProgressEventSchema": {
         "properties": {
           "step": {
@@ -16685,6 +18915,13 @@
             "type": "array",
             "title": "Rooms"
           },
+          "meetings": {
+            "items": {
+              "$ref": "#/components/schemas/PmsMeetingRoomReservationItemSchema"
+            },
+            "type": "array",
+            "title": "Meetings"
+          },
           "rate_plan_name": {
             "type": "string",
             "title": "Rate Plan Name",
@@ -16882,6 +19119,38 @@
             ],
             "title": "Series Group Id"
           },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "market_segment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Segment Id"
+          },
+          "allow_meeting_overbooking": {
+            "type": "boolean",
+            "title": "Allow Meeting Overbooking",
+            "default": false
+          },
+          "attach_to_existing_reservation": {
+            "type": "boolean",
+            "title": "Attach To Existing Reservation",
+            "default": false
+          },
           "headless": {
             "anyOf": [
               {
@@ -16911,11 +19180,39 @@
           "first_name",
           "last_name",
           "check_in",
-          "check_out",
-          "rooms"
+          "check_out"
         ],
         "title": "PmsReservationRequestSchema",
-        "description": "Schema Pydantic `PmsReservationRequestSchema` per la validazione e serializzazione di PMS TeamSystem prenotazione richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.\n    document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).\n    source_quote_hash (Optional[str]): Codice hash del preventivo originario da cui deriva la conferma.\n    first_name (str): Stringa o testo per primo nome (`first_name`).\n    last_name (str): Stringa o testo per ultimo nome (`last_name`).\n    email (str): Parametro relativo a email (`email`).\n    phone (str): Parametro relativo a telefono (`phone`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    rooms (list[PmsRoomReservationItemSchema]): Parametro relativo a camere (`rooms`).\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).\n    deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).\n    is_group (bool): Flag prenotazione di Gruppo su TeamSystem (`isGroup=true`).\n    group_name (Optional[str]): Nome del gruppo inviato nel campo `group` di TeamSystem.\n    deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta manualmente per la caparra (es. `'Bonifico Bper'`, `'Contanti'`, `'Visa'`).\n    deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem selezionato per la caparra."
+        "description": "Schema Pydantic `PmsReservationRequestSchema` per la validazione e serializzazione di PMS TeamSystem prenotazione richiesta schema (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    document_id (Optional[int]): Identificativo numerico univoco (PK) del documento nel database.\n    document_hash (str): Codice hash univoco del documento (es. `'Q2026-0001'` o `'C2026-0001'`).\n    source_quote_hash (Optional[str]): Codice hash del preventivo originario da cui deriva la conferma.\n    first_name (str): Stringa o testo per primo nome (`first_name`).\n    last_name (str): Stringa o testo per ultimo nome (`last_name`).\n    email (str): Parametro relativo a email (`email`).\n    phone (str): Parametro relativo a telefono (`phone`).\n    check_in (date): Data di arrivo (check-in) prevista per il soggiorno.\n    check_out (date): Data di partenza (check-out) prevista per il soggiorno.\n    rooms (list[PmsRoomReservationItemSchema]): Elenco camere hotel (può essere vuoto per sole sale meeting).\n    meetings (list[PmsMeetingRoomReservationItemSchema]): Elenco sale meeting (risorse orarie) da inserire sul PMS.\n    rate_plan_name (str): Stringa o testo per tariffa piano tariffario nome (`rate_plan_name`).\n    reservation_note (str): Stringa o testo per prenotazione nota (`reservation_note`).\n    deposit_amount (Optional[float]): Importo esplicito della caparra confirmatoria in Euro (opzionale).\n    is_group (bool): Flag prenotazione di Gruppo su TeamSystem (`isGroup=true`).\n    group_name (Optional[str]): Nome del gruppo inviato nel campo `group` di TeamSystem.\n    deposit_payment_method (Optional[str]): Modalità di pagamento PMS scelta manualmente per la caparra.\n    deposit_payment_method_id (Optional[str]): Eventuale `paymentActiveId` univoco TeamSystem selezionato per la caparra.\n    company_name (Optional[str]): Eventuale ragione sociale Azienda (`CustomerType.COMPANY`) da associare alla prenotazione.\n    market_segment_id (Optional[str]): Eventuale `marketSegmentId` TeamSystem.\n    allow_meeting_overbooking (bool): Se `True` consente overbooking sulle sale meeting; default `False` (`'ERROR'`).\n    attach_to_existing_reservation (bool): Se `True` aggiunge le sale meeting alla prenotazione PMS esistente `existing_pms_code`."
+      },
+      "PmsResourceLayoutSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          },
+          "occupation": {
+            "type": "integer",
+            "title": "Occupation",
+            "default": 0
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PmsResourceLayoutSchema",
+        "description": "Schema Pydantic per un allestimento risorsa oraria PMS (`PmsResourceLayoutSchema`).\n\nAttributes:\n    id (str): Identificativo univoco TeamSystem (`ResourceLayout.id`).\n    code (str): Nome/codice allestimento.\n    occupation (int): Capienza massima configurata.\n    description (str): Eventuale descrizione."
       },
       "PmsResourceTypeItemSchema": {
         "properties": {
@@ -17283,6 +19580,335 @@
         "type": "object",
         "title": "PmsSyncRoomGuestsRequestSchema",
         "description": "Schema Pydantic per l'aggiornamento/sovrascrittura degli ospiti in un alloggio PMS (`PmsSyncRoomGuestsRequestSchema`).\n\nAttributes:\n    guests (list[dict[str, Any]]): Elenco ordinato (`Ospite 1..N`) serializzato da `ExtractedGuestData.to_dict()`.\n    unattended (bool): Se `True`, esegue senza browser interattivo in caso di sfida sicurezza.\n    operation_id (Optional[str]): ID operazione opzionale per tracciamento avanzamento."
+      },
+      "PmsTimeResourceAvailabilityRequestSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "start_time": {
+            "type": "string",
+            "title": "Start Time",
+            "default": "09:00"
+          },
+          "end_time": {
+            "type": "string",
+            "title": "End Time",
+            "default": "18:00"
+          },
+          "resource_type_id": {
+            "type": "string",
+            "title": "Resource Type Id",
+            "default": ""
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id",
+            "default": ""
+          },
+          "exclude_reserved_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Reserved Resource Id"
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": true
+          },
+          "layer1_only": {
+            "type": "boolean",
+            "title": "Layer1 Only",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "PmsTimeResourceAvailabilityRequestSchema",
+        "description": "Schema Pydantic per `POST /api/v1/pms/time-resources/availability` (`PmsTimeResourceAvailabilityRequestSchema`).\n\nAttributes:\n    start_date (date): Data inizio occupazione sala.\n    end_date (date): Data fine occupazione sala (`>= start_date`).\n    start_time (str): Orario inizio `HH:MM`.\n    end_time (str): Orario fine `HH:MM`.\n    resource_type_id (str): ID opzionale tipologia risorsa oraria.\n    resource_id (str): ID opzionale singola sala fisica da verificare.\n    exclude_reserved_resource_id (Optional[str]): Eventuale ID risorsa prenotata da escludere.\n    unattended (bool): Se `True`, opera senza interazioni browser.\n    layer1_only (bool): Se `True` (default UI), usa esclusivamente Layer 1 HTTP diretto."
+      },
+      "PmsTimeResourceAvailabilityResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "default": false
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "available_resource_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Available Resource Ids"
+          },
+          "available_resources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Available Resources"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "title": "PmsTimeResourceAvailabilityResponseSchema",
+        "description": "Schema Pydantic per risposta `POST /api/v1/pms/time-resources/availability` (`PmsTimeResourceAvailabilityResponseSchema`).\n\nAttributes:\n    ok (bool): Esito chiamata HTTP.\n    checked (bool): `True` se il controllo live sul PMS è stato effettivamente eseguito.\n    available (Optional[bool]): `True` se la sala/fascia è disponibile, `False` se occupata, `None` se non verificabile.\n    available_resource_ids (list[str]): Elenco ID `Resource.id` liberi nella fascia richiesta.\n    available_resources (list[dict[str, Any]]): Dettaglio sale libere (`id`, `code`, `description`).\n    warning (Optional[str]): Eventuale avviso diagnostico."
+      },
+      "PmsTimeResourceItemSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "resource_type_id": {
+            "type": "string",
+            "title": "Resource Type Id",
+            "default": ""
+          },
+          "resource_type_name": {
+            "type": "string",
+            "title": "Resource Type Name",
+            "default": ""
+          },
+          "layout_id": {
+            "type": "string",
+            "title": "Layout Id",
+            "default": ""
+          },
+          "layout_code": {
+            "type": "string",
+            "title": "Layout Code",
+            "default": ""
+          },
+          "unit_of_measurement": {
+            "type": "string",
+            "title": "Unit Of Measurement",
+            "default": "DAY"
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "activity_from": {
+            "type": "string",
+            "title": "Activity From",
+            "default": "00:00"
+          },
+          "activity_to": {
+            "type": "string",
+            "title": "Activity To",
+            "default": "23:59"
+          },
+          "rack_rate_cents": {
+            "type": "integer",
+            "title": "Rack Rate Cents",
+            "default": 0
+          },
+          "min_rate_cents": {
+            "type": "integer",
+            "title": "Min Rate Cents",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "PmsTimeResourceItemSchema",
+        "description": "Schema Pydantic per una singola sala meeting fisica TeamSystem (`PmsTimeResourceItemSchema`).\n\nAttributes:\n    id (str): ID `Resource.id` su TeamSystem.\n    code (str): Nome/codice sala fisica (es. `'Sala Julia Sala'`).\n    description (str): Eventuale descrizione sala.\n    resource_type_id (str): ID `ResourceType.id` padre.\n    resource_type_name (str): Nome `ResourceType` padre (es. `'Sala Meeting'`).\n    layout_id (str): Eventuale layout predefinito della sala.\n    layout_code (str): Eventuale nome del layout predefinito.\n    unit_of_measurement (str): Unità oraria (`'DAY'`, `'HOUR'`, ecc.).\n    charge_category_id (str): ID categoria di addebito configurata.\n    activity_from (str): Ora apertura operativa (`HH:MM`).\n    activity_to (str): Ora chiusura operativa (`HH:MM`).\n    rack_rate_cents (int): Tariffa rack predefinita in centesimi.\n    min_rate_cents (int): Tariffa minima in centesimi."
+      },
+      "PmsTimeResourceTypeSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "unit_of_measurement": {
+            "type": "string",
+            "title": "Unit Of Measurement",
+            "default": "DAY"
+          },
+          "charge_category_id": {
+            "type": "string",
+            "title": "Charge Category Id",
+            "default": ""
+          },
+          "activity_from": {
+            "type": "string",
+            "title": "Activity From",
+            "default": "00:00"
+          },
+          "activity_to": {
+            "type": "string",
+            "title": "Activity To",
+            "default": "23:59"
+          },
+          "rack_rate_cents": {
+            "type": "integer",
+            "title": "Rack Rate Cents",
+            "default": 0
+          },
+          "min_rate_cents": {
+            "type": "integer",
+            "title": "Min Rate Cents",
+            "default": 0
+          },
+          "inventory": {
+            "type": "integer",
+            "title": "Inventory",
+            "default": 0
+          },
+          "default_layout_id": {
+            "type": "string",
+            "title": "Default Layout Id",
+            "default": ""
+          },
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/PmsResourceLayoutSchema"
+            },
+            "type": "array",
+            "title": "Layouts"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/PmsTimeResourceItemSchema"
+            },
+            "type": "array",
+            "title": "Resources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PmsTimeResourceTypeSchema",
+        "description": "Schema Pydantic per una tipologia di risorsa oraria PMS (`PmsTimeResourceTypeSchema`).\n\nAttributes:\n    id (str): ID `ResourceType.id`.\n    name (str): Nome visualizzato (es. `'Sala Meeting'`).\n    code (str): Eventuale codice breve.\n    description (str): Descrizione.\n    unit_of_measurement (str): Unità oraria (`'DAY'`, `'HALF_DAY'`, `'HOUR'`, `'HALF_HOUR'`, `'QUARTER'`).\n    charge_category_id (str): ID categoria di addebito configurata.\n    activity_from (str): Inizio fascia operativa (`HH:MM`).\n    activity_to (str): Fine fascia operativa (`HH:MM`).\n    rack_rate_cents (int): Tariffa rack in centesimi.\n    min_rate_cents (int): Tariffa minima in centesimi.\n    inventory (int): Numero sale fisiche.\n    default_layout_id (str): Eventuale layout predefinito.\n    layouts (list[PmsResourceLayoutSchema]): Allestimenti configurati.\n    resources (list[PmsTimeResourceItemSchema]): Sale fisiche appartenenti alla tipologia."
+      },
+      "PmsTimeResourcesResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "live"
+          },
+          "time_resource_types": {
+            "items": {
+              "$ref": "#/components/schemas/PmsTimeResourceTypeSchema"
+            },
+            "type": "array",
+            "title": "Time Resource Types"
+          },
+          "meeting_rooms": {
+            "items": {
+              "$ref": "#/components/schemas/PmsTimeResourceItemSchema"
+            },
+            "type": "array",
+            "title": "Meeting Rooms"
+          },
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/PmsResourceLayoutSchema"
+            },
+            "type": "array",
+            "title": "Layouts"
+          },
+          "market_segments": {
+            "items": {
+              "$ref": "#/components/schemas/PmsMarketSegmentSchema"
+            },
+            "type": "array",
+            "title": "Market Segments"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "title": "PmsTimeResourcesResponseSchema",
+        "description": "Schema Pydantic per `GET /api/v1/pms/time-resources` (`PmsTimeResourcesResponseSchema`).\n\nAttributes:\n    ok (bool): Esito della chiamata.\n    source (str): Origine dati (`'live'`, `'cache'` o `'fallback'`).\n    time_resource_types (list[PmsTimeResourceTypeSchema]): Tipologie risorse orarie complete.\n    meeting_rooms (list[PmsTimeResourceItemSchema]): Elenco piatto delle sale fisiche prenotabili.\n    layouts (list[PmsResourceLayoutSchema]): Elenco globale allestimenti configurati sul PMS.\n    market_segments (list[PmsMarketSegmentSchema]): Segmenti di mercato configurati sul PMS.\n    warning (Optional[str]): Eventuale avviso diagnostico non bloccante."
       },
       "PmsUploadAttachmentsRequestSchema": {
         "properties": {
@@ -18102,6 +20728,256 @@
         ],
         "title": "RawPmsDailyChargesSnapshotSchema",
         "description": "Schema Pydantic per la risposta `GET /api/v1/pms/daily-charges` (`RawPmsDailyChargesSnapshotSchema`).\n\nAttributes:\n    target_date (date): Data di competenza estratta.\n    hotel_date (Optional[date]): Data alberghiera PMS rilevata da `CashDesks`.\n    charges (list[RawPmsDailyChargeSchema]): Elenco addebiti non-soggiorno della giornata.\n    source (str): Canale di estrazione Layer 1.\n    reservations_scanned (int): Prenotazioni ispezionate.\n    bills_scanned (int): Conti ispezionati (aperti e chiusi).\n    warnings (list[str]): Eventuali avvisi diagnostici non bloccanti."
+      },
+      "RawPmsDailyCreditSchema": {
+        "properties": {
+          "pms_credit_key": {
+            "type": "string",
+            "title": "Pms Credit Key"
+          },
+          "source_kind": {
+            "type": "string",
+            "title": "Source Kind",
+            "default": "DOCUMENT"
+          },
+          "pms_document_id": {
+            "type": "string",
+            "title": "Pms Document Id",
+            "default": ""
+          },
+          "pms_payment_detail_id": {
+            "type": "string",
+            "title": "Pms Payment Detail Id",
+            "default": ""
+          },
+          "document_number": {
+            "type": "string",
+            "title": "Document Number",
+            "default": ""
+          },
+          "document_fiscal_type": {
+            "type": "string",
+            "title": "Document Fiscal Type",
+            "default": ""
+          },
+          "document_type": {
+            "type": "string",
+            "title": "Document Type",
+            "default": ""
+          },
+          "document_label": {
+            "type": "string",
+            "title": "Document Label",
+            "default": ""
+          },
+          "is_draft": {
+            "type": "boolean",
+            "title": "Is Draft",
+            "default": false
+          },
+          "is_refund": {
+            "type": "boolean",
+            "title": "Is Refund",
+            "default": false
+          },
+          "credit_date": {
+            "type": "string",
+            "title": "Credit Date",
+            "default": ""
+          },
+          "hotel_date": {
+            "type": "string",
+            "title": "Hotel Date",
+            "default": ""
+          },
+          "reservation_id": {
+            "type": "string",
+            "title": "Reservation Id",
+            "default": ""
+          },
+          "reservation_code": {
+            "type": "string",
+            "title": "Reservation Code",
+            "default": ""
+          },
+          "room_number": {
+            "type": "string",
+            "title": "Room Number",
+            "default": ""
+          },
+          "guest_name": {
+            "type": "string",
+            "title": "Guest Name",
+            "default": ""
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name",
+            "default": ""
+          },
+          "payment_active_id": {
+            "type": "string",
+            "title": "Payment Active Id",
+            "default": ""
+          },
+          "payment_active_name": {
+            "type": "string",
+            "title": "Payment Active Name",
+            "default": ""
+          },
+          "payment_type_code": {
+            "type": "string",
+            "title": "Payment Type Code",
+            "default": ""
+          },
+          "payment_sign": {
+            "type": "integer",
+            "title": "Payment Sign",
+            "default": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents",
+            "default": 0
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "pms_note": {
+            "type": "string",
+            "title": "Pms Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "pms_credit_key"
+        ],
+        "title": "RawPmsDailyCreditSchema",
+        "description": "Schema Pydantic di una quota accredito/incasso letta in sola lettura dal PMS (`RawPmsDailyCreditSchema`).\n\nAttributes:\n    pms_credit_key (str): Chiave univoca `{source_kind}:{doc_id}:{detail_id}`.\n    source_kind (str): Origine (`DOCUMENT`, `DEPOSIT`, `SUSPENDED`, `CASH_MOVEMENT`).\n    pms_document_id (str): ID documento/deposito su TeamSystem.\n    pms_payment_detail_id (str): ID quota `documentPaymentDetails`.\n    document_number (str): Numero esteso TeamSystem.\n    document_fiscal_type (str): Tipo fiscale (`RECEIPT`, `INVOICE`, `CREDIT_NOTE`, `NON_FISCAL`).\n    document_type (str): Tipo documento TeamSystem.\n    document_label (str): Etichetta formattata (es. `'SC5159/2026'`, `'Deposito (Bozza)'`).\n    is_draft (bool): Flag bozza non emessa.\n    is_refund (bool): Flag nota di credito/storno/rimborso.\n    credit_date (str): Data accredito ISO `YYYY-MM-DD`.\n    hotel_date (str): Data alberghiera PMS `YYYY-MM-DD`.\n    reservation_id (str): ID prenotazione TeamSystem.\n    reservation_code (str): Codice prenotazione.\n    room_number (str): Numero camera o `'Passante'`.\n    guest_name (str): Nominativo ospite.\n    customer_name (str): Intestatario documento/deposito.\n    payment_active_id (str): ID metodo pagamento attivo.\n    payment_active_name (str): Nome metodo pagamento (es. `'Visa'`, `'Contanti'`).\n    payment_type_code (str): Codice tipo pagamento (`'VISA'`, `'CASH'`, `'BANK_TRANSFER'`, ...).\n    payment_sign (int): Segno contabile (`1` o `-1`).\n    amount_cents (int): Importo in centesimi interi (negativo per storni/NC).\n    currency (str): Valuta ISO (`EUR`).\n    pms_note (str): Note presenti sul documento/deposito PMS."
+      },
+      "RawPmsDailyCreditsRangeSnapshotSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "hotel_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Date"
+          },
+          "credits_by_date": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/RawPmsDailyCreditSchema"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Credits By Date"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "graphql_direct"
+          },
+          "documents_scanned": {
+            "type": "integer",
+            "title": "Documents Scanned",
+            "default": 0
+          },
+          "deposits_scanned": {
+            "type": "integer",
+            "title": "Deposits Scanned",
+            "default": 0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "RawPmsDailyCreditsRangeSnapshotSchema",
+        "description": "Schema Pydantic per la risposta `GET /api/v1/pms/daily-credits/range` (`RawPmsDailyCreditsRangeSnapshotSchema`).\n\nAttributes:\n    start_date (date): Data iniziale inclusa.\n    end_date (date): Data finale inclusa.\n    hotel_date (Optional[date]): Data alberghiera PMS rilevata.\n    credits_by_date (dict[str, list[RawPmsDailyCreditSchema]]): Mappa `YYYY-MM-DD -> accrediti`.\n    source (str): Canale di estrazione Layer 1.\n    documents_scanned (int): Documenti ispezionati nell'intervallo.\n    deposits_scanned (int): Depositi ispezionati nell'intervallo.\n    warnings (list[str]): Eventuali avvisi non bloccanti."
+      },
+      "RawPmsDailyCreditsSnapshotSchema": {
+        "properties": {
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          },
+          "hotel_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Date"
+          },
+          "credits": {
+            "items": {
+              "$ref": "#/components/schemas/RawPmsDailyCreditSchema"
+            },
+            "type": "array",
+            "title": "Credits"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "graphql_direct"
+          },
+          "documents_scanned": {
+            "type": "integer",
+            "title": "Documents Scanned",
+            "default": 0
+          },
+          "deposits_scanned": {
+            "type": "integer",
+            "title": "Deposits Scanned",
+            "default": 0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_date"
+        ],
+        "title": "RawPmsDailyCreditsSnapshotSchema",
+        "description": "Schema Pydantic per la risposta `GET /api/v1/pms/daily-credits` (`RawPmsDailyCreditsSnapshotSchema`).\n\nAttributes:\n    target_date (date): Data di competenza estratta.\n    hotel_date (Optional[date]): Data alberghiera PMS rilevata da `CashDesks`.\n    credits (list[RawPmsDailyCreditSchema]): Elenco quote accredito/incasso della giornata.\n    source (str): Canale di estrazione Layer 1.\n    documents_scanned (int): Documenti ispezionati.\n    deposits_scanned (int): Depositi ispezionati.\n    warnings (list[str]): Eventuali avvisi non bloccanti."
       },
       "RawScrapedRoomOfferSchema": {
         "properties": {
@@ -19340,6 +22216,160 @@
         "type": "object",
         "title": "SystemPairingRequestSchema",
         "description": "Schema Pydantic `SystemPairingRequestSchema` per generare un codice o file `.psconnect` di pairing LAN (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    server_url (Optional[str]): URL base esplicito del Server (se omesso viene rilevato automaticamente).\n    rotate_token (bool): Se `True`, rigenera un nuovo token API LAN invalidando il precedente.\n    port (int): Porta TCP su cui il Server accetta connessioni client."
+      },
+      "TeyaDailyTransactionSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "transaction_id": {
+            "type": "string",
+            "title": "Transaction Id",
+            "default": ""
+          },
+          "tx_type": {
+            "type": "string",
+            "title": "Tx Type",
+            "default": "PAYMENT"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": ""
+          },
+          "display_status": {
+            "type": "string",
+            "title": "Display Status",
+            "default": ""
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents",
+            "default": 0
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "payment_context": {
+            "type": "string",
+            "title": "Payment Context",
+            "default": "OTHER"
+          },
+          "entry_mode": {
+            "type": "string",
+            "title": "Entry Mode",
+            "default": ""
+          },
+          "card_brand": {
+            "type": "string",
+            "title": "Card Brand",
+            "default": ""
+          },
+          "card_last4": {
+            "type": "string",
+            "title": "Card Last4",
+            "default": ""
+          },
+          "card_type": {
+            "type": "string",
+            "title": "Card Type",
+            "default": ""
+          },
+          "authorisation_code": {
+            "type": "string",
+            "title": "Authorisation Code",
+            "default": ""
+          },
+          "merchant_reference": {
+            "type": "string",
+            "title": "Merchant Reference",
+            "default": ""
+          },
+          "payment_link_id": {
+            "type": "string",
+            "title": "Payment Link Id",
+            "default": ""
+          },
+          "processed_at": {
+            "type": "string",
+            "title": "Processed At",
+            "default": ""
+          },
+          "terminal_id": {
+            "type": "string",
+            "title": "Terminal Id",
+            "default": ""
+          },
+          "is_settled": {
+            "type": "boolean",
+            "title": "Is Settled",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "TeyaDailyTransactionSchema",
+        "description": "Schema Pydantic per una singola transazione giornaliera Teya (`TeyaDailyTransactionSchema`).\n\nAttributes:\n    id (str): ID interno pagamento Teya.\n    transaction_id (str): ID univoco transazione (`tr_...`).\n    tx_type (str): Tipologia (`PAYMENT` o `REFUND`).\n    status (str): Stato Teya (`SUCCEEDED`, `COMPLETED`, `REFUNDED`, ...).\n    display_status (str): Etichetta leggibile dello stato.\n    amount_cents (int): Importo in centesimi interi (negativo per rimborsi).\n    currency (str): Codice valuta ISO (`EUR`).\n    payment_context (str): Canale (`PAY_BY_LINK`, `POS`, `ECOM`, `OTHER`).\n    entry_mode (str): Modalità acquisizione (`ECOM_CARD`, `CONTACTLESS`, `CHIP`, ...).\n    card_brand (str): Circuito carta (`VISA`, `MASTERCARD`, `AMEX`, ...).\n    card_last4 (str): Ultime 4 cifre della carta.\n    card_type (str): Tipo carta (`CREDIT`, `DEBIT`, ...).\n    authorisation_code (str): Codice autorizzazione.\n    merchant_reference (str): Riferimento esercente.\n    payment_link_id (str): UUID link Pay-by-Link se online.\n    processed_at (str): Timestamp ISO-8601 elaborazione.\n    terminal_id (str): Eventuale ID terminale POS.\n    is_settled (bool): Flag regolamento Teya."
+      },
+      "TeyaDailyTransactionsResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          },
+          "transactions": {
+            "items": {
+              "$ref": "#/components/schemas/TeyaDailyTransactionSchema"
+            },
+            "type": "array",
+            "title": "Transactions"
+          },
+          "total_amount_cents": {
+            "type": "integer",
+            "title": "Total Amount Cents",
+            "default": 0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "execution_time_sec": {
+            "type": "number",
+            "title": "Execution Time Sec",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_date"
+        ],
+        "title": "TeyaDailyTransactionsResponseSchema",
+        "description": "Schema Pydantic risposta `GET /api/v1/payments/transactions/daily` (`TeyaDailyTransactionsResponseSchema`).\n\nAttributes:\n    ok (bool): Esito chiamata.\n    target_date (date): Data locale interrogata.\n    transactions (list[TeyaDailyTransactionSchema]): Elenco transazioni approvate/rimborsate.\n    total_amount_cents (int): Totale algebrico in centesimi interi.\n    warnings (list[str]): Eventuali avvisi non bloccanti.\n    error_message (Optional[str]): Eventuale messaggio diagnostico.\n    execution_time_sec (float): Durata esecuzione in secondi."
       },
       "ValidationError": {
         "properties": {

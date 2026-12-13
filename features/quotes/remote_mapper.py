@@ -393,6 +393,16 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
                 "pms_vat_id": m.pms_vat_id,
                 "pms_description": m.pms_description,
                 "send_to_pms": bool(m.send_to_pms),
+                "meeting_end_date": m.meeting_end_date.isoformat() if getattr(m, "meeting_end_date", None) else None,
+                "start_time": getattr(m, "start_time", "") or "",
+                "end_time": getattr(m, "end_time", "") or "",
+                "stay_note": getattr(m, "stay_note", "") or "",
+                "cleaning_note": getattr(m, "cleaning_note", "") or "",
+                "meal_note": getattr(m, "meal_note", "") or "",
+                "pms_resource_type_id": getattr(m, "pms_resource_type_id", None),
+                "pms_resource_id": getattr(m, "pms_resource_id", None),
+                "pms_resource_code": getattr(m, "pms_resource_code", "") or "",
+                "pms_layout_id": getattr(m, "pms_layout_id", None),
             }
             for m in doc.meetings
         ],
@@ -423,9 +433,13 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
     kind = DocumentKind(str(payload.get("kind") or "Q").strip().upper())
     g_raw = payload.get("guest_name") or {}
     stay_raw = payload.get("stay_period") or {}
+    has_rooms_payload = bool(payload.get("rooms")) or bool(payload.get("group_series"))
+    has_meetings_payload = bool(payload.get("meetings"))
     ci = _parse_iso_date(stay_raw.get("check_in")) or date.today()
-    co = _parse_iso_date(stay_raw.get("check_out")) or date.fromordinal(ci.toordinal() + 1)
-    if co <= ci:
+    co = _parse_iso_date(stay_raw.get("check_out")) or (
+        ci if (has_meetings_payload and not has_rooms_payload) else date.fromordinal(ci.toordinal() + 1)
+    )
+    if co < ci or (co == ci and not (has_meetings_payload and not has_rooms_payload)):
         co = date.fromordinal(ci.toordinal() + 1)
     party_raw = payload.get("party_composition") or {}
     disc_raw = payload.get("discount") or {}
@@ -495,6 +509,22 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             pms_vat_id=(str(mr["pms_vat_id"]).strip() if mr.get("pms_vat_id") else None),
             pms_description=str(mr.get("pms_description") or "").strip(),
             send_to_pms=bool(mr.get("send_to_pms", False)),
+            meeting_end_date=_parse_iso_date(mr.get("meeting_end_date")),
+            start_time=str(mr.get("start_time") or "").strip(),
+            end_time=str(mr.get("end_time") or "").strip(),
+            stay_note=str(mr.get("stay_note") or ""),
+            cleaning_note=str(mr.get("cleaning_note") or ""),
+            meal_note=str(mr.get("meal_note") or ""),
+            pms_resource_type_id=(
+                str(mr["pms_resource_type_id"]).strip() if mr.get("pms_resource_type_id") else None
+            ),
+            pms_resource_id=(
+                str(mr["pms_resource_id"]).strip() if mr.get("pms_resource_id") else None
+            ),
+            pms_resource_code=str(mr.get("pms_resource_code") or "").strip(),
+            pms_layout_id=(
+                str(mr["pms_layout_id"]).strip() if mr.get("pms_layout_id") else None
+            ),
         )
         for mr in payload.get("meetings") or []
     ]
@@ -598,7 +628,7 @@ def build_thin_client_pms_reservation_request(
     saved_doc = api_payload_to_document(doc_payload)
     sys_settings = settings if settings is not None else CatalogHttpCache.get_system_settings()
     catalog_items_by_type: dict[str, dict[int, Any]] = {}
-    for cat_key in ("room_types", "board_bases", "rate_plans"):
+    for cat_key in ("room_types", "board_bases", "rate_plans", "meeting_rooms"):
         items = CatalogHttpCache.get_items(cat_key)
         catalog_items_by_type[cat_key] = {int(i.id): i for i in items if getattr(i, "id", None) is not None}
 
@@ -735,7 +765,7 @@ def build_thin_client_pms_reservation_request_for_series_group(
 
     sys_settings = settings if settings is not None else CatalogHttpCache.get_system_settings()
     catalog_items_by_type: dict[str, dict[int, Any]] = {}
-    for cat_key in ("room_types", "board_bases", "rate_plans"):
+    for cat_key in ("room_types", "board_bases", "rate_plans", "meeting_rooms"):
         items = CatalogHttpCache.get_items(cat_key)
         catalog_items_by_type[cat_key] = {int(i.id): i for i in items if getattr(i, "id", None) is not None}
 
