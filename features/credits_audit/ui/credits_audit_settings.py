@@ -76,7 +76,7 @@ class CreditsAuditSettingsWidget(QWidget):
 
         gw_form = QFormLayout()
         self.verification_sources_edit = QLineEdit()
-        self.verification_sources_edit.setPlaceholderText(self.tr("es. WorldLine, SumUp, Teya"))
+        self.verification_sources_edit.setPlaceholderText(self.tr("es. WorldLine, SumUp, TSPAY, Teya"))
         self.verification_sources_edit.setToolTip(
             self.tr("Fonti/gateway selezionabili quando spunti un accredito (es. Verificato WorldLine, SumUp, Teya).")
         )
@@ -154,7 +154,7 @@ class CreditsAuditSettingsWidget(QWidget):
         self.email_subject_edit.setText(str(cfg.get("email_subject") or ""))
         self.email_body_edit.setPlainText(str(cfg.get("email_template") or ""))
         self.wa_body_edit.setPlainText(str(cfg.get("whatsapp_template") or ""))
-        v_sources = cfg.get("verification_sources") or ["WorldLine", "SumUp", "Teya"]
+        v_sources = cfg.get("verification_sources") or ["WorldLine", "SumUp", "TSPAY", "Teya"]
         self.verification_sources_edit.setText(", ".join(str(s).strip() for s in v_sources if str(s).strip()))
 
     def _on_auto_detect(self) -> None:
@@ -180,7 +180,7 @@ class CreditsAuditSettingsWidget(QWidget):
         payload = {
             "group_payment_active_ids": self._group_ids,
             "group_payment_active_names": names_map,
-            "verification_sources": v_sources or ["WorldLine", "SumUp", "Teya"],
+            "verification_sources": v_sources or ["WorldLine", "SumUp", "TSPAY", "Teya"],
             "default_delivery_channel": self.channel_combo.currentData() or "email",
             "email_recipients": self.email_recips_edit.text().strip(),
             "whatsapp_recipients": self.wa_recips_edit.text().strip(),

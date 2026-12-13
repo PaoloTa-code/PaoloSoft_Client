@@ -273,7 +273,7 @@ def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None
     btns0 = w0.findChildren(QPushButton)
     chks0 = w0.findChildren(QCheckBox)
     assert len(btns0) == 1
-    assert [c.text() for c in chks0] == ["WorldLine", "SumUp", "Teya"]
+    assert [c.text() for c in chks0] == ["WorldLine", "SumUp", "TSPAY", "Teya"]
     assert all(not c.isChecked() for c in chks0)
     w1 = dlg.table.cellWidget(1, 7)
     assert w1 is not None
@@ -294,7 +294,7 @@ def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None
     assert len(w0_after.findChildren(QPushButton)) == 0
     assert any("Trovato su Teya" in lbl.text() for lbl in w0_after.findChildren(QLabel))
     chks0_after = w0_after.findChildren(QCheckBox)
-    assert [c.isChecked() for c in chks0_after] == [False, False, True]
+    assert [c.isChecked() for c in chks0_after] == [False, False, False, True]
     assert "Verificato Teya" in dlg.quad_sub_lbl.text()
     assert dlg._session_data["items"][0]["checked"] is True
     dlg.close()

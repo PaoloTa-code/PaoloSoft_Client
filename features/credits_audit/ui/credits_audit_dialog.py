@@ -159,7 +159,7 @@ class CreditsAuditDialog(QDialog):
         self._active_worker: Any = None
         self._group_card_buttons: dict[str, QPushButton] = {}
         self._selected_groups: list[str] = list(DEFAULT_SELECTED_GROUPS)
-        self._verification_sources: list[str] = ["WorldLine", "SumUp", "Teya"]
+        self._verification_sources: list[str] = ["WorldLine", "SumUp", "TSPAY", "Teya"]
 
         self._setup_ui(initial_date or resolve_default_audit_date())
         if auto_load_saved:
@@ -445,7 +445,7 @@ class CreditsAuditDialog(QDialog):
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(7, 310)
+        self.table.setColumnWidth(7, 360)
         hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table, 3)
 
@@ -1160,7 +1160,7 @@ class CreditsAuditDialog(QDialog):
                     current_src = str(it.get("verification_source") or "").strip()
                     teya_msg = str(it.get("teya_message") or "").strip()
 
-                    sources = list(self._verification_sources or ["WorldLine", "SumUp", "Teya"])
+                    sources = list(self._verification_sources or ["WorldLine", "SumUp", "TSPAY", "Teya"])
                     if current_src and not any(s.casefold() == current_src.casefold() for s in sources):
                         sources.append(current_src)
 
