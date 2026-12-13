@@ -190,7 +190,7 @@ def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None
     """Verifica che le righe non spuntate mostrino il pulsantino `🔍 Teya` nella colonna `Verifica Teya` e che il match auto-spunti la riga (`test_credits_audit_row_teya_button_auto_checks_on_match`)."""
     app = QApplication.instance() or QApplication([])
 
-    from PyQt6.QtWidgets import QComboBox, QLabel, QPushButton
+    from PyQt6.QtWidgets import QCheckBox, QLabel, QPushButton
     from features.credits_audit.ui import credits_audit_dialog as cad_mod
     from ui.ports_adapter import register_ui_ports_defaults
 
@@ -271,14 +271,10 @@ def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None
     w0 = dlg.table.cellWidget(0, 7)
     assert w0 is not None
     btns0 = w0.findChildren(QPushButton)
-    cmbs0 = w0.findChildren(QComboBox)
+    chks0 = w0.findChildren(QCheckBox)
     assert len(btns0) == 1
-    assert len(cmbs0) == 1
-    assert [cmbs0[0].itemText(i) for i in range(1, 4)] == [
-        "Verificato WorldLine",
-        "Verificato SumUp",
-        "Verificato Teya",
-    ]
+    assert [c.text() for c in chks0] == ["WorldLine", "SumUp", "Teya"]
+    assert all(not c.isChecked() for c in chks0)
     w1 = dlg.table.cellWidget(1, 7)
     assert w1 is not None
     assert len(w1.findChildren(QPushButton)) == 0
@@ -297,7 +293,8 @@ def test_credits_audit_row_teya_button_auto_checks_on_match(monkeypatch) -> None
     assert w0_after is not None
     assert len(w0_after.findChildren(QPushButton)) == 0
     assert any("Trovato su Teya" in lbl.text() for lbl in w0_after.findChildren(QLabel))
-    assert w0_after.findChildren(QComboBox)[0].currentData() == "Teya"
+    chks0_after = w0_after.findChildren(QCheckBox)
+    assert [c.isChecked() for c in chks0_after] == [False, False, True]
     assert "Verificato Teya" in dlg.quad_sub_lbl.text()
     assert dlg._session_data["items"][0]["checked"] is True
     dlg.close()

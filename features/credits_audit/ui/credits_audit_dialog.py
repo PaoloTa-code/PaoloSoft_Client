@@ -1163,33 +1163,32 @@ class CreditsAuditDialog(QDialog):
                     current_src = str(it.get("verification_source") or "").strip()
                     teya_msg = str(it.get("teya_message") or "").strip()
 
-                    cmb_src = QComboBox()
-                    cmb_src.setStyleSheet("font-size: 11px; padding: 2px 4px;")
-                    cmb_src.addItem(
-                        self.tr("— Nessun gateway —") if checked else self.tr("Segna con fonte..."),
-                        "",
-                    )
                     sources = list(self._verification_sources or ["WorldLine", "SumUp", "Teya"])
                     if current_src and not any(s.casefold() == current_src.casefold() for s in sources):
                         sources.append(current_src)
+
                     for src in sources:
-                        lbl = src if src.lower().startswith("verificato ") else f"Verificato {src}"
-                        cmb_src.addItem(lbl, src)
-                    sel_idx = 0
-                    if current_src:
-                        for idx_c in range(1, cmb_src.count()):
-                            if str(cmb_src.itemData(idx_c) or "").casefold() == current_src.casefold():
-                                sel_idx = idx_c
-                                break
-                    cmb_src.blockSignals(True)
-                    cmb_src.setCurrentIndex(sel_idx)
-                    cmb_src.blockSignals(False)
-                    cmb_src.currentIndexChanged.connect(
-                        lambda _idx, iid=item_id, cb=cmb_src: self._on_row_verification_source_changed(
-                            iid, str(cb.currentData() or "")
+                        is_selected = bool(current_src and current_src.casefold() == src.casefold())
+                        cb_src = QCheckBox(src)
+                        cb_src.setCursor(Qt.CursorShape.PointingHandCursor)
+                        cb_src.setToolTip(
+                            src if src.lower().startswith("verificato ") else f"Verificato {src}"
                         )
-                    )
-                    teya_lay.addWidget(cmb_src, 1)
+                        cb_src.setProperty("verification_source", src)
+                        cb_src.setStyleSheet(
+                            "QCheckBox { font-size: 11px; font-weight: 700; color: #065F46; spacing: 3px; }"
+                            if is_selected
+                            else "QCheckBox { font-size: 11px; color: #334155; spacing: 3px; }"
+                        )
+                        cb_src.blockSignals(True)
+                        cb_src.setChecked(is_selected)
+                        cb_src.blockSignals(False)
+                        cb_src.toggled.connect(
+                            lambda is_on, iid=item_id, s=src: self._on_row_verification_source_changed(
+                                iid, s if is_on else ""
+                            )
+                        )
+                        teya_lay.addWidget(cb_src)
 
                     if not checked:
                         btn_row_teya = QPushButton(self.tr("🔍 Teya"))
@@ -1213,6 +1212,7 @@ class CreditsAuditDialog(QDialog):
                         teya_lbl.setStyleSheet(f"color: {color_hex}; font-size: 10.5px; border: none;")
                         teya_lay.addWidget(teya_lbl)
 
+                    teya_lay.addStretch()
                     self.table.setCellWidget(r_idx, 7, teya_box)
                 else:
                     self.table.removeCellWidget(r_idx, 7)
@@ -1220,11 +1220,11 @@ class CreditsAuditDialog(QDialog):
             self._is_populating_table = False
 
     def _on_row_verification_source_changed(self, item_id: int, source: str) -> None:
-        """Aggiorna sul Server la fonte/gateway di verifica (auto-spuntando se selezionata) (`_on_row_verification_source_changed`).
+        """Aggiorna sul Server la fonte/gateway di verifica con un solo clic (`_on_row_verification_source_changed`).
 
         Args:
             item_id (int): Identificativo della riga accredito.
-            source (str): Nome gateway selezionato (es. `'WorldLine'`, `'SumUp'`, `'Teya'`, oppure `''`).
+            source (str): Nome gateway selezionato (es. `'WorldLine'`, `'SumUp'`, `'Teya'`), oppure `''` se deselezionato.
         """
         if self._is_populating_table or not self._session_data or not item_id:
             return
@@ -1232,7 +1232,7 @@ class CreditsAuditDialog(QDialog):
             updated = get_core_service_client().update_credits_audit_item(
                 self.current_audit_date(),
                 item_id,
-                checked=True if source else None,
+                checked=bool(source),
                 verification_source=source,
             )
             self._apply_session_data(updated)
