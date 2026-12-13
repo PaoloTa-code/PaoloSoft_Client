@@ -253,6 +253,60 @@ class CoreApiClient(BaseServiceClient):
         }
         return self._http().post("/api/v1/jobs/housekeeping/send-daily", json=payload)
 
+    def run_night_audit_summary(
+        self,
+        *,
+        date_range_preset: str = "yesterday",
+        last_n_days: int = 7,
+        start_date: Optional[date] = None,
+        end_date: Optional[date] = None,
+        departments: Optional[list[str]] = None,
+        sync_from_pms: bool = True,
+        include_other_departments: bool = False,
+        delivery_channel: Optional[str] = None,
+        recipients: Optional[str] = None,
+        whatsapp_recipients: Optional[str] = None,
+        only_if_changed: bool = False,
+        dry_run: bool = False,
+        trigger_source: str = "cli",
+    ) -> dict[str, Any]:
+        """Avvia sul Server il job Riepilogo Addebiti Bar & Ristorante (`run_night_audit_summary`).
+
+        Args:
+            date_range_preset (str): Preset intervallo relativo (`yesterday`, `last_7_days`, ecc.).
+            last_n_days (int): Numero giorni per `last_n_days`.
+            start_date (Optional[date]): Data iniziale esplicita opzionale.
+            end_date (Optional[date]): Data finale esplicita opzionale.
+            departments (Optional[list[str]]): Filtro reparti opzionale.
+            sync_from_pms (bool): Se `True`, sincronizza prima dal PMS i giorni mancanti/aperti.
+            include_other_departments (bool): Se `True`, include altri reparti extra.
+            delivery_channel (Optional[str]): Canale recapito (`email`, `whatsapp`, `both`).
+            recipients (Optional[str]): Override destinatari Email.
+            whatsapp_recipients (Optional[str]): Override numeri WhatsApp.
+            only_if_changed (bool): Se `True`, salta invio se invariato.
+            dry_run (bool): Se `True`, simula senza inviare comunicazioni.
+            trigger_source (str): Origine del trigger.
+
+        Returns:
+            dict[str, Any]: Esito esecuzione job restituito da `core-api`.
+        """
+        payload = {
+            "date_range_preset": date_range_preset,
+            "last_n_days": int(last_n_days),
+            "start_date": start_date.isoformat() if start_date else None,
+            "end_date": end_date.isoformat() if end_date else None,
+            "departments": list(departments) if departments else None,
+            "sync_from_pms": bool(sync_from_pms),
+            "include_other_departments": bool(include_other_departments),
+            "delivery_channel": delivery_channel,
+            "recipients": recipients,
+            "whatsapp_recipients": whatsapp_recipients,
+            "only_if_changed": bool(only_if_changed),
+            "dry_run": bool(dry_run),
+            "trigger_source": trigger_source,
+        }
+        return self._http().post("/api/v1/jobs/night-audit/send-summary", json=payload, timeout=180.0)
+
     def run_db_backup(
         self,
         *,
@@ -1778,13 +1832,15 @@ class CoreApiClient(BaseServiceClient):
         *,
         status: Optional[str] = None,
         notes: Optional[str] = None,
+        selected_departments: Optional[list[str]] = None,
     ) -> dict[str, Any]:
-        """Aggiorna stato (`OPEN`/`CLOSED`) e/o note di turno della giornata (`update_night_audit_session_status`).
+        """Aggiorna stato (`OPEN`/`CLOSED`), note turno e/o multiselezione reparti della giornata (`update_night_audit_session_status`).
 
         Args:
             audit_date (date | str): Data della sessione.
             status (Optional[str]): Nuovo stato (`'OPEN'` o `'CLOSED'`).
             notes (Optional[str]): Note generali di turno/consegne.
+            selected_departments (Optional[list[str]]): Reparti selezionati nella sessione.
 
         Returns:
             dict[str, Any]: Sessione aggiornata.
@@ -1795,5 +1851,128 @@ class CoreApiClient(BaseServiceClient):
             body["status"] = status
         if notes is not None:
             body["notes"] = notes
+        if selected_departments is not None:
+            body["selected_departments"] = list(selected_departments)
         res = self._http().patch(f"/api/v1/night-audit/sessions/{iso}/status", json=body)
         return res.get("session") or res
+
+    def get_night_audit_summary(
+        self,
+        start_date: date | str,
+        end_date: date | str,
+        *,
+        departments: Optional[list[str]] = None,
+        include_other_departments: bool = False,
+    ) -> dict[str, Any]:
+        """Recupera il Riepilogo Periodo integrale filtrato per reparti dal Server (`get_night_audit_summary`).
+
+        Args:
+            start_date (date | str): Data iniziale inclusa.
+            end_date (date | str): Data finale inclusa.
+            departments (Optional[list[str]]): Elenco reparti da includere (vuoto = tutti e 4).
+            include_other_departments (bool): Se `True`, include altri reparti extra.
+
+        Returns:
+            dict[str, Any]: Payload completo riepilogo periodo (`totals`, `daily_rows`, `items`, `unmatched_tickets`, `missing_dates`).
+        """
+        s_iso = start_date.isoformat() if isinstance(start_date, date) else str(start_date).strip()[:10]
+        e_iso = end_date.isoformat() if isinstance(end_date, date) else str(end_date).strip()[:10]
+        params: dict[str, Any] = {
+            "start_date": s_iso,
+            "end_date": e_iso,
+        }
+        if departments:
+            params["departments"] = ",".join(str(d).strip().lower() for d in departments if str(d).strip())
+        if include_other_departments:
+            params["include_other_departments"] = True
+        res = self._http().get("/api/v1/night-audit/summary", params=params)
+        return res.get("summary") or res
+
+    def sync_night_audit_summary_missing(
+        self,
+        start_date: date | str,
+        end_date: date | str,
+        *,
+        departments: Optional[list[str]] = None,
+        refresh_open_days: bool = False,
+        include_other_departments: bool = False,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Sincronizza dal PMS i giorni mancanti (e opzionalmente aperti) nel periodo preservando spunte/note (`sync_night_audit_summary_missing`).
+
+        Args:
+            start_date (date | str): Data iniziale inclusa.
+            end_date (date | str): Data finale inclusa.
+            departments (Optional[list[str]]): Filtro reparti per il riepilogo restituito.
+            refresh_open_days (bool): Se `True`, aggiorna dal PMS anche le giornate ancora `OPEN`.
+            include_other_departments (bool): Se `True`, include altri reparti extra.
+            headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione PMS.
+            unattended (bool): Flag modalità non presidiata.
+            progress_cb (Optional[Any]): Callback opzionale `(step, total, message)`.
+
+        Returns:
+            dict[str, Any]: Dizionario con `summary`, `synced_dates` e `warnings`.
+        """
+        s_iso = start_date.isoformat() if isinstance(start_date, date) else str(start_date).strip()[:10]
+        e_iso = end_date.isoformat() if isinstance(end_date, date) else str(end_date).strip()[:10]
+        op_id: Optional[str] = None
+        stop_evt = None
+        poll_thread = None
+        if progress_cb is not None:
+            import threading
+            import uuid
+
+            op_id = f"nar-{uuid.uuid4().hex[:12]}"
+            stop_evt = threading.Event()
+            seen_idx = [0]
+
+            def _poll_range_loop() -> None:
+                """Esegue il polling periodico dell'avanzamento sync PMS multi-giorno (`_poll_range_loop`)."""
+                while not stop_evt.is_set():
+                    try:
+                        pr = self._http().get(
+                            f"/api/v1/pms/operations/{op_id}/progress",
+                            params={"since": seen_idx[0]},
+                            timeout=3.0,
+                        )
+                        for ev in pr.get("events") or []:
+                            try:
+                                progress_cb(
+                                    int(ev.get("step") or 0),
+                                    int(ev.get("total") or 5),
+                                    str(ev.get("message") or ""),
+                                )
+                            except Exception:
+                                pass
+                        seen_idx[0] = int(pr.get("next_index") or seen_idx[0])
+                        if pr.get("done"):
+                            break
+                    except Exception:
+                        pass
+                    stop_evt.wait(0.25)
+
+            poll_thread = threading.Thread(target=_poll_range_loop, daemon=True)
+            poll_thread.start()
+
+        try:
+            return self._http().post(
+                "/api/v1/night-audit/summary/sync-missing",
+                json={
+                    "start_date": s_iso,
+                    "end_date": e_iso,
+                    "departments": list(departments) if departments else None,
+                    "refresh_open_days": bool(refresh_open_days),
+                    "include_other_departments": bool(include_other_departments),
+                    "headless": headless,
+                    "unattended": unattended,
+                    "operation_id": op_id,
+                },
+                timeout=180.0,
+            )
+        finally:
+            if stop_evt is not None:
+                stop_evt.set()
+            if poll_thread is not None:
+                poll_thread.join(timeout=1.0)

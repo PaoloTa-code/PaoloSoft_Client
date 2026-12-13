@@ -8,7 +8,7 @@ import webbrowser
 from typing import Any, Optional
 
 from PyQt6.QtCore import QDate, Qt
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor, QFont, QFontMetrics
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -53,8 +53,12 @@ from features.night_audit.domain import (
     STATUS_CLOSED,
     STATUS_OPEN,
     TARGET_DEPT_KEYS,
+    format_bill_account_label,
     format_eur_it,
     format_post_it_summary,
+    format_selected_departments_label,
+    item_in_selected_departments,
+    normalize_selected_departments,
     resolve_default_audit_date,
 )
 from features.night_audit.message_formatter import (
@@ -137,10 +141,11 @@ class NightAuditDialog(QDialog):
         self._is_populating_table: bool = False
         self._active_worker: Any = None
         self._dept_card_buttons: dict[str, QPushButton] = {}
-        self._active_dept_filter: str = "all"
+        self._selected_departments: list[str] = list(TARGET_DEPT_KEYS)
 
         self._setup_ui(initial_date or resolve_default_audit_date())
         if auto_load_saved:
+            self._load_last_selected_departments_best_effort()
             self._load_saved_session_for_current_date(silent_errors=True)
 
     # ------------------------------------------------------------------
@@ -166,7 +171,7 @@ class NightAuditDialog(QDialog):
         )
 
         self.tabs.addTab(self.verify_tab, self.tr("🌙 Verifica Giornaliera"))
-        self.tabs.addTab(self.history_widget, self.tr("📚 Storico Verifiche"))
+        self.tabs.addTab(self.history_widget, self.tr("📊 Riepilogo & Storico Periodo"))
         self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
 
@@ -268,8 +273,8 @@ class NightAuditDialog(QDialog):
         postit_lay.setContentsMargins(14, 10, 12, 10)
         postit_text_col = QVBoxLayout()
         postit_text_col.setSpacing(2)
-        postit_kicker = QLabel(self.tr("📌 POST-IT MAZZO BIGLIETTI (SPUNTATI)"))
-        postit_kicker.setStyleSheet("color: #854D0E; font-size: 10px; font-weight: 700; border: none;")
+        self.post_it_kicker = QLabel(self.tr("📌 POST-IT MAZZO BIGLIETTI (SPUNTATI)"))
+        self.post_it_kicker.setStyleSheet("color: #854D0E; font-size: 10px; font-weight: 700; border: none;")
         self.post_it_label = QLabel(format_post_it_summary(init_date, 0))
         post_it_font = QFont()
         post_it_font.setPointSize(15)
@@ -277,7 +282,7 @@ class NightAuditDialog(QDialog):
         self.post_it_label.setFont(post_it_font)
         self.post_it_label.setStyleSheet("color: #713F12; border: none;")
         self.post_it_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        postit_text_col.addWidget(postit_kicker)
+        postit_text_col.addWidget(self.post_it_kicker)
         postit_text_col.addWidget(self.post_it_label)
         postit_lay.addLayout(postit_text_col, 1)
 
@@ -327,16 +332,16 @@ class NightAuditDialog(QDialog):
         filter_row.setSpacing(8)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(self.tr("🔍 Cerca camera, importo, descrizione, ospite, codice..."))
+        self.search_edit.setPlaceholderText(self.tr("🔍 Cerca camera, documento (SC/FT), importo, descrizione, ospite..."))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(lambda _t: self._apply_filters())
 
-        self.dept_combo = QComboBox()
-        self.dept_combo.addItem(self.tr("Tutti i 4 reparti (+ sospetti)"), "all")
-        for dk in TARGET_DEPT_KEYS:
-            self.dept_combo.addItem(f"{_DEPT_ICONS[dk]} {DEPT_LABELS_IT[dk]}", dk)
-        self.dept_combo.addItem(self.tr("🚨 Solo sospetti fuori reparto"), "suspect_other")
-        self.dept_combo.currentIndexChanged.connect(self._on_dept_combo_changed)
+        self.btn_select_all_depts = QPushButton(self.tr("Tutti i reparti"))
+        self.btn_select_all_depts.setToolTip(self.tr("Riattiva tutti e 4 i reparti nella verifica e nei report"))
+        self.btn_select_all_depts.clicked.connect(self._select_all_departments)
+
+        self.chk_only_suspect_other = QCheckBox(self.tr("🚨 Solo sospetti altri reparti"))
+        self.chk_only_suspect_other.toggled.connect(lambda _c: self._apply_filters())
 
         self.chk_only_unchecked = QCheckBox(self.tr("Solo da spuntare"))
         self.chk_only_unchecked.toggled.connect(lambda _c: self._apply_filters())
@@ -357,7 +362,8 @@ class NightAuditDialog(QDialog):
         self.btn_uncheck_visible.clicked.connect(lambda: self._batch_toggle_visible(False))
 
         filter_row.addWidget(self.search_edit, 2)
-        filter_row.addWidget(self.dept_combo)
+        filter_row.addWidget(self.btn_select_all_depts)
+        filter_row.addWidget(self.chk_only_suspect_other)
         filter_row.addWidget(self.chk_only_unchecked)
         filter_row.addWidget(self.chk_only_mismatch)
         filter_row.addWidget(self.chk_only_closed_bills)
@@ -394,7 +400,8 @@ class NightAuditDialog(QDialog):
         self.table.setColumnWidth(0, 36)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(3, 175)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
@@ -568,6 +575,17 @@ class NightAuditDialog(QDialog):
         self.tabs.setCurrentIndex(0)
         self.date_edit.setDate(QDate(target.year, target.month, target.day))
 
+    def _load_last_selected_departments_best_effort(self) -> None:
+        """Carica l'ultima multiselezione reparti salvata nella configurazione Server (`_load_last_selected_departments_best_effort`)."""
+        try:
+            cfg = get_core_service_client().get_night_audit_config() or {}
+            raw = cfg.get("last_selected_departments")
+            if raw:
+                self._selected_departments = list(normalize_selected_departments(raw))
+                self._refresh_dept_cards({})
+        except Exception as exc:
+            logger.debug("Unable to preload last_selected_departments: %s", exc)
+
     def _load_saved_session_for_current_date(self, *, silent_errors: bool = False) -> None:
         """Carica la sessione salvata su Firebird per la data corrente senza interrogare il PMS (`_load_saved_session_for_current_date`).
 
@@ -725,6 +743,15 @@ class NightAuditDialog(QDialog):
         self._session_data = dict(session_data or {})
         totals = self._session_data.get("totals") or {}
 
+        # Multiselezione reparti della sessione (se presente nel payload Server)
+        sess_depts = self._session_data.get("selected_departments") or totals.get("selected_departments")
+        if sess_depts:
+            self._selected_departments = list(normalize_selected_departments(sess_depts))
+
+        eff_depts = list(normalize_selected_departments(self._selected_departments))
+        is_partial = len(eff_depts) < len(TARGET_DEPT_KEYS)
+        dept_short_lbl = format_selected_departments_label(eff_depts, short=True)
+
         # Badge data alberghiera PMS
         hotel_iso = str(self._session_data.get("pms_hotel_date") or "").strip()
         if hotel_iso:
@@ -737,17 +764,27 @@ class NightAuditDialog(QDialog):
         else:
             self.hotel_date_lbl.setVisible(False)
 
-        # Stato chiusura
+        # Stato chiusura (mostra anche l'eventuale perimetro parziale dei reparti verificati)
         status = str(self._session_data.get("status") or STATUS_OPEN).upper()
         if status == STATUS_CLOSED:
-            self.status_badge.setText(self.tr("Chiuso ✅"))
+            badge_txt = (
+                self.tr("Chiuso ✅ ({depts})").format(depts=dept_short_lbl)
+                if is_partial
+                else self.tr("Chiuso ✅")
+            )
+            self.status_badge.setText(badge_txt)
             self.status_badge.setStyleSheet(
                 "background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; "
                 "border-radius: 10px; padding: 3px 10px; font-weight: 700; font-size: 11px;"
             )
             self.btn_toggle_close.setText(self.tr("↩ Riapri Giornata"))
         else:
-            self.status_badge.setText(self.tr("In corso"))
+            badge_txt = (
+                self.tr("In corso ({depts})").format(depts=dept_short_lbl)
+                if is_partial
+                else self.tr("In corso")
+            )
+            self.status_badge.setText(badge_txt)
             self.status_badge.setStyleSheet(
                 "background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; "
                 "border-radius: 10px; padding: 3px 10px; font-weight: 700; font-size: 11px;"
@@ -755,6 +792,15 @@ class NightAuditDialog(QDialog):
             self.btn_toggle_close.setText(self.tr("✓ Segna Giornata Chiusa"))
 
         # Box Post-it
+        if is_partial:
+            self.post_it_kicker.setText(
+                self.tr("📌 POST-IT MAZZO BIGLIETTI ({depts})").format(
+                    depts=format_selected_departments_label(eff_depts)
+                )
+            )
+        else:
+            self.post_it_kicker.setText(self.tr("📌 POST-IT MAZZO BIGLIETTI (SPUNTATI)"))
+
         post_it_txt = str(totals.get("post_it_text") or "").strip()
         if not post_it_txt:
             post_it_txt = format_post_it_summary(
@@ -815,11 +861,12 @@ class NightAuditDialog(QDialog):
         self._populate_unmatched_table()
 
     def _refresh_dept_cards(self, by_dept: dict[str, Any]) -> None:
-        """Aggiorna le 4 mini-card subtotali per reparto (`_refresh_dept_cards`).
+        """Aggiorna le 4 mini-card multi-toggle dei reparti con totali live e stato selezione (`_refresh_dept_cards`).
 
         Args:
             by_dept (dict[str, Any]): Mappa `dept_key -> DepartmentSubtotal dict`.
         """
+        selected_set = set(normalize_selected_departments(self._selected_departments))
         for dk in TARGET_DEPT_KEYS:
             btn = self._dept_card_buttons[dk]
             d = by_dept.get(dk) or {}
@@ -828,67 +875,103 @@ class NightAuditDialog(QDialog):
             c_chk = int(d.get("checked_count") or 0)
             c_tot = int(d.get("total_count") or 0)
             mis = int(d.get("mismatch_count") or 0)
-            warn_suffix = f"  ⚠️{mis}" if mis > 0 else ""
+            is_selected = dk in selected_set
+            prefix = "✓ " if is_selected else "○ "
+            warn_suffix = f"  ⚠️{mis}" if (mis > 0 and is_selected) else ""
+            excl_suffix = self.tr(" (escluso)") if not is_selected else ""
             btn.setText(
-                f"{_DEPT_ICONS[dk]} {DEPT_LABELS_IT[dk]}{warn_suffix}\n"
+                f"{prefix}{_DEPT_ICONS[dk]} {DEPT_LABELS_IT[dk]}{warn_suffix}{excl_suffix}\n"
                 f"{format_eur_it(chk_c)} / {format_eur_it(pms_c)}  ({c_chk}/{c_tot})"
             )
-            is_active = self._active_dept_filter == dk
             btn.blockSignals(True)
-            btn.setChecked(is_active)
+            btn.setChecked(is_selected)
             btn.blockSignals(False)
-            if is_active:
+            if is_selected and mis > 0:
+                btn.setStyleSheet(
+                    "QPushButton { background: #FFFBEB; border: 2px solid #F59E0B; border-radius: 6px; "
+                    "color: #92400E; font-weight: 700; text-align: left; padding: 5px 10px; font-size: 11px; }"
+                    "QPushButton:hover { background: #FEF3C7; }"
+                )
+            elif is_selected:
                 btn.setStyleSheet(
                     "QPushButton { background: #E0F2FE; border: 2px solid #0284C7; border-radius: 6px; "
                     "color: #0369A1; font-weight: 700; text-align: left; padding: 5px 10px; font-size: 11px; }"
-                )
-            elif mis > 0:
-                btn.setStyleSheet(
-                    "QPushButton { background: #FFFBEB; border: 1px solid #F59E0B; border-radius: 6px; "
-                    "color: #92400E; font-weight: 600; text-align: left; padding: 5px 10px; font-size: 11px; }"
-                    "QPushButton:hover { background: #FEF3C7; }"
+                    "QPushButton:hover { background: #BAE6FD; }"
                 )
             else:
                 btn.setStyleSheet(
-                    "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; "
-                    "color: #0F172A; font-weight: 600; text-align: left; padding: 5px 10px; font-size: 11px; }"
-                    "QPushButton:hover { background: #F1F5F9; }"
+                    "QPushButton { background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 6px; "
+                    "color: #94A3B8; font-weight: 500; text-align: left; padding: 5px 10px; font-size: 11px; }"
+                    "QPushButton:hover { background: #F1F5F9; color: #64748B; }"
                 )
 
     def _on_dept_card_clicked(self, dept_key: str, checked: bool) -> None:
-        """Applica o rimuove il filtro rapido sul reparto cliccato (`_on_dept_card_clicked`).
+        """Attiva o disattiva un singolo reparto nella multiselezione, garantendo almeno 1 reparto attivo (`_on_dept_card_clicked`).
 
         Args:
             dept_key (str): Chiave del reparto cliccato.
             checked (bool): Nuovo stato toggle della card.
         """
-        new_filter = dept_key if checked else "all"
-        self._active_dept_filter = new_filter
-        idx = self.dept_combo.findData(new_filter)
-        if idx >= 0:
-            self.dept_combo.blockSignals(True)
-            self.dept_combo.setCurrentIndex(idx)
-            self.dept_combo.blockSignals(False)
-        totals = (self._session_data or {}).get("totals") or {}
-        self._refresh_dept_cards(totals.get("by_department") or {})
-        self._apply_filters()
+        cur = list(normalize_selected_departments(self._selected_departments))
+        if checked:
+            if dept_key not in cur:
+                cur.append(dept_key)
+        else:
+            if len(cur) <= 1 and dept_key in cur:
+                btn = self._dept_card_buttons.get(dept_key)
+                if btn is not None:
+                    btn.blockSignals(True)
+                    btn.setChecked(True)
+                    btn.blockSignals(False)
+                return
+            cur = [k for k in cur if k != dept_key]
 
-    def _on_dept_combo_changed(self, _idx: int) -> None:
-        """Sincronizza il filtro reparto dal menu a tendina con le 4 card (`_on_dept_combo_changed`).
+        new_depts = list(normalize_selected_departments(cur))
+        self._commit_selected_departments(new_depts)
+
+    def _select_all_departments(self) -> None:
+        """Riattiva tutti e 4 i reparti target nella verifica corrente (`_select_all_departments`)."""
+        self._commit_selected_departments(list(TARGET_DEPT_KEYS))
+
+    def _commit_selected_departments(self, new_depts: list[str]) -> None:
+        """Applica e persiste sul Server la multiselezione reparti, aggiornando Post-it, quadratura e tabella (`_commit_selected_departments`).
 
         Args:
-            _idx (int): Indice selezionato nella combobox reparto.
+            new_depts (list[str]): Nuovo elenco canonico di reparti selezionati.
         """
-        self._active_dept_filter = str(self.dept_combo.currentData() or "all")
-        totals = (self._session_data or {}).get("totals") or {}
-        self._refresh_dept_cards(totals.get("by_department") or {})
-        self._apply_filters()
+        normalized = list(normalize_selected_departments(new_depts))
+        self._selected_departments = normalized
+
+        if self._session_data is not None:
+            try:
+                updated = get_core_service_client().update_night_audit_session_status(
+                    self.current_audit_date(),
+                    selected_departments=normalized,
+                )
+                if isinstance(updated, dict) and updated:
+                    self._apply_session_data(updated)
+                    return
+            except Exception as exc:
+                logger.debug("Fallback local department selection update: %s", exc)
+            # Fallback locale se il client mock o la rete non supporta la patch
+            self._session_data["selected_departments"] = normalized
+            totals = self._session_data.get("totals") or {}
+            self._refresh_dept_cards(totals.get("by_department") or {})
+            self._apply_filters()
+            self._populate_unmatched_table()
+        else:
+            self._refresh_dept_cards({})
+            try:
+                get_core_service_client().save_night_audit_config({"last_selected_departments": normalized})
+            except Exception as exc:
+                logger.debug("Unable to persist last_selected_departments while unsynced: %s", exc)
 
     def _apply_filters(self) -> None:
-        """Filtra le righe PMS della sessione e ripopola la tabella principale (`_apply_filters`)."""
+        """Filtra le righe PMS della sessione sui reparti selezionati e criteri rapidi, ripopolando la tabella (`_apply_filters`)."""
         items = list((self._session_data or {}).get("items") or [])
         q = self.search_edit.text().strip().lower()
-        dept_filter = self._active_dept_filter
+        selected_depts = list(normalize_selected_departments(self._selected_departments))
+        only_suspect_other = self.chk_only_suspect_other.isChecked()
         only_uncheck = self.chk_only_unchecked.isChecked()
         only_mis = self.chk_only_mismatch.isChecked()
         only_closed = self.chk_only_closed_bills.isChecked()
@@ -896,17 +979,11 @@ class NightAuditDialog(QDialog):
 
         filtered: list[dict[str, Any]] = []
         for it in items:
-            if it.get("is_removed_from_pms"):
+            if not item_in_selected_departments(it, selected_depts, include_other_departments=show_other):
                 continue
             scope = str(it.get("scope_kind") or SCOPE_TARGET_DEPARTMENT)
-            if scope == SCOPE_OTHER_DEPARTMENT and not show_other and not it.get("checked"):
+            if only_suspect_other and scope != SCOPE_SUSPECT_OTHER_DEPARTMENT:
                 continue
-            if dept_filter == "suspect_other":
-                if scope != SCOPE_SUSPECT_OTHER_DEPARTMENT:
-                    continue
-            elif dept_filter in TARGET_DEPT_KEYS:
-                if it.get("assigned_dept_key") != dept_filter and it.get("expected_dept_key") != dept_filter:
-                    continue
             if only_uncheck and it.get("checked"):
                 continue
             if only_mis and not it.get("has_mismatch"):
@@ -916,6 +993,10 @@ class NightAuditDialog(QDialog):
             if q:
                 amt_it = format_eur_it(int(it.get("total_cents") or 0)).lower()
                 amt_dot = f"{int(it.get('total_cents') or 0) / 100.0:.2f}"
+                is_open = bool(it.get("is_bill_open", True))
+                acct_lbl = str(it.get("bill_account_label") or "").strip() or format_bill_account_label(
+                    is_open, str(it.get("bill_document_label") or "")
+                )
                 haystack = " ".join(
                     [
                         str(it.get("room_number") or ""),
@@ -925,6 +1006,9 @@ class NightAuditDialog(QDialog):
                         str(it.get("description") or ""),
                         str(it.get("mismatch_message") or ""),
                         str(it.get("operator_note") or ""),
+                        acct_lbl,
+                        str(it.get("bill_document_label") or ""),
+                        str(it.get("bill_document_number") or ""),
                         amt_it,
                         amt_dot,
                     ]
@@ -983,16 +1067,29 @@ class NightAuditDialog(QDialog):
                 guest_cell = QTableWidgetItem(guest_lbl)
                 guest_cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
 
-                # Col 3: Stato Conto
-                bill_lbl = self.tr("Aperto") if is_open else self.tr("🔒 Conto chiuso")
+                # Col 3: Stato Conto con eventuale tipo e numero documento (es. Conto Chiuso - SC5159/2026)
+                bill_lbl = str(it.get("bill_account_label") or "").strip() or format_bill_account_label(
+                    is_open, str(it.get("bill_document_label") or "")
+                )
                 bill_cell = QTableWidgetItem(bill_lbl)
                 bill_cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 bill_cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 if not is_open:
-                    bill_cell.setForeground(QColor("#334155"))
+                    bill_cell.setForeground(QColor("#1E293B"))
                     bf = QFont()
                     bf.setBold(True)
                     bill_cell.setFont(bf)
+                    raw_doc_num = str(it.get("bill_document_number") or "").strip()
+                    raw_doc_ft = str(it.get("bill_document_fiscal_type") or "").strip()
+                    if raw_doc_num:
+                        tip = (
+                            self.tr("Documento PMS: {num} ({ft})").format(num=raw_doc_num, ft=raw_doc_ft)
+                            if raw_doc_ft
+                            else self.tr("Documento PMS: {num}").format(num=raw_doc_num)
+                        )
+                        bill_cell.setToolTip(tip)
+                    else:
+                        bill_cell.setToolTip(bill_lbl)
 
                 # Col 4: Reparto PMS
                 cat_cell = QTableWidgetItem(str(it.get("charge_category_name") or "—"))
@@ -1058,10 +1155,35 @@ class NightAuditDialog(QDialog):
                     self.table.setItem(row_idx, col_idx, cell)
         finally:
             self._is_populating_table = False
+        self._adjust_bill_column_width()
+
+    def _adjust_bill_column_width(self) -> None:
+        """Calcola e imposta la larghezza esatta della colonna Conto per garantire zero troncamenti (`_adjust_bill_column_width`)."""
+        bold_font = QFont(self.table.font())
+        bold_font.setBold(True)
+        fm_bold = QFontMetrics(bold_font)
+        hdr_fm = self.table.horizontalHeader().fontMetrics()
+        needed = hdr_fm.horizontalAdvance(self.tr("Conto")) + 28
+        has_closed_doc = False
+        for row_idx in range(self.table.rowCount()):
+            cell = self.table.item(row_idx, 3)
+            if cell is None:
+                continue
+            txt = cell.text()
+            if "-" in txt:
+                has_closed_doc = True
+            needed = max(needed, fm_bold.horizontalAdvance(txt) + 32)
+        min_w = 185 if has_closed_doc else 100
+        self.table.setColumnWidth(3, max(min_w, needed))
 
     def _populate_unmatched_table(self) -> None:
-        """Popola la tabella inferiore dei biglietti cartacei non presenti sul PMS (`_populate_unmatched_table`)."""
-        tickets = list((self._session_data or {}).get("unmatched_tickets") or [])
+        """Popola la tabella inferiore dei biglietti cartacei non presenti sul PMS per i reparti attivi (`_populate_unmatched_table`)."""
+        selected_set = set(normalize_selected_departments(self._selected_departments))
+        tickets = [
+            tk
+            for tk in ((self._session_data or {}).get("unmatched_tickets") or [])
+            if str(tk.get("dept_key") or "").strip().lower() in selected_set
+        ]
         self.unmatched_table.setRowCount(0)
         for row_idx, tk in enumerate(tickets):
             self.unmatched_table.insertRow(row_idx)
@@ -1217,7 +1339,7 @@ class NightAuditDialog(QDialog):
             )
 
     def _toggle_session_closed(self) -> None:
-        """Alterna lo stato della giornata tra `OPEN` e `CLOSED` su Firebird 5.0 (`_toggle_session_closed`)."""
+        """Alterna lo stato della giornata tra `OPEN` e `CLOSED` su Firebird 5.0 senza blocchi sui reparti esclusi (`_toggle_session_closed`)."""
         cur_status = str((self._session_data or {}).get("status") or STATUS_OPEN).upper()
         new_status = STATUS_OPEN if cur_status == STATUS_CLOSED else STATUS_CLOSED
         try:
@@ -1225,6 +1347,7 @@ class NightAuditDialog(QDialog):
                 self.current_audit_date(),
                 status=new_status,
                 notes=self.notes_edit.text().strip(),
+                selected_departments=list(normalize_selected_departments(self._selected_departments)),
             )
             self._apply_session_data(updated)
         except Exception as exc:
@@ -1300,6 +1423,7 @@ class NightAuditDialog(QDialog):
         ok, res_path, _raw = get_document_service_client().generate_night_audit_pdf(
             sess,
             include_other_departments=self.chk_show_other_depts.isChecked(),
+            selected_departments=list(normalize_selected_departments(self._selected_departments)),
             hotel_name=_resolve_hotel_name(),
             output_path=out_path,
         )
@@ -1333,6 +1457,7 @@ class NightAuditDialog(QDialog):
         ok, res_path, _raw = get_document_service_client().generate_night_audit_excel(
             sess,
             include_other_departments=self.chk_show_other_depts.isChecked(),
+            selected_departments=list(normalize_selected_departments(self._selected_departments)),
             hotel_name=_resolve_hotel_name(),
             output_path=out_path,
         )
@@ -1367,7 +1492,8 @@ class NightAuditDialog(QDialog):
             return
         hotel_name = _resolve_hotel_name("Hotel")
         cfg = self._load_msg_config_best_effort()
-        ctx = build_night_audit_message_context(sess, hotel_name=hotel_name)
+        eff_depts = list(normalize_selected_departments(self._selected_departments))
+        ctx = build_night_audit_message_context(sess, hotel_name=hotel_name, selected_departments=eff_depts)
         subject = render_night_audit_template(
             str(cfg.get("email_subject") or DEFAULT_NIGHT_AUDIT_EMAIL_SUBJECT),
             ctx,
@@ -1383,6 +1509,7 @@ class NightAuditDialog(QDialog):
         ok_pdf, pdf_path, _ = get_document_service_client().generate_night_audit_pdf(
             sess,
             include_other_departments=self.chk_show_other_depts.isChecked(),
+            selected_departments=eff_depts,
             hotel_name=hotel_name,
         )
         if ok_pdf and pdf_path and os.path.isfile(pdf_path):
@@ -1404,7 +1531,8 @@ class NightAuditDialog(QDialog):
             return
         hotel_name = _resolve_hotel_name("Hotel")
         cfg = self._load_msg_config_best_effort()
-        ctx = build_night_audit_message_context(sess, hotel_name=hotel_name)
+        eff_depts = list(normalize_selected_departments(self._selected_departments))
+        ctx = build_night_audit_message_context(sess, hotel_name=hotel_name, selected_departments=eff_depts)
         wa_text = render_night_audit_template(
             str(cfg.get("whatsapp_template") or DEFAULT_NIGHT_AUDIT_WHATSAPP_TEMPLATE),
             ctx,
@@ -1415,6 +1543,7 @@ class NightAuditDialog(QDialog):
         ok_pdf, pdf_path, _ = get_document_service_client().generate_night_audit_pdf(
             sess,
             include_other_departments=self.chk_show_other_depts.isChecked(),
+            selected_departments=eff_depts,
             hotel_name=hotel_name,
         )
         if ok_pdf and pdf_path and os.path.isfile(pdf_path):

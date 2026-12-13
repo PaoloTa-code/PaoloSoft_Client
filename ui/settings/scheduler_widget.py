@@ -43,6 +43,7 @@ class ScheduledTaskSpec:
     time_of_day: str = "08:00"
     interval_minutes: int = 10
     days_of_week: tuple[str, ...] = ("Sunday",)
+    day_of_month: int = 1
     enabled: bool = True
     run_whether_logged_on: bool = False
     options: dict[str, Any] = field(default_factory=dict)
@@ -67,6 +68,7 @@ class ScheduledTaskSpec:
             time_of_day=str(data.get("time_of_day") or "08:00"),
             interval_minutes=int(data.get("interval_minutes") or 10),
             days_of_week=tuple(data.get("days_of_week") or ("Sunday",)),
+            day_of_month=max(1, min(31, int(data.get("day_of_month") or 1))),
             enabled=bool(data.get("enabled", True)),
             run_whether_logged_on=bool(data.get("run_whether_logged_on", False)),
             options=dict(data.get("options") or {}),
@@ -88,6 +90,7 @@ class ScheduledTaskSpec:
             "time_of_day": self.time_of_day,
             "interval_minutes": self.interval_minutes,
             "days_of_week": list(self.days_of_week),
+            "day_of_month": max(1, min(31, int(self.day_of_month or 1))),
             "enabled": self.enabled,
             "run_whether_logged_on": self.run_whether_logged_on,
             "options": dict(self.options or {}),
@@ -172,6 +175,7 @@ _REPORT_KEY_BY_JOB_KEY: dict[str, str] = {
     "breakfast.send_forecast": "breakfast.forecast",
     "breakfast.send_weekly": "breakfast.weekly",
     "housekeeping.send_daily": "housekeeping.daily",
+    "night_audit.send_summary": "night_audit.summary",
 }
 
 _REPORT_KEY_LABELS: dict[str, str] = {
@@ -179,6 +183,7 @@ _REPORT_KEY_LABELS: dict[str, str] = {
     "breakfast.forecast": "Forecast Colazioni 7 Giorni",
     "breakfast.weekly": "Colazioni Settimanale",
     "housekeeping.daily": "Situazione Governante",
+    "night_audit.summary": "Riepilogo Addebiti Bar & Ristorante",
 }
 
 _JOB_OPTIONS_PAGE_INDEX: dict[str, int] = {
@@ -188,6 +193,7 @@ _JOB_OPTIONS_PAGE_INDEX: dict[str, int] = {
     "breakfast.send_weekly": 3,
     "db.backup": 4,
     "breakfast.send_forecast": 5,
+    "night_audit.send_summary": 6,
 }
 
 
@@ -303,6 +309,11 @@ class SchedulerSettingsWidget(QWidget):
             day_map = dict(_WEEKDAY_CHOICES)
             day_lbl = ", ".join(day_map.get(d, d) for d in spec.days_of_week)
             return self.tr("{days} alle {time}").format(days=day_lbl, time=spec.time_of_day)
+        if spec.trigger_kind == "monthly":
+            return self.tr("Ogni mese il {day} alle {time}").format(
+                day=max(1, min(31, int(spec.day_of_month or 1))),
+                time=spec.time_of_day,
+            )
         return self.tr("Ogni giorno alle {time}").format(time=spec.time_of_day)
 
     def _format_delivery_summary(self, spec: ScheduledTaskSpec) -> str:
@@ -854,6 +865,29 @@ class SchedulerSettingsWidget(QWidget):
             self.fc_days_spin.setValue(max(1, min(14, int(opts.get("days_count") or 7))))
             self.fc_auto_print_chk.setChecked(bool(opts.get("auto_print", False)))
             self.fc_printer_name_edit.setText(str(opts.get("printer_name") or ""))
+        elif job_key == "night_audit.send_summary":
+            idx_na = self.na_range_preset_combo.findData(str(opts.get("date_range_preset") or "yesterday"))
+            self.na_range_preset_combo.setCurrentIndex(max(0, idx_na))
+            self.na_last_n_days_spin.setValue(max(1, min(365, int(opts.get("last_n_days") or 7))))
+            self._sync_na_range_controls()
+            raw_depts = opts.get("departments") or []
+            if isinstance(raw_depts, str):
+                sel_depts = {t.strip().lower() for t in raw_depts.replace(";", ",").split(",") if t.strip()}
+            else:
+                sel_depts = {str(t or "").strip().lower() for t in raw_depts if str(t or "").strip()}
+            for dk, chk in self.na_dept_checks.items():
+                chk.setChecked((not sel_depts) or (dk in sel_depts))
+            self.na_sync_from_pms_chk.setChecked(bool(opts.get("sync_from_pms", True)))
+
+    def _sync_na_range_controls(self) -> None:
+        """Mostra lo spinbox `last_n_days` solo quando il preset Night Audit è `last_n_days` (`_sync_na_range_controls`)."""
+        is_custom_n = str(self.na_range_preset_combo.currentData() or "") == "last_n_days"
+        self.na_last_n_days_spin.setVisible(is_custom_n)
+
+    def _on_na_range_preset_changed(self) -> None:
+        """Aggiorna la visibilità dei controlli intervallo Night Audit e l'anteprima CLI (`_on_na_range_preset_changed`)."""
+        self._sync_na_range_controls()
+        self._update_cli_preview()
 
     def _resolve_thin_client_task_defaults(self, job_key: str) -> dict[str, Any]:
         """Risolve i destinatari e il canale predefinito di un job in modalità Thin Client (`_resolve_thin_client_task_defaults`).
@@ -900,6 +934,16 @@ class SchedulerSettingsWidget(QWidget):
                     "whatsapp_recipients": str(
                         hk.get("whatsapp_recipient") or hk.get("housekeeping_whatsapp_recipients") or ""
                     ),
+                }
+            except Exception:
+                return {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""}
+        if key == "night_audit.send_summary":
+            try:
+                na = sdk.core.get_night_audit_config() or {}
+                return {
+                    "channel": str(na.get("default_delivery_channel") or "email"),
+                    "email_recipients": str(na.get("email_recipients") or ""),
+                    "whatsapp_recipients": str(na.get("whatsapp_recipients") or ""),
                 }
             except Exception:
                 return {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""}
@@ -981,6 +1025,7 @@ class SchedulerSettingsWidget(QWidget):
             day_val = spec.days_of_week[0] if spec.days_of_week else "Sunday"
             idx_day = self.weekday_combo.findData(day_val)
             self.weekday_combo.setCurrentIndex(max(0, idx_day))
+            self.day_of_month_spin.setValue(max(1, min(31, int(spec.day_of_month or 1))))
 
             qt_time = QTime.fromString(spec.time_of_day or "05:00", "HH:mm")
             self.time_edit.setTime(qt_time if qt_time.isValid() else QTime(5, 0))
@@ -1004,7 +1049,8 @@ class SchedulerSettingsWidget(QWidget):
         """
         kind = self.trigger_kind_combo.currentData()
         self.weekday_combo.setVisible(kind == "weekly")
-        self.time_edit.setVisible(kind in ("daily", "weekly"))
+        self.day_of_month_spin.setVisible(kind == "monthly")
+        self.time_edit.setVisible(kind in ("daily", "weekly", "monthly"))
         self.interval_spin.setVisible(kind == "interval")
 
     def _on_trigger_kind_changed(self) -> None:
@@ -1110,6 +1156,17 @@ class SchedulerSettingsWidget(QWidget):
                 "retention_days": int(self.db_retention_spin.value()),
                 "output_dir": self.db_output_dir_edit.text().strip(),
             }
+        if job_key == "night_audit.send_summary":
+            checked_depts = [dk for dk, chk in self.na_dept_checks.items() if chk.isChecked()]
+            # Tutti selezionati o nessuno -> lista vuota (tutti i 4 reparti)
+            depts_opt = [] if (not checked_depts or len(checked_depts) == len(self.na_dept_checks)) else checked_depts
+            return {
+                "date_range_preset": str(self.na_range_preset_combo.currentData() or "yesterday"),
+                "last_n_days": int(self.na_last_n_days_spin.value()),
+                "departments": depts_opt,
+                "sync_from_pms": self.na_sync_from_pms_chk.isChecked(),
+                "only_if_changed": self.only_if_changed_chk.isChecked(),
+            }
         return {}
 
     def build_spec_from_editor(self) -> Optional[ScheduledTaskSpec]:
@@ -1145,6 +1202,7 @@ class SchedulerSettingsWidget(QWidget):
             time_of_day=self.time_edit.time().toString("HH:mm"),
             interval_minutes=int(self.interval_spin.value()),
             days_of_week=(str(self.weekday_combo.currentData() or "Sunday"),),
+            day_of_month=int(self.day_of_month_spin.value()),
             enabled=self.enabled_chk.isChecked(),
             run_whether_logged_on=self.s4u_chk.isChecked(),
             options=opts,
@@ -1388,6 +1446,17 @@ class SchedulerSettingsWidget(QWidget):
                 delivery_channel=delivery_channel,
                 recipients=recipients,
                 whatsapp_recipients=whatsapp_recipients,
+                trigger_source="ui",
+            ),
+            "night_audit.send_summary": lambda: client.run_night_audit_summary(
+                date_range_preset=str(opts.get("date_range_preset") or "yesterday"),
+                last_n_days=int(opts.get("last_n_days") or 7),
+                departments=list(opts.get("departments") or []) or None,
+                sync_from_pms=bool(opts.get("sync_from_pms", True)),
+                delivery_channel=delivery_channel,
+                recipients=recipients,
+                whatsapp_recipients=whatsapp_recipients,
+                only_if_changed=bool(opts.get("only_if_changed", False)),
                 trigger_source="ui",
             ),
         }

@@ -1236,6 +1236,132 @@
         }
       }
     },
+    "/api/v1/night-audit/summary": {
+      "get": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Get Night Audit Summary",
+        "description": "Endpoint HTTP `GET /api/v1/night-audit/summary` per il Riepilogo Periodo integrale filtrato per reparti (`get_night_audit_summary`).\n\nArgs:\n    start_date (date): Data iniziale inclusa del periodo.\n    end_date (date): Data finale inclusa del periodo.\n    departments (Optional[str]): Elenco CSV di chiavi reparto da includere (es. `'bar,restaurant'`; vuoto = tutti e 4).\n    include_other_departments (bool): Se `True`, include anche gli addebiti di altri reparti extra.\n\nReturns:\n    dict[str, Any]: Riepilogo completo con KPI periodo, subtotali reparto, righe giornaliere e dettaglio integrale addebiti.",
+        "operationId": "get_night_audit_summary_api_v1_night_audit_summary_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "departments",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Departments"
+            }
+          },
+          {
+            "name": "include_other_departments",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Other Departments"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Night Audit Summary Api V1 Night Audit Summary Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/night-audit/summary/sync-missing": {
+      "post": {
+        "tags": [
+          "NightAudit"
+        ],
+        "summary": "Sync Night Audit Summary Missing Days",
+        "description": "Endpoint HTTP `POST /api/v1/night-audit/summary/sync-missing` per sincronizzare dal PMS i giorni mancanti/aperti del periodo (`sync_night_audit_summary_missing_days`).\n\nPreserva rigorosamente tutte le spunte, le note e i reparti selezionati già presenti su Firebird 5.0.\n\nArgs:\n    req (NightAuditRangeSyncRequestSchema): Intervallo date, opzioni di refresh e filtro reparti.\n\nReturns:\n    dict[str, Any]: Riepilogo periodo aggiornato + lista delle date sincronizzate e avvisi PMS.\n\nRaises:\n    HTTPException: Con codice `400` se l'intervallo supera i 62 giorni.",
+        "operationId": "sync_night_audit_summary_missing_days_api_v1_night_audit_summary_sync_missing_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditRangeSyncRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Sync Night Audit Summary Missing Days Api V1 Night Audit Summary Sync Missing Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quotes": {
       "get": {
         "tags": [
@@ -3700,6 +3826,48 @@
         }
       }
     },
+    "/api/v1/jobs/night-audit/send-summary": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Job Night Audit Summary",
+        "description": "Endpoint HTTP `POST /night-audit/send-summary` per il job schedulato Riepilogo Addebiti Bar & Ristorante (`job_night_audit_summary`).\n\nArgs:\n    req (NightAuditSummaryJobRequest): Parametri intervallo, filtro reparti, sincronizzazione PMS e canali di invio.\n    request (Request): Richiesta HTTP corrente con accesso al registry servizi.\n\nReturns:\n    JobExecutionResponse: Risultato strutturato dell'esecuzione.",
+        "operationId": "job_night_audit_summary_api_v1_jobs_night_audit_send_summary_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditSummaryJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobExecutionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/db/backup": {
       "post": {
         "tags": [
@@ -5533,6 +5701,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RawPmsDailyChargesSnapshotSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/daily-charges/range": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Fetch Daily Charges Range",
+        "description": "Endpoint HTTP `GET /daily-charges/range` per l'estrazione read-only multi-giorno degli addebiti dal PMS (`fetch_daily_charges_range`).\n\nArgs:\n    start_date (date): Data iniziale inclusa dell'intervallo.\n    end_date (date): Data finale inclusa dell'intervallo (massimo 62 giorni di ampiezza).\n    headless (Optional[bool]): Se `True`, esegue l'eventuale rinnovo sessione in modalità headless.\n    unattended (bool): Se `True`, fallisce rapidamente su sfida 2FA/CAPTCHA.\n    operation_id (Optional[str]): ID operazione opzionale per polling avanzamento live.\n\nReturns:\n    RawPmsDailyChargesRangeSnapshotSchema: Istantanea multi-giorno raggruppata per data ISO.\n\nRaises:\n    HTTPException: Con codice `400` se l'intervallo supera i 62 giorni o `409` su sfida 2FA/CAPTCHA.",
+        "operationId": "fetch_daily_charges_range_api_v1_pms_daily_charges_range_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "headless",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": true,
+              "title": "Headless"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawPmsDailyChargesRangeSnapshotSchema"
                 }
               }
             }
@@ -7407,6 +7672,90 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NightAuditExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/night-audit/summary/pdf": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Night Audit Summary Pdf",
+        "description": "Endpoint HTTP `POST /night-audit/summary/pdf` per esportare in PDF A4 il Riepilogo Periodo integrale (`generate_night_audit_summary_pdf`).\n\nArgs:\n    req (NightAuditSummaryExportRequest): Payload riepilogo periodo e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta con file PDF (e base64 opzionale).\n\nRaises:\n    HTTPException: Con codice `500` se il rendering PDF Chromium fallisce.",
+        "operationId": "generate_night_audit_summary_pdf_api_v1_documents_night_audit_summary_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditSummaryExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedBinaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/night-audit/summary/excel": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Generate Night Audit Summary Excel",
+        "description": "Endpoint HTTP `POST /night-audit/summary/excel` per esportare in `.xlsx` il Riepilogo Periodo integrale (`generate_night_audit_summary_excel`).\n\nArgs:\n    req (NightAuditSummaryExportRequest): Payload riepilogo periodo e opzioni output.\n\nReturns:\n    RenderedBinaryResponse: Risposta con file `.xlsx` (e base64 opzionale).\n\nRaises:\n    HTTPException: Con codice `500` se la generazione Excel fallisce.",
+        "operationId": "generate_night_audit_summary_excel_api_v1_documents_night_audit_summary_excel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NightAuditSummaryExportRequest"
               }
             }
           },
@@ -13490,11 +13839,38 @@
             "type": "string",
             "title": "Whatsapp Template",
             "default": ""
+          },
+          "default_delivery_channel": {
+            "type": "string",
+            "title": "Default Delivery Channel",
+            "default": "email"
+          },
+          "summary_email_subject": {
+            "type": "string",
+            "title": "Summary Email Subject",
+            "default": ""
+          },
+          "summary_email_template": {
+            "type": "string",
+            "title": "Summary Email Template",
+            "default": ""
+          },
+          "summary_whatsapp_template": {
+            "type": "string",
+            "title": "Summary Whatsapp Template",
+            "default": ""
+          },
+          "last_selected_departments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Last Selected Departments"
           }
         },
         "type": "object",
         "title": "NightAuditConfigSchema",
-        "description": "Schema Pydantic configurazione Night Audit (`NightAuditConfigSchema`).\n\nAttributes:\n    department_category_ids (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.id]`.\n    department_category_names (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.name]`.\n    department_keywords (dict[str, list[str]]): Parole chiave per ciascuno dei 4 reparti.\n    excluded_keywords (list[str]): Parole/frasi neutre escluse dal check keyword.\n    email_recipients (str): Destinatari email predefiniti.\n    email_subject (str): Template oggetto email.\n    email_template (str): Template corpo email.\n    whatsapp_recipients (str): Destinatari WhatsApp predefiniti.\n    whatsapp_template (str): Template testo WhatsApp."
+        "description": "Schema Pydantic configurazione Night Audit (`NightAuditConfigSchema`).\n\nAttributes:\n    department_category_ids (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.id]`.\n    department_category_names (dict[str, list[str]]): Mappa `dept_key -> [ChargeCategory.name]`.\n    department_keywords (dict[str, list[str]]): Parole chiave per ciascuno dei 4 reparti.\n    excluded_keywords (list[str]): Parole/frasi neutre escluse dal check keyword.\n    email_recipients (str): Destinatari email predefiniti.\n    email_subject (str): Template oggetto email.\n    email_template (str): Template corpo email.\n    whatsapp_recipients (str): Destinatari WhatsApp predefiniti.\n    whatsapp_template (str): Template testo WhatsApp.\n    default_delivery_channel (str): Canale invio automatico predefinito (`email`, `whatsapp`, `both`).\n    summary_email_subject (str): Template oggetto email riepilogo periodo.\n    summary_email_template (str): Template corpo email riepilogo periodo.\n    summary_whatsapp_template (str): Template WhatsApp riepilogo periodo.\n    last_selected_departments (list[str]): Ultima multiselezione reparti salvata."
       },
       "NightAuditExportRequest": {
         "properties": {
@@ -13507,6 +13883,20 @@
             "type": "boolean",
             "title": "Include Other Departments",
             "default": false
+          },
+          "selected_departments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Departments"
           },
           "hotel_name": {
             "anyOf": [
@@ -13541,7 +13931,7 @@
           "session"
         ],
         "title": "NightAuditExportRequest",
-        "description": "Schema Pydantic `NightAuditExportRequest` per l'esportazione PDF/Excel di una sessione Controllo Addebiti (`NightAuditExportRequest`).\n\nAttributes:\n    session (dict[str, Any]): Payload serializzato della sessione Night Audit (con `audit_date`, `totals`, `items`, `unmatched_tickets`).\n    include_other_departments (bool): Se `True`, include anche gli addebiti di altri reparti extra non sospetti.\n    hotel_name (Optional[str]): Nome struttura opzionale per l'intestazione documento.\n    output_path (Optional[str]): Percorso di salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto binario codificato Base64 nella risposta."
+        "description": "Schema Pydantic `NightAuditExportRequest` per l'esportazione PDF/Excel di una sessione Controllo Addebiti (`NightAuditExportRequest`).\n\nAttributes:\n    session (dict[str, Any]): Payload serializzato della sessione Night Audit (con `audit_date`, `totals`, `items`, `unmatched_tickets`).\n    include_other_departments (bool): Se `True`, include anche gli addebiti di altri reparti extra non sospetti.\n    selected_departments (Optional[list[str]]): Override opzionale dei reparti selezionati da includere nel report.\n    hotel_name (Optional[str]): Nome struttura opzionale per l'intestazione documento.\n    output_path (Optional[str]): Percorso di salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto binario codificato Base64 nella risposta."
       },
       "NightAuditItemUpdateSchema": {
         "properties": {
@@ -13572,6 +13962,79 @@
         "title": "NightAuditItemUpdateSchema",
         "description": "Schema aggiornamento singolo addebito in verifica (`NightAuditItemUpdateSchema`).\n\nAttributes:\n    checked (Optional[bool]): Nuovo stato spunta (`True`/`False`).\n    operator_note (Optional[str]): Nota operatore sulla riga."
       },
+      "NightAuditRangeSyncRequestSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "departments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departments"
+          },
+          "refresh_open_days": {
+            "type": "boolean",
+            "title": "Refresh Open Days",
+            "default": false
+          },
+          "include_other_departments": {
+            "type": "boolean",
+            "title": "Include Other Departments",
+            "default": false
+          },
+          "headless": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headless",
+            "default": true
+          },
+          "unattended": {
+            "type": "boolean",
+            "title": "Unattended",
+            "default": false
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "NightAuditRangeSyncRequestSchema",
+        "description": "Schema richiesta sincronizzazione giorni mancanti (o aperti) su un intervallo di date (`NightAuditRangeSyncRequestSchema`).\n\nAttributes:\n    start_date (date): Data iniziale inclusa dell'intervallo.\n    end_date (date): Data finale inclusa dell'intervallo.\n    departments (Optional[list[str]]): Filtro reparti opzionale per il riepilogo restituito.\n    refresh_open_days (bool): Se `True`, risincronizza dal PMS anche le giornate già presenti ma ancora `OPEN` (preservando spunte e note).\n    include_other_departments (bool): Se `True`, include altri reparti extra nel riepilogo restituito.\n    headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione PMS.\n    unattended (bool): Flag esecuzione non presidiata.\n    operation_id (Optional[str]): ID operazione per barra di avanzamento live."
+      },
       "NightAuditStatusUpdateSchema": {
         "properties": {
           "status": {
@@ -13595,11 +14058,180 @@
               }
             ],
             "title": "Notes"
+          },
+          "selected_departments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Departments"
           }
         },
         "type": "object",
         "title": "NightAuditStatusUpdateSchema",
-        "description": "Schema aggiornamento stato giornata e note turno (`NightAuditStatusUpdateSchema`).\n\nAttributes:\n    status (Optional[str]): Nuovo stato (`'OPEN'` o `'CLOSED'`).\n    notes (Optional[str]): Note generali di turno e consegne per il mattino."
+        "description": "Schema aggiornamento stato giornata, note turno e multiselezione reparti (`NightAuditStatusUpdateSchema`).\n\nAttributes:\n    status (Optional[str]): Nuovo stato (`'OPEN'` o `'CLOSED'`).\n    notes (Optional[str]): Note generali di turno e consegne per il mattino.\n    selected_departments (Optional[list[str]]): Reparti attivi nella sessione."
+      },
+      "NightAuditSummaryExportRequest": {
+        "properties": {
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          },
+          "hotel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Name"
+          },
+          "output_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Path"
+          },
+          "return_base64": {
+            "type": "boolean",
+            "title": "Return Base64",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "title": "NightAuditSummaryExportRequest",
+        "description": "Schema Pydantic `NightAuditSummaryExportRequest` per l'esportazione PDF/Excel del Riepilogo Periodo (`NightAuditSummaryExportRequest`).\n\nAttributes:\n    summary (dict[str, Any]): Payload serializzato prodotto da `build_night_audit_period_summary`.\n    hotel_name (Optional[str]): Nome struttura opzionale per l'intestazione documento.\n    output_path (Optional[str]): Percorso di salvataggio opzionale lato Server.\n    return_base64 (bool): Se `True`, restituisce il contenuto binario codificato Base64 nella risposta."
+      },
+      "NightAuditSummaryJobRequest": {
+        "properties": {
+          "date_range_preset": {
+            "type": "string",
+            "title": "Date Range Preset",
+            "default": "yesterday"
+          },
+          "last_n_days": {
+            "type": "integer",
+            "title": "Last N Days",
+            "default": 7
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "departments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departments"
+          },
+          "sync_from_pms": {
+            "type": "boolean",
+            "title": "Sync From Pms",
+            "default": true
+          },
+          "include_other_departments": {
+            "type": "boolean",
+            "title": "Include Other Departments",
+            "default": false
+          },
+          "delivery_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Channel"
+          },
+          "recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipients"
+          },
+          "whatsapp_recipients": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp Recipients"
+          },
+          "only_if_changed": {
+            "type": "boolean",
+            "title": "Only If Changed",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "trigger_source": {
+            "type": "string",
+            "title": "Trigger Source",
+            "default": "cli"
+          }
+        },
+        "type": "object",
+        "title": "NightAuditSummaryJobRequest",
+        "description": "Schema Pydantic `NightAuditSummaryJobRequest` per il job schedulato Riepilogo Addebiti Bar & Ristorante.\n\nAttributes:\n    date_range_preset (str): Preset intervallo relativo (`yesterday`, `today`, `last_7_days`, `previous_week`, `current_month`, `previous_month`, `last_n_days`).\n    last_n_days (int): Numero giorni per `date_range_preset == 'last_n_days'`.\n    start_date (Optional[date]): Data iniziale esplicita opzionale.\n    end_date (Optional[date]): Data finale esplicita opzionale.\n    departments (Optional[list[str]]): Filtro reparti opzionale (vuoto = tutti e 4).\n    sync_from_pms (bool): Se `True`, sincronizza prima dal PMS eventuali giorni mancanti/aperti preservando le spunte.\n    include_other_departments (bool): Se `True`, include altri reparti extra.\n    delivery_channel (Optional[str]): Canale di recapito (`email`, `whatsapp`, `both`).\n    recipients (Optional[str]): Override destinatari Email.\n    whatsapp_recipients (Optional[str]): Override numeri WhatsApp.\n    only_if_changed (bool): Se `True`, salta l'invio se invariato rispetto all'ultimo invio.\n    dry_run (bool): Se `True`, simula senza inviare comunicazioni.\n    trigger_source (str): Origine del trigger."
       },
       "NightAuditSyncRequestSchema": {
         "properties": {
@@ -17206,6 +17838,21 @@
             "title": "Bill Document Id",
             "default": ""
           },
+          "bill_document_number": {
+            "type": "string",
+            "title": "Bill Document Number",
+            "default": ""
+          },
+          "bill_document_fiscal_type": {
+            "type": "string",
+            "title": "Bill Document Fiscal Type",
+            "default": ""
+          },
+          "bill_document_label": {
+            "type": "string",
+            "title": "Bill Document Label",
+            "default": ""
+          },
           "bill_owner_name": {
             "type": "string",
             "title": "Bill Owner Name",
@@ -17333,7 +17980,72 @@
           "production_id"
         ],
         "title": "RawPmsDailyChargeSchema",
-        "description": "Schema Pydantic di una riga addebito giornaliero letta in sola lettura dal PMS (`RawPmsDailyChargeSchema`).\n\nAttributes:\n    production_id (str): ID `Production` sul PMS.\n    bill_id (str): ID conto (`Bill`).\n    bill_category (str): Categoria conto (`MAIN`, `EXTRA`, `WALKIN`, ecc.).\n    bill_description (str): Descrizione/numero conto.\n    is_bill_open (bool): `True` se il conto è aperto (`open=True` senza `documentId`).\n    bill_document_id (str): Eventuale ID documento fiscale di chiusura conto.\n    bill_owner_name (str): Intestatario del conto.\n    reservation_id (str): ID prenotazione TeamSystem.\n    reservation_code (str): Codice prenotazione leggibile.\n    reserved_resource_id (str): ID alloggio (`ReservedResource`).\n    room_number (str): Numero camera o `'Passante'`.\n    guest_name (str): Nome ospite principale o intestatario.\n    stay_phase (str): Fase soggiorno (`CHECKIN`, `CHECKOUT`, `RESERVATION`, `WALKIN`).\n    charge_date (str): Data di competenza dell'addebito (`YYYY-MM-DD`).\n    hotel_date (str): Data alberghiera di inserimento (`YYYY-MM-DD`).\n    description (str): Descrizione della riga addebito.\n    quantity (int): Quantità intera.\n    unit_amount_cents (int): Importo unitario in centesimi interi.\n    total_cents (int): Importo totale in centesimi interi.\n    currency (str): Valuta ISO (`EUR`).\n    manual (bool): Flag riga manuale/POS.\n    charge_category_id (str): ID reparto (`ChargeCategory`) assegnato sul PMS.\n    charge_category_name (str): Nome reparto assegnato sul PMS.\n    stay_included (bool): Flag soggiorno.\n    city_tax (bool): Flag tassa di soggiorno.\n    vat_id (str): ID aliquota IVA.\n    vat_code (str): Codice IVA.\n    vat_rate (Optional[float]): Aliquota percentuale IVA.\n    point_of_sale_bill_id (str): Eventuale ID conto POS esterno."
+        "description": "Schema Pydantic di una riga addebito giornaliero letta in sola lettura dal PMS (`RawPmsDailyChargeSchema`).\n\nAttributes:\n    production_id (str): ID `Production` sul PMS.\n    bill_id (str): ID conto (`Bill`).\n    bill_category (str): Categoria conto (`MAIN`, `EXTRA`, `WALKIN`, ecc.).\n    bill_description (str): Descrizione/numero conto.\n    is_bill_open (bool): `True` se il conto è aperto (`open=True` senza `documentId`).\n    bill_document_id (str): Eventuale ID documento fiscale di chiusura conto.\n    bill_document_number (str): Numero esteso TeamSystem del documento di chiusura (es. `'S 5159 2026'`).\n    bill_document_fiscal_type (str): Tipo fiscale TeamSystem (`RECEIPT`, `INVOICE`, `CREDIT_NOTE`, `NON_FISCAL`).\n    bill_document_label (str): Sigla fiscale italiana formattata (es. `'SC5159/2026'`, `'FT2005/2026'`).\n    bill_owner_name (str): Intestatario del conto.\n    reservation_id (str): ID prenotazione TeamSystem.\n    reservation_code (str): Codice prenotazione leggibile.\n    reserved_resource_id (str): ID alloggio (`ReservedResource`).\n    room_number (str): Numero camera o `'Passante'`.\n    guest_name (str): Nome ospite principale o intestatario.\n    stay_phase (str): Fase soggiorno (`CHECKIN`, `CHECKOUT`, `RESERVATION`, `WALKIN`).\n    charge_date (str): Data di competenza dell'addebito (`YYYY-MM-DD`).\n    hotel_date (str): Data alberghiera di inserimento (`YYYY-MM-DD`).\n    description (str): Descrizione della riga addebito.\n    quantity (int): Quantità intera.\n    unit_amount_cents (int): Importo unitario in centesimi interi.\n    total_cents (int): Importo totale in centesimi interi.\n    currency (str): Valuta ISO (`EUR`).\n    manual (bool): Flag riga manuale/POS.\n    charge_category_id (str): ID reparto (`ChargeCategory`) assegnato sul PMS.\n    charge_category_name (str): Nome reparto assegnato sul PMS.\n    stay_included (bool): Flag soggiorno.\n    city_tax (bool): Flag tassa di soggiorno.\n    vat_id (str): ID aliquota IVA.\n    vat_code (str): Codice IVA.\n    vat_rate (Optional[float]): Aliquota percentuale IVA.\n    point_of_sale_bill_id (str): Eventuale ID conto POS esterno."
+      },
+      "RawPmsDailyChargesRangeSnapshotSchema": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "hotel_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotel Date"
+          },
+          "charges_by_date": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/RawPmsDailyChargeSchema"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Charges By Date"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "graphql_direct"
+          },
+          "reservations_scanned": {
+            "type": "integer",
+            "title": "Reservations Scanned",
+            "default": 0
+          },
+          "bills_scanned": {
+            "type": "integer",
+            "title": "Bills Scanned",
+            "default": 0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "RawPmsDailyChargesRangeSnapshotSchema",
+        "description": "Schema Pydantic per la risposta `GET /api/v1/pms/daily-charges/range` (`RawPmsDailyChargesRangeSnapshotSchema`).\n\nAttributes:\n    start_date (date): Data iniziale inclusa dell'intervallo estratto.\n    end_date (date): Data finale inclusa dell'intervallo estratto.\n    hotel_date (Optional[date]): Data alberghiera PMS rilevata da `CashDesks`.\n    charges_by_date (dict[str, list[RawPmsDailyChargeSchema]]): Mappa `YYYY-MM-DD -> elenco addebiti`.\n    source (str): Canale di estrazione Layer 1.\n    reservations_scanned (int): Prenotazioni ispezionate nell'intervallo.\n    bills_scanned (int): Conti ispezionati nell'intervallo.\n    warnings (list[str]): Eventuali avvisi diagnostici non bloccanti."
       },
       "RawPmsDailyChargesSnapshotSchema": {
         "properties": {
@@ -18066,6 +18778,17 @@
             ],
             "title": "Days Of Week"
           },
+          "day_of_month": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Of Month"
+          },
           "options": {
             "additionalProperties": true,
             "type": "object",
@@ -18074,7 +18797,7 @@
         },
         "type": "object",
         "title": "ScheduledTaskUpdateSchema",
-        "description": "Schema Pydantic `ScheduledTaskUpdateSchema` per aggiornare orari, frequenza o opzioni di un task schedulato (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    enabled (Optional[bool]): Flag di abilitazione esecuzione automatica.\n    time_of_day (Optional[str]): Orario di avvio nel formato `'HH:MM'`.\n    interval_minutes (Optional[int]): Intervallo in minuti per task periodici.\n    trigger_kind (Optional[str]): Tipo pianificazione (`'daily'`, `'weekly'`, `'interval'`).\n    days_of_week (Optional[list[str]]): Giorni della settimana attivi.\n    options (dict[str, Any]): Dizionario opzioni specifiche del job."
+        "description": "Schema Pydantic `ScheduledTaskUpdateSchema` per aggiornare orari, frequenza o opzioni di un task schedulato (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    enabled (Optional[bool]): Flag di abilitazione esecuzione automatica.\n    time_of_day (Optional[str]): Orario di avvio nel formato `'HH:MM'`.\n    interval_minutes (Optional[int]): Intervallo in minuti per task periodici.\n    trigger_kind (Optional[str]): Tipo pianificazione (`'daily'`, `'weekly'`, `'monthly'`, `'interval'`).\n    days_of_week (Optional[list[str]]): Giorni della settimana attivi.\n    day_of_month (Optional[int]): Giorno del mese (`1..31`) per pianificazione mensile.\n    options (dict[str, Any]): Dizionario opzioni specifiche del job."
       },
       "SchedulerSystemDefaultsSchema": {
         "properties": {

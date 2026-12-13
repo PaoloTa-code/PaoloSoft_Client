@@ -738,6 +738,9 @@ class RawPmsDailyCharge:
         bill_description (str): Etichetta o numero descrittivo del conto.
         is_bill_open (bool): `True` se il conto è ancora aperto (`open=True` e `documentId` vuoto).
         bill_document_id (str): Eventuale ID documento fiscale/chiusura associato al conto.
+        bill_document_number (str): Numero/sigla grezza del documento fiscale PMS (es. `'S 5159 2026'`, `'F 2005 2026'`).
+        bill_document_fiscal_type (str): Tipo fiscale esposto dal PMS (`'RECEIPT'`, `'INVOICE'`, `'CREDIT_NOTE'`, `'NON_FISCAL'`).
+        bill_document_label (str): Sigla compatta formattata in italiano (es. `'SC5159/2026'`, `'FT2005/2026'`).
         bill_owner_name (str): Nominativo dell'intestatario del conto.
         reservation_id (str): ID interno della prenotazione padre (`Reservation.id`), se presente.
         reservation_code (str): Codice prenotazione leggibile dagli operatori.
@@ -769,6 +772,9 @@ class RawPmsDailyCharge:
     bill_description: str = ""
     is_bill_open: bool = True
     bill_document_id: str = ""
+    bill_document_number: str = ""
+    bill_document_fiscal_type: str = ""
+    bill_document_label: str = ""
     bill_owner_name: str = ""
     reservation_id: str = ""
     reservation_code: str = ""
@@ -811,6 +817,31 @@ class RawPmsDailyChargesSnapshot:
     target_date: date
     hotel_date: Optional[date] = None
     charges: tuple[RawPmsDailyCharge, ...] = ()
+    source: str = "graphql_direct"
+    reservations_scanned: int = 0
+    bills_scanned: int = 0
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RawPmsDailyChargesRangeSnapshot:
+    """Istantanea read-only degli addebiti non-soggiorno estratti dal PMS per un intervallo di date (`RawPmsDailyChargesRangeSnapshot`).
+
+    Attributes:
+        start_date (date): Data iniziale inclusa dell'intervallo estratto.
+        end_date (date): Data finale inclusa dell'intervallo estratto.
+        hotel_date (Optional[date]): Data alberghiera corrente rilevata da `CashDesks`, se disponibile.
+        charges_by_date (dict[str, tuple[RawPmsDailyCharge, ...]]): Mappa `YYYY-MM-DD -> tuple[RawPmsDailyCharge, ...]`.
+        source (str): Canale di estrazione (`'graphql_direct'`, `'playwright_graphql'`, `'http'`).
+        reservations_scanned (int): Numero totale di prenotazioni ispezionate nell'intervallo.
+        bills_scanned (int): Numero totale di conti ispezionati nell'intervallo.
+        warnings (tuple[str, ...]): Eventuali avvisi non bloccanti emessi durante la lettura.
+    """
+
+    start_date: date
+    end_date: date
+    hotel_date: Optional[date] = None
+    charges_by_date: dict[str, tuple[RawPmsDailyCharge, ...]] = field(default_factory=dict)
     source: str = "graphql_direct"
     reservations_scanned: int = 0
     bills_scanned: int = 0

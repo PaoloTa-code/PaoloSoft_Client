@@ -26,6 +26,7 @@ from services.contracts.pms import (
     RawCruscottoResource,
     RawHousekeepingSnapshot,
     RawPmsDailyCharge,
+    RawPmsDailyChargesRangeSnapshot,
     RawPmsDailyChargesSnapshot,
     RawScrapedAvailabilityResult,
     RawScrapedRoomOffer,
@@ -819,6 +820,51 @@ class PmsServiceClient(BaseServiceClient):
             error_message=res.get("error_message"),
         )
 
+    @staticmethod
+    def _parse_raw_daily_charge(c: dict[str, Any]) -> RawPmsDailyCharge:
+        """Converte un dizionario addebito PMS in `RawPmsDailyCharge` (`_parse_raw_daily_charge`).
+
+        Args:
+            c (dict[str, Any]): Payload JSON della riga addebito restituito da `pms-service`.
+
+        Returns:
+            RawPmsDailyCharge: Istanza immutabile pronta per dominio e UI.
+        """
+        return RawPmsDailyCharge(
+            production_id=str(c.get("production_id") or ""),
+            bill_id=str(c.get("bill_id") or ""),
+            bill_category=str(c.get("bill_category") or ""),
+            bill_description=str(c.get("bill_description") or ""),
+            is_bill_open=bool(c.get("is_bill_open", True)),
+            bill_document_id=str(c.get("bill_document_id") or ""),
+            bill_document_number=str(c.get("bill_document_number") or ""),
+            bill_document_fiscal_type=str(c.get("bill_document_fiscal_type") or ""),
+            bill_document_label=str(c.get("bill_document_label") or ""),
+            bill_owner_name=str(c.get("bill_owner_name") or ""),
+            reservation_id=str(c.get("reservation_id") or ""),
+            reservation_code=str(c.get("reservation_code") or ""),
+            reserved_resource_id=str(c.get("reserved_resource_id") or ""),
+            room_number=str(c.get("room_number") or ""),
+            guest_name=str(c.get("guest_name") or ""),
+            stay_phase=str(c.get("stay_phase") or ""),
+            charge_date=str(c.get("charge_date") or ""),
+            hotel_date=str(c.get("hotel_date") or ""),
+            description=str(c.get("description") or ""),
+            quantity=int(c.get("quantity") or 1),
+            unit_amount_cents=int(c.get("unit_amount_cents") or 0),
+            total_cents=int(c.get("total_cents") or 0),
+            currency=str(c.get("currency") or "EUR"),
+            manual=bool(c.get("manual", True)),
+            charge_category_id=str(c.get("charge_category_id") or ""),
+            charge_category_name=str(c.get("charge_category_name") or ""),
+            stay_included=bool(c.get("stay_included", False)),
+            city_tax=bool(c.get("city_tax", False)),
+            vat_id=str(c.get("vat_id") or ""),
+            vat_code=str(c.get("vat_code") or ""),
+            vat_rate=c.get("vat_rate"),
+            point_of_sale_bill_id=str(c.get("point_of_sale_bill_id") or ""),
+        )
+
     def fetch_daily_charges(
         self,
         target_date: Optional[date] = None,
@@ -852,44 +898,65 @@ class PmsServiceClient(BaseServiceClient):
             progress_cb=progress_cb,
             default_total=5,
         )
-        charges = tuple(
-            RawPmsDailyCharge(
-                production_id=str(c.get("production_id") or ""),
-                bill_id=str(c.get("bill_id") or ""),
-                bill_category=str(c.get("bill_category") or ""),
-                bill_description=str(c.get("bill_description") or ""),
-                is_bill_open=bool(c.get("is_bill_open", True)),
-                bill_document_id=str(c.get("bill_document_id") or ""),
-                bill_owner_name=str(c.get("bill_owner_name") or ""),
-                reservation_id=str(c.get("reservation_id") or ""),
-                reservation_code=str(c.get("reservation_code") or ""),
-                reserved_resource_id=str(c.get("reserved_resource_id") or ""),
-                room_number=str(c.get("room_number") or ""),
-                guest_name=str(c.get("guest_name") or ""),
-                stay_phase=str(c.get("stay_phase") or ""),
-                charge_date=str(c.get("charge_date") or ""),
-                hotel_date=str(c.get("hotel_date") or ""),
-                description=str(c.get("description") or ""),
-                quantity=int(c.get("quantity") or 1),
-                unit_amount_cents=int(c.get("unit_amount_cents") or 0),
-                total_cents=int(c.get("total_cents") or 0),
-                currency=str(c.get("currency") or "EUR"),
-                manual=bool(c.get("manual", True)),
-                charge_category_id=str(c.get("charge_category_id") or ""),
-                charge_category_name=str(c.get("charge_category_name") or ""),
-                stay_included=bool(c.get("stay_included", False)),
-                city_tax=bool(c.get("city_tax", False)),
-                vat_id=str(c.get("vat_id") or ""),
-                vat_code=str(c.get("vat_code") or ""),
-                vat_rate=c.get("vat_rate"),
-                point_of_sale_bill_id=str(c.get("point_of_sale_bill_id") or ""),
-            )
-            for c in (res.get("charges") or [])
-        )
+        charges = tuple(self._parse_raw_daily_charge(c) for c in (res.get("charges") or []))
         return RawPmsDailyChargesSnapshot(
             target_date=_parse_iso_date(res.get("target_date")) or target_date or date.today(),
             hotel_date=_parse_iso_date(res.get("hotel_date")),
             charges=charges,
+            source=str(res.get("source") or "http"),
+            reservations_scanned=int(res.get("reservations_scanned") or 0),
+            bills_scanned=int(res.get("bills_scanned") or 0),
+            warnings=tuple(str(w) for w in (res.get("warnings") or []) if w),
+        )
+
+    def fetch_daily_charges_range(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[PmsProgressCallback] = None,
+    ) -> RawPmsDailyChargesRangeSnapshot:
+        """Recupera in sola lettura gli addebiti non-soggiorno di un intervallo di date da `pms-service` (`fetch_daily_charges_range`).
+
+        Args:
+            start_date (date): Data iniziale inclusa.
+            end_date (date): Data finale inclusa.
+            headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione.
+            unattended (bool): Flag esecuzione non presidiata.
+            progress_cb (Optional[PmsProgressCallback]): Callback avanzamento opzionale.
+
+        Returns:
+            RawPmsDailyChargesRangeSnapshot: Istantanea multi-giorno indicizzata per data ISO.
+        """
+        eff_start = min(start_date, end_date)
+        eff_end = max(start_date, end_date)
+        params: dict[str, Any] = {
+            "start_date": eff_start.isoformat(),
+            "end_date": eff_end.isoformat(),
+        }
+        if headless is not None:
+            params["headless"] = headless
+        if unattended:
+            params["unattended"] = True
+        res = self._request_with_progress(
+            "GET",
+            "/api/v1/pms/daily-charges/range",
+            params=params,
+            progress_cb=progress_cb,
+            default_total=5,
+        )
+        raw_map = res.get("charges_by_date") or {}
+        parsed_map: dict[str, tuple[RawPmsDailyCharge, ...]] = {
+            str(iso_d): tuple(self._parse_raw_daily_charge(c) for c in (rows or []))
+            for iso_d, rows in raw_map.items()
+        }
+        return RawPmsDailyChargesRangeSnapshot(
+            start_date=_parse_iso_date(res.get("start_date")) or eff_start,
+            end_date=_parse_iso_date(res.get("end_date")) or eff_end,
+            hotel_date=_parse_iso_date(res.get("hotel_date")),
+            charges_by_date=parsed_map,
             source=str(res.get("source") or "http"),
             reservations_scanned=int(res.get("reservations_scanned") or 0),
             bills_scanned=int(res.get("bills_scanned") or 0),

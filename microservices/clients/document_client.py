@@ -503,6 +503,7 @@ class DocumentServiceClient(BaseServiceClient):
         session_data: dict[str, Any],
         *,
         include_other_departments: bool = False,
+        selected_departments: Optional[list[str]] = None,
         hotel_name: Optional[str] = None,
         output_path: Optional[str] = None,
     ) -> tuple[bool, str, Optional[bytes]]:
@@ -511,6 +512,7 @@ class DocumentServiceClient(BaseServiceClient):
         Args:
             session_data (dict[str, Any]): Payload sessione Night Audit.
             include_other_departments (bool): Se `True`, include anche altri reparti extra non sospetti.
+            selected_departments (Optional[list[str]]): Override opzionale dei reparti selezionati.
             hotel_name (Optional[str]): Nome struttura opzionale.
             output_path (Optional[str]): Percorso di salvataggio locale desiderato.
 
@@ -530,6 +532,7 @@ class DocumentServiceClient(BaseServiceClient):
                 json={
                     "session": session_data,
                     "include_other_departments": include_other_departments,
+                    "selected_departments": list(selected_departments) if selected_departments else None,
                     "hotel_name": hotel_name,
                     "output_path": None,
                     "return_base64": True,
@@ -545,6 +548,7 @@ class DocumentServiceClient(BaseServiceClient):
         session_data: dict[str, Any],
         *,
         include_other_departments: bool = False,
+        selected_departments: Optional[list[str]] = None,
         hotel_name: Optional[str] = None,
         output_path: Optional[str] = None,
     ) -> tuple[bool, str, Optional[bytes]]:
@@ -553,6 +557,7 @@ class DocumentServiceClient(BaseServiceClient):
         Args:
             session_data (dict[str, Any]): Payload sessione Night Audit.
             include_other_departments (bool): Se `True`, include anche altri reparti extra non sospetti.
+            selected_departments (Optional[list[str]]): Override opzionale dei reparti selezionati.
             hotel_name (Optional[str]): Nome struttura opzionale.
             output_path (Optional[str]): Percorso `.xlsx` di destinazione locale.
 
@@ -572,6 +577,87 @@ class DocumentServiceClient(BaseServiceClient):
                 json={
                     "session": session_data,
                     "include_other_departments": include_other_departments,
+                    "selected_departments": list(selected_departments) if selected_departments else None,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_night_audit_summary_pdf(
+        self,
+        summary_data: dict[str, Any],
+        *,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il PDF A4 integrale del Riepilogo Periodo Night Audit (`generate_night_audit_summary_pdf`).
+
+        Args:
+            summary_data (dict[str, Any]): Payload riepilogo periodo da `GET /api/v1/night-audit/summary`.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso locale desiderato.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_pdf)`.
+        """
+        s_iso = str(summary_data.get("start_date") or "").replace("-", "")[:8] or "inizio"
+        e_iso = str(summary_data.get("end_date") or s_iso).replace("-", "")[:8]
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Riepilogo_Addebiti_{s_iso}_{e_iso}.pdf")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/night-audit/summary/pdf",
+                json={
+                    "summary": summary_data,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_night_audit_summary_excel(
+        self,
+        summary_data: dict[str, Any],
+        *,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server l'Excel `.xlsx` multi-foglio integrale del Riepilogo Periodo (`generate_night_audit_summary_excel`).
+
+        Args:
+            summary_data (dict[str, Any]): Payload riepilogo periodo da `GET /api/v1/night-audit/summary`.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso `.xlsx` locale desiderato.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_xlsx)`.
+        """
+        s_iso = str(summary_data.get("start_date") or "").replace("-", "")[:8] or "inizio"
+        e_iso = str(summary_data.get("end_date") or s_iso).replace("-", "")[:8]
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Riepilogo_Addebiti_{s_iso}_{e_iso}.xlsx")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/night-audit/summary/excel",
+                json={
+                    "summary": summary_data,
                     "hotel_name": hotel_name,
                     "output_path": None,
                     "return_base64": True,

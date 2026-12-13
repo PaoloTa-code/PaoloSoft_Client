@@ -37,6 +37,9 @@ from features.night_audit.domain import (
 from features.night_audit.message_formatter import (
     DEFAULT_NIGHT_AUDIT_EMAIL_SUBJECT,
     DEFAULT_NIGHT_AUDIT_EMAIL_TEMPLATE,
+    DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_SUBJECT,
+    DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_TEMPLATE,
+    DEFAULT_NIGHT_AUDIT_SUMMARY_WHATSAPP_TEMPLATE,
     DEFAULT_NIGHT_AUDIT_WHATSAPP_TEMPLATE,
 )
 
@@ -318,37 +321,59 @@ class NightAuditSettingsPanel:
         layout.addWidget(grp_kw)
 
         # ------------------------------------------------------------------
-        # 3. Invio Riepilogo / Consegne (Email & WhatsApp manuale)
+        # 3. Invio Riepilogo / Consegne (Manuale & Scheduler)
         # ------------------------------------------------------------------
-        grp_msg = QGroupBox(self.tr("3. Destinatari e Modelli Riepilogo Manuale (Email / WhatsApp)"))
+        grp_msg = QGroupBox(self.tr("3. Destinatari, Canale Predefinito e Modelli Riepilogo (Email / WhatsApp)"))
         msg_form = QFormLayout(grp_msg)
         msg_form.setSpacing(8)
+
+        self.na_default_channel_combo = QComboBox()
+        self.na_default_channel_combo.addItem(self.tr("Solo Email"), "email")
+        self.na_default_channel_combo.addItem(self.tr("Solo WhatsApp"), "whatsapp")
+        self.na_default_channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
+        msg_form.addRow(self.tr("Canale Predefinito Scheduler:"), self.na_default_channel_combo)
 
         self.na_email_recipients_edit = QLineEdit()
         self.na_email_recipients_edit.setPlaceholderText("direzione@hotel.it, reception@hotel.it")
         msg_form.addRow(self.tr("Destinatari Email:"), self.na_email_recipients_edit)
 
-        self.na_email_subject_edit = QLineEdit()
-        msg_form.addRow(self.tr("Oggetto Email:"), self.na_email_subject_edit)
-
-        self.na_email_template_edit = QTextEdit()
-        self.na_email_template_edit.setAcceptRichText(False)
-        self.na_email_template_edit.setMaximumHeight(110)
-        msg_form.addRow(self.tr("Modello Email:"), self.na_email_template_edit)
-
         self.na_wa_recipients_edit = QLineEdit()
         self.na_wa_recipients_edit.setPlaceholderText("+393331234567, +393339876543")
         msg_form.addRow(self.tr("Destinatari WhatsApp:"), self.na_wa_recipients_edit)
 
+        self.na_email_subject_edit = QLineEdit()
+        msg_form.addRow(self.tr("Oggetto Email (Giornaliero):"), self.na_email_subject_edit)
+
+        self.na_email_template_edit = QTextEdit()
+        self.na_email_template_edit.setAcceptRichText(False)
+        self.na_email_template_edit.setMaximumHeight(100)
+        msg_form.addRow(self.tr("Modello Email (Giornaliero):"), self.na_email_template_edit)
+
         self.na_wa_template_edit = QTextEdit()
         self.na_wa_template_edit.setAcceptRichText(False)
-        self.na_wa_template_edit.setMaximumHeight(90)
-        msg_form.addRow(self.tr("Modello WhatsApp:"), self.na_wa_template_edit)
+        self.na_wa_template_edit.setMaximumHeight(85)
+        msg_form.addRow(self.tr("Modello WhatsApp (Giornaliero):"), self.na_wa_template_edit)
+
+        self.na_summary_email_subject_edit = QLineEdit()
+        msg_form.addRow(self.tr("Oggetto Email (Riepilogo Periodo):"), self.na_summary_email_subject_edit)
+
+        self.na_summary_email_template_edit = QTextEdit()
+        self.na_summary_email_template_edit.setAcceptRichText(False)
+        self.na_summary_email_template_edit.setMaximumHeight(110)
+        msg_form.addRow(self.tr("Modello Email (Riepilogo Periodo):"), self.na_summary_email_template_edit)
+
+        self.na_summary_wa_template_edit = QTextEdit()
+        self.na_summary_wa_template_edit.setAcceptRichText(False)
+        self.na_summary_wa_template_edit.setMaximumHeight(90)
+        msg_form.addRow(self.tr("Modello WhatsApp (Riepilogo Periodo):"), self.na_summary_wa_template_edit)
 
         ph_lbl = QLabel(
             self.tr(
-                "Segnaposto disponibili: {data}, {totale_post_it}, {totale_pms}, {delta}, {spuntati}, "
-                "{subtotali_reparti}, {blocco_anomalie}, {anomalie_reparto}, {non_spuntati}, {biglietti_mancanti}, {note_turno}, {nome_hotel}"
+                "Segnaposto Giornaliero: {data}, {reparti_inclusi}, {totale_post_it}, {totale_pms}, {delta}, {spuntati}, "
+                "{subtotali_reparti}, {blocco_anomalie}, {note_turno}, {nome_hotel}\n"
+                "Segnaposto Riepilogo Periodo: {periodo}, {dal}, {al}, {reparti_inclusi}, {giornate_chiuse}, "
+                "{giornate_nel_periodo}, {giornate_mancanti}, {totale_post_it}, {totale_pms}, {delta}, "
+                "{subtotali_reparti}, {riepilogo_giorni}, {blocco_anomalie}, {nome_hotel}"
             )
         )
         ph_lbl.setWordWrap(True)
@@ -470,11 +495,21 @@ class NightAuditSettingsPanel:
             "department_category_names": names_map,
             "department_keywords": kw_map,
             "excluded_keywords": _split_csv(self.excluded_kw_edit.text()),
+            "default_delivery_channel": str(self.na_default_channel_combo.currentData() or "email"),
             "email_recipients": self.na_email_recipients_edit.text().strip(),
             "email_subject": self.na_email_subject_edit.text().strip() or DEFAULT_NIGHT_AUDIT_EMAIL_SUBJECT,
             "email_template": self.na_email_template_edit.toPlainText().strip() or DEFAULT_NIGHT_AUDIT_EMAIL_TEMPLATE,
             "whatsapp_recipients": self.na_wa_recipients_edit.text().strip(),
             "whatsapp_template": self.na_wa_template_edit.toPlainText().strip() or DEFAULT_NIGHT_AUDIT_WHATSAPP_TEMPLATE,
+            "summary_email_subject": (
+                self.na_summary_email_subject_edit.text().strip() or DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_SUBJECT
+            ),
+            "summary_email_template": (
+                self.na_summary_email_template_edit.toPlainText().strip() or DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_TEMPLATE
+            ),
+            "summary_whatsapp_template": (
+                self.na_summary_wa_template_edit.toPlainText().strip() or DEFAULT_NIGHT_AUDIT_SUMMARY_WHATSAPP_TEMPLATE
+            ),
         }
 
     def load_night_audit_settings(self) -> None:
@@ -520,11 +555,23 @@ class NightAuditSettingsPanel:
             excl = _DEFAULT_EXCLUDED_UI
         self.excluded_kw_edit.setText(", ".join(excl or []))
 
+        ch_val = str(cfg.get("default_delivery_channel") or "email").strip().lower()
+        ch_idx = self.na_default_channel_combo.findData(ch_val)
+        self.na_default_channel_combo.setCurrentIndex(max(0, ch_idx))
         self.na_email_recipients_edit.setText(str(cfg.get("email_recipients") or ""))
         self.na_email_subject_edit.setText(str(cfg.get("email_subject") or DEFAULT_NIGHT_AUDIT_EMAIL_SUBJECT))
         self.na_email_template_edit.setPlainText(str(cfg.get("email_template") or DEFAULT_NIGHT_AUDIT_EMAIL_TEMPLATE))
         self.na_wa_recipients_edit.setText(str(cfg.get("whatsapp_recipients") or ""))
         self.na_wa_template_edit.setPlainText(str(cfg.get("whatsapp_template") or DEFAULT_NIGHT_AUDIT_WHATSAPP_TEMPLATE))
+        self.na_summary_email_subject_edit.setText(
+            str(cfg.get("summary_email_subject") or DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_SUBJECT)
+        )
+        self.na_summary_email_template_edit.setPlainText(
+            str(cfg.get("summary_email_template") or DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_TEMPLATE)
+        )
+        self.na_summary_wa_template_edit.setPlainText(
+            str(cfg.get("summary_whatsapp_template") or DEFAULT_NIGHT_AUDIT_SUMMARY_WHATSAPP_TEMPLATE)
+        )
 
     def save_night_audit_settings(self, *, silent: bool = False) -> None:
         """Persiste la configurazione Night Audit sul Server (`save_night_audit_settings`).

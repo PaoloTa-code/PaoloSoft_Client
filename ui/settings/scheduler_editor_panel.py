@@ -224,6 +224,7 @@ def _build_schedule_form(
     owner.trigger_kind_combo.addItem(owner.tr("Ogni giorno (orario fisso)"), "daily")
     owner.trigger_kind_combo.addItem(owner.tr("Ripetizione ogni N minuti"), "interval")
     owner.trigger_kind_combo.addItem(owner.tr("Settimanale (giorno e ora)"), "weekly")
+    owner.trigger_kind_combo.addItem(owner.tr("Mensile (giorno del mese e ora)"), "monthly")
     owner.trigger_kind_combo.currentIndexChanged.connect(owner._on_trigger_kind_changed)
     trig_row.addWidget(owner.trigger_kind_combo)
 
@@ -232,6 +233,13 @@ def _build_schedule_form(
         owner.weekday_combo.addItem(it_day, eng_day)
     owner.weekday_combo.currentIndexChanged.connect(owner._update_cli_preview)
     trig_row.addWidget(owner.weekday_combo)
+
+    owner.day_of_month_spin = QSpinBox()
+    owner.day_of_month_spin.setRange(1, 31)
+    owner.day_of_month_spin.setValue(1)
+    owner.day_of_month_spin.setPrefix(owner.tr("Giorno "))
+    owner.day_of_month_spin.valueChanged.connect(owner._update_cli_preview)
+    trig_row.addWidget(owner.day_of_month_spin)
 
     owner.time_edit = QTimeEdit()
     owner.time_edit.setDisplayFormat("HH:mm")
@@ -370,6 +378,55 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
     bf_fc_form.addRow(owner.tr("Stampa Automatica:"), owner.fc_auto_print_chk)
     bf_fc_form.addRow(owner.tr("Stampante (opzionale):"), owner.fc_printer_name_edit)
     owner.job_options_stack.addWidget(bf_fc_w)
+
+    # Page 6: night_audit.send_summary
+    na_w = QWidget()
+    na_form = QFormLayout(na_w)
+    na_form.setContentsMargins(0, 4, 0, 4)
+
+    na_range_row = QHBoxLayout()
+    owner.na_range_preset_combo = QComboBox()
+    owner.na_range_preset_combo.addItem(owner.tr("Ieri (giornata singola)"), "yesterday")
+    owner.na_range_preset_combo.addItem(owner.tr("Oggi (giornata singola)"), "today")
+    owner.na_range_preset_combo.addItem(owner.tr("Ultimi 7 giorni (fino a ieri)"), "last_7_days")
+    owner.na_range_preset_combo.addItem(owner.tr("Settimana scorsa (Lun – Dom)"), "previous_week")
+    owner.na_range_preset_combo.addItem(owner.tr("Mese corrente (dal 1° a ieri/oggi)"), "current_month")
+    owner.na_range_preset_combo.addItem(owner.tr("Mese scorso (intero mese)"), "previous_month")
+    owner.na_range_preset_combo.addItem(owner.tr("Ultimi N giorni personalizzati"), "last_n_days")
+    owner.na_range_preset_combo.currentIndexChanged.connect(owner._on_na_range_preset_changed)
+    na_range_row.addWidget(owner.na_range_preset_combo, 1)
+
+    owner.na_last_n_days_spin = QSpinBox()
+    owner.na_last_n_days_spin.setRange(1, 365)
+    owner.na_last_n_days_spin.setValue(7)
+    owner.na_last_n_days_spin.setSuffix(owner.tr(" giorni"))
+    owner.na_last_n_days_spin.valueChanged.connect(owner._update_cli_preview)
+    na_range_row.addWidget(owner.na_last_n_days_spin)
+    na_form.addRow(owner.tr("Intervallo Report:"), na_range_row)
+
+    na_depts_row = QHBoxLayout()
+    owner.na_dept_checks = {}
+    for dk, lbl in (
+        ("bar", owner.tr("Bar")),
+        ("restaurant", owner.tr("Ristorante")),
+        ("pool_bar", owner.tr("Bar Piscina")),
+        ("extra_breakfast", owner.tr("Colazioni Extra")),
+    ):
+        chk = QCheckBox(lbl)
+        chk.setChecked(True)
+        chk.stateChanged.connect(owner._update_cli_preview)
+        owner.na_dept_checks[dk] = chk
+        na_depts_row.addWidget(chk)
+    na_depts_row.addStretch(1)
+    na_form.addRow(owner.tr("Reparti inclusi:"), na_depts_row)
+
+    owner.na_sync_from_pms_chk = QCheckBox(
+        owner.tr("Sincronizza automaticamente dal PMS le giornate mancanti/aperte prima dell'invio (preserva spunte)")
+    )
+    owner.na_sync_from_pms_chk.setChecked(True)
+    owner.na_sync_from_pms_chk.stateChanged.connect(owner._update_cli_preview)
+    na_form.addRow(owner.tr("Aggiornamento PMS:"), owner.na_sync_from_pms_chk)
+    owner.job_options_stack.addWidget(na_w)
 
     ed_layout.addWidget(owner.job_options_stack)
 
