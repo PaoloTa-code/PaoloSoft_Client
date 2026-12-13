@@ -327,6 +327,11 @@ class MainWindow(QMainWindow):
         from features.night_audit.ui.night_audit_dialog import NightAuditDialog
         NightAuditDialog(parent=self).exec()
 
+    def show_credits_audit_dialog(self) -> None:
+        """Apre la finestra operativa Controllo Accrediti & Incassi (`show_credits_audit_dialog`)."""
+        from features.credits_audit.ui.credits_audit_dialog import CreditsAuditDialog
+        CreditsAuditDialog(parent=self).exec()
+
     def open_server_connection_dialog(self) -> None:
         """Apre il dialogo di configurazione Server LAN e profili `.psconnect` (`open_server_connection_dialog`)."""
         from api_sdk.client import reset_shared_api_client

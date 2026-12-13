@@ -1,0 +1,137 @@
+"""Test UI PyQt6 e confini architetturali per Controllo Accrediti & Incassi (`tests/test_credits_audit_client_ui.py`)."""
+from __future__ import annotations
+
+import ast
+from datetime import date
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication, QDialog
+
+from features.credits_audit.domain import (
+    DEFAULT_SELECTED_GROUPS,
+    GROUP_BANK_TRANSFER,
+    GROUP_CARDS_POS,
+    GROUP_CASH,
+    GROUP_OTHER,
+)
+
+
+def test_credits_audit_no_backend_imports_on_client() -> None:
+    """Verifica statica che `features/credits_audit/` non importi moduli backend vietati (`test_credits_audit_no_backend_imports_on_client`)."""
+    forbidden = ("sqlalchemy", "firebird", "playwright", "fastapi", "uvicorn", "core.db", "ui.")
+    base = Path(__file__).resolve().parents[1] / "features" / "credits_audit"
+    for py_file in base.rglob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not any(alias.name.startswith(f) for f in forbidden), f"{py_file}: {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not any(node.module.startswith(f) for f in forbidden), f"{py_file}: {node.module}"
+
+
+def test_credits_audit_dialog_defaults_postit_breakdown_and_teya_captcha(monkeypatch) -> None:
+    """Verifica default card (Bonifici/Contanti OFF), Post-it con sottoriga circuiti e apertura TeyaAuthDialog su 409 (`test_credits_audit_dialog_defaults_postit_breakdown_and_teya_captcha`)."""
+    _app = QApplication.instance() or QApplication([])
+
+    from features.credits_audit.ui import credits_audit_dialog as cad_mod
+
+    fake_session = {
+        "audit_date": "2026-12-13",
+        "pms_hotel_date": "2026-12-13",
+        "status": "OPEN",
+        "notes": "",
+        "selected_groups": list(DEFAULT_SELECTED_GROUPS),
+        "items": [
+            {
+                "id": 1,
+                "pms_credit_key": "DOCUMENT:d1:0",
+                "room_number": "101",
+                "guest_name": "Rossi",
+                "reservation_code": "24804",
+                "document_label": "SC5159/2026",
+                "is_draft": False,
+                "is_refund": False,
+                "assigned_group_key": GROUP_CARDS_POS,
+                "assigned_group_label": "Carte & POS",
+                "payment_active_name": "Mastercard",
+                "amount_cents": 12000,
+                "checked": True,
+                "teya_match_status": "NONE",
+                "teya_message": "",
+                "has_teya_alert": False,
+                "operator_note": "",
+            },
+            {
+                "id": 2,
+                "pms_credit_key": "DOCUMENT:d2:0",
+                "room_number": "102",
+                "guest_name": "Bianchi",
+                "document_label": "SC5160/2026",
+                "is_draft": False,
+                "is_refund": False,
+                "assigned_group_key": GROUP_CASH,
+                "assigned_group_label": "Contanti",
+                "payment_active_name": "Contanti",
+                "amount_cents": 5000,
+                "checked": True,
+                "teya_match_status": "NONE",
+                "teya_message": "",
+                "has_teya_alert": False,
+                "operator_note": "",
+            },
+        ],
+        "unmatched_entries": [],
+        "teya_unmatched": [
+            {
+                "transaction_id": "tr_x",
+                "channel_label": "Teya Online",
+                "card_label": "VISA *1234",
+                "amount_cents": 7500,
+                "processed_at": "2026-12-13T10:15:00Z",
+            }
+        ],
+    }
+
+    class _FakeCore:
+        def get_credits_audit_config(self):
+            return {"last_selected_groups": list(DEFAULT_SELECTED_GROUPS)}
+
+        def get_credits_audit_session(self, _d):
+            return fake_session
+
+        def update_credits_audit_session_status(self, _d, **kwargs):
+            if "selected_groups" in kwargs:
+                fake_session["selected_groups"] = list(kwargs["selected_groups"])
+            return fake_session
+
+    monkeypatch.setattr(cad_mod, "get_core_service_client", lambda: _FakeCore())
+
+    dlg = cad_mod.CreditsAuditDialog(initial_date=date(2026, 12, 13), auto_load_saved=True)
+
+    # Default: Carte & POS + Altri ON, Bonifici + Contanti OFF
+    assert dlg._group_card_buttons[GROUP_CARDS_POS].isChecked() is True
+    assert dlg._group_card_buttons[GROUP_OTHER].isChecked() is True
+    assert dlg._group_card_buttons[GROUP_BANK_TRANSFER].isChecked() is False
+    assert dlg._group_card_buttons[GROUP_CASH].isChecked() is False
+
+    # Tabella mostra solo Mastercard (Contanti esclusi)
+    assert dlg.table.rowCount() == 1
+    assert "€ 120,00" in dlg.post_it_label.text()
+    assert "Mastercard: € 120,00" in dlg.post_it_breakdown_lbl.text()
+    assert dlg.teya_unmatched_frame.isHidden() is False
+    assert "Teya Online" in dlg.teya_unmatched_lbl.text()
+
+    # Attivando Contanti -> include anche Contanti nel Post-it e tabella
+    dlg._on_group_card_clicked(GROUP_CASH, True)
+    assert dlg.table.rowCount() == 2
+    assert "€ 170,00" in dlg.post_it_label.text()
+
+    # Verifica home tile registrata
+    from ui.shell.home_registry import HomeLauncherRegistry
+
+    tile = HomeLauncherRegistry.get_tile("credits_audit.report")
+    assert tile is not None
+    assert tile.shortcut == "Ctrl+I"
+    dlg.close()

@@ -524,6 +524,7 @@ class SettingsTab(
                     ("breakfast", self.tr("🥐 Report Colazioni & Pasti")),
                     ("housekeeping", self.tr("🧹 Situazione Governante")),
                     ("night_audit", self.tr("🌙 Controllo Addebiti (Night Audit)")),
+                    ("credits_audit", self.tr("💳 Controllo Accrediti & Incassi")),
                 ],
             ),
             (

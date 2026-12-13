@@ -176,6 +176,7 @@ _REPORT_KEY_BY_JOB_KEY: dict[str, str] = {
     "breakfast.send_weekly": "breakfast.weekly",
     "housekeeping.send_daily": "housekeeping.daily",
     "night_audit.send_summary": "night_audit.summary",
+    "credits_audit.send_summary": "credits_audit.summary",
 }
 
 _REPORT_KEY_LABELS: dict[str, str] = {
@@ -184,6 +185,7 @@ _REPORT_KEY_LABELS: dict[str, str] = {
     "breakfast.weekly": "Colazioni Settimanale",
     "housekeeping.daily": "Situazione Governante",
     "night_audit.summary": "Riepilogo Addebiti Bar & Ristorante",
+    "credits_audit.summary": "Riepilogo Accrediti & Incassi",
 }
 
 _JOB_OPTIONS_PAGE_INDEX: dict[str, int] = {
@@ -194,6 +196,7 @@ _JOB_OPTIONS_PAGE_INDEX: dict[str, int] = {
     "db.backup": 4,
     "breakfast.send_forecast": 5,
     "night_audit.send_summary": 6,
+    "credits_audit.send_summary": 7,
 }
 
 
@@ -878,6 +881,31 @@ class SchedulerSettingsWidget(QWidget):
             for dk, chk in self.na_dept_checks.items():
                 chk.setChecked((not sel_depts) or (dk in sel_depts))
             self.na_sync_from_pms_chk.setChecked(bool(opts.get("sync_from_pms", True)))
+        elif job_key == "credits_audit.send_summary":
+            idx_ca = self.ca_range_preset_combo.findData(str(opts.get("date_range_preset") or "yesterday"))
+            self.ca_range_preset_combo.setCurrentIndex(max(0, idx_ca))
+            self.ca_last_n_days_spin.setValue(max(1, min(365, int(opts.get("last_n_days") or 7))))
+            self._sync_ca_range_controls()
+            raw_groups = opts.get("groups")
+            if raw_groups is None:
+                sel_groups = {"cards_pos", "other"}
+            elif isinstance(raw_groups, str):
+                sel_groups = {t.strip().lower() for t in raw_groups.replace(";", ",").split(",") if t.strip()} or {"cards_pos", "other"}
+            else:
+                sel_groups = {str(t or "").strip().lower() for t in raw_groups if str(t or "").strip()} or {"cards_pos", "other"}
+            for gk, chk in self.ca_group_checks.items():
+                chk.setChecked(gk in sel_groups)
+            self.ca_sync_from_pms_chk.setChecked(bool(opts.get("sync_from_pms", True)))
+
+    def _sync_ca_range_controls(self) -> None:
+        """Mostra lo spinbox `last_n_days` solo quando il preset Accrediti è `last_n_days` (`_sync_ca_range_controls`)."""
+        is_custom_n = str(self.ca_range_preset_combo.currentData() or "") == "last_n_days"
+        self.ca_last_n_days_spin.setVisible(is_custom_n)
+
+    def _on_ca_range_preset_changed(self) -> None:
+        """Aggiorna la visibilità dei controlli intervallo Accrediti e l'anteprima CLI (`_on_ca_range_preset_changed`)."""
+        self._sync_ca_range_controls()
+        self._update_cli_preview()
 
     def _sync_na_range_controls(self) -> None:
         """Mostra lo spinbox `last_n_days` solo quando il preset Night Audit è `last_n_days` (`_sync_na_range_controls`)."""
@@ -944,6 +972,16 @@ class SchedulerSettingsWidget(QWidget):
                     "channel": str(na.get("default_delivery_channel") or "email"),
                     "email_recipients": str(na.get("email_recipients") or ""),
                     "whatsapp_recipients": str(na.get("whatsapp_recipients") or ""),
+                }
+            except Exception:
+                return {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""}
+        if key == "credits_audit.send_summary":
+            try:
+                ca = sdk.core.get_credits_audit_config() or {}
+                return {
+                    "channel": str(ca.get("default_delivery_channel") or "email"),
+                    "email_recipients": str(ca.get("email_recipients") or ""),
+                    "whatsapp_recipients": str(ca.get("whatsapp_recipients") or ""),
                 }
             except Exception:
                 return {"channel": "email", "email_recipients": "", "whatsapp_recipients": ""}
@@ -1165,6 +1203,16 @@ class SchedulerSettingsWidget(QWidget):
                 "last_n_days": int(self.na_last_n_days_spin.value()),
                 "departments": depts_opt,
                 "sync_from_pms": self.na_sync_from_pms_chk.isChecked(),
+                "only_if_changed": self.only_if_changed_chk.isChecked(),
+            }
+        if job_key == "credits_audit.send_summary":
+            checked_groups = [gk for gk, chk in self.ca_group_checks.items() if chk.isChecked()]
+            groups_opt = checked_groups if checked_groups else ["cards_pos", "other"]
+            return {
+                "date_range_preset": str(self.ca_range_preset_combo.currentData() or "yesterday"),
+                "last_n_days": int(self.ca_last_n_days_spin.value()),
+                "groups": groups_opt,
+                "sync_from_pms": self.ca_sync_from_pms_chk.isChecked(),
                 "only_if_changed": self.only_if_changed_chk.isChecked(),
             }
         return {}
@@ -1452,6 +1500,17 @@ class SchedulerSettingsWidget(QWidget):
                 date_range_preset=str(opts.get("date_range_preset") or "yesterday"),
                 last_n_days=int(opts.get("last_n_days") or 7),
                 departments=list(opts.get("departments") or []) or None,
+                sync_from_pms=bool(opts.get("sync_from_pms", True)),
+                delivery_channel=delivery_channel,
+                recipients=recipients,
+                whatsapp_recipients=whatsapp_recipients,
+                only_if_changed=bool(opts.get("only_if_changed", False)),
+                trigger_source="ui",
+            ),
+            "credits_audit.send_summary": lambda: client.run_credits_audit_summary(
+                date_range_preset=str(opts.get("date_range_preset") or "yesterday"),
+                last_n_days=int(opts.get("last_n_days") or 7),
+                groups=list(opts.get("groups") or ["cards_pos", "other"]),
                 sync_from_pms=bool(opts.get("sync_from_pms", True)),
                 delivery_channel=delivery_channel,
                 recipients=recipients,

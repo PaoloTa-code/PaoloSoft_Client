@@ -1976,3 +1976,511 @@ class CoreApiClient(BaseServiceClient):
                 stop_evt.set()
             if poll_thread is not None:
                 poll_thread.join(timeout=1.0)
+
+    # ------------------------------------------------------------------
+    # Credits Audit / Controllo Accrediti & Incassi
+    # ------------------------------------------------------------------
+
+    def get_credits_audit_config(self) -> dict[str, Any]:
+        """Recupera la configurazione del Controllo Accrediti & Incassi (`get_credits_audit_config`).
+
+        Returns:
+            dict[str, Any]: Mappature gruppi pagamento e template Email/WhatsApp.
+        """
+        return self._http().get("/api/v1/credits-audit/config")
+
+    def save_credits_audit_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Salva la configurazione del Controllo Accrediti & Incassi (`save_credits_audit_config`).
+
+        Args:
+            payload (dict[str, Any]): Campi configurazione da salvare.
+
+        Returns:
+            dict[str, Any]: Configurazione aggiornata.
+        """
+        return self._http().put("/api/v1/credits-audit/config", json=payload)
+
+    def auto_detect_credits_audit_config(self) -> dict[str, Any]:
+        """Richiede al Server il rilevamento automatico dei `PaymentActives` dal PMS (`auto_detect_credits_audit_config`).
+
+        Returns:
+            dict[str, Any]: Configurazione aggiornata con gli ID/nomi rilevati.
+        """
+        return self._http().post("/api/v1/credits-audit/config/auto-detect")
+
+    def sync_credits_audit_session(
+        self,
+        audit_date: date | str,
+        *,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Esegue sync read-only da TeamSystem PMS per il Controllo Accrediti (`sync_credits_audit_session`).
+
+        Args:
+            audit_date (date | str): Data da sincronizzare (`YYYY-MM-DD`).
+            headless (Optional[bool]): Modalità headless per eventuale rinnovo sessione PMS.
+            unattended (bool): Flag esecuzione non presidiata.
+            progress_cb (Optional[Any]): Callback `(step, total, message)` per barra avanzamento UI.
+
+        Returns:
+            dict[str, Any]: Sessione sincronizzata completa.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        op_id: Optional[str] = None
+        stop_evt = None
+        poll_thread = None
+        if progress_cb is not None:
+            import threading
+            import uuid
+
+            op_id = f"ca-{uuid.uuid4().hex[:12]}"
+            stop_evt = threading.Event()
+            seen_idx = [0]
+
+            def _poll_ca_loop() -> None:
+                while not stop_evt.is_set():
+                    try:
+                        pr = self._http().get(
+                            f"/api/v1/pms/operations/{op_id}/progress",
+                            params={"since": seen_idx[0]},
+                            timeout=3.0,
+                        )
+                        for ev in pr.get("events") or []:
+                            try:
+                                progress_cb(
+                                    int(ev.get("step") or 0),
+                                    int(ev.get("total") or 5),
+                                    str(ev.get("message") or ""),
+                                )
+                            except Exception:
+                                pass
+                        seen_idx[0] = int(pr.get("next_index") or seen_idx[0])
+                        if pr.get("done"):
+                            break
+                    except Exception:
+                        pass
+                    stop_evt.wait(0.25)
+
+            poll_thread = threading.Thread(target=_poll_ca_loop, daemon=True)
+            poll_thread.start()
+
+        try:
+            return self._http().post(
+                f"/api/v1/credits-audit/sessions/{iso}/sync",
+                json={
+                    "headless": headless,
+                    "unattended": unattended,
+                    "operation_id": op_id,
+                },
+                timeout=120.0,
+            )
+        finally:
+            if stop_evt is not None:
+                stop_evt.set()
+            if poll_thread is not None:
+                poll_thread.join(timeout=1.0)
+
+    def verify_credits_audit_teya(
+        self,
+        audit_date: date | str,
+        *,
+        headless: bool = True,
+        unattended: bool = True,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Avvia la verifica on-demand su Teya per la giornata indicata (`verify_credits_audit_teya`).
+
+        Args:
+            audit_date (date | str): Data della sessione da confrontare.
+            headless (bool): Se `True`, non apre browser visibili lato Server.
+            unattended (bool): Se `True`, solleva `ServiceApiError(409)` su `TEYA_INTERACTIVE_LOGIN_REQUIRED`.
+            progress_cb (Optional[Any]): Callback `(step, total, message)`.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata con badge informativi Teya ed elenco separato non abbinate.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        op_id: Optional[str] = None
+        stop_evt = None
+        poll_thread = None
+        if progress_cb is not None:
+            import threading
+            import uuid
+
+            op_id = f"cat-{uuid.uuid4().hex[:12]}"
+            stop_evt = threading.Event()
+            seen_idx = [0]
+
+            def _poll_teya_loop() -> None:
+                while not stop_evt.is_set():
+                    try:
+                        pr = self._http().get(
+                            f"/api/v1/payments/operations/{op_id}/progress",
+                            params={"since": seen_idx[0]},
+                            timeout=3.0,
+                        )
+                        for ev in pr.get("events") or []:
+                            try:
+                                progress_cb(
+                                    int(ev.get("step") or 0),
+                                    int(ev.get("total") or 3),
+                                    str(ev.get("message") or ""),
+                                )
+                            except Exception:
+                                pass
+                        seen_idx[0] = int(pr.get("next_index") or seen_idx[0])
+                        if pr.get("done"):
+                            break
+                    except Exception:
+                        pass
+                    stop_evt.wait(0.25)
+
+            poll_thread = threading.Thread(target=_poll_teya_loop, daemon=True)
+            poll_thread.start()
+
+        try:
+            return self._http().post(
+                f"/api/v1/credits-audit/sessions/{iso}/verify-teya",
+                json={
+                    "headless": bool(headless),
+                    "unattended": bool(unattended),
+                    "operation_id": op_id,
+                },
+                timeout=90.0,
+            )
+        finally:
+            if stop_evt is not None:
+                stop_evt.set()
+            if poll_thread is not None:
+                poll_thread.join(timeout=1.0)
+
+    def get_credits_audit_session(self, audit_date: date | str) -> Optional[dict[str, Any]]:
+        """Carica una sessione Controllo Accrediti già salvata sul Server (`get_credits_audit_session`).
+
+        Args:
+            audit_date (date | str): Data richiesta (`YYYY-MM-DD`).
+
+        Returns:
+            Optional[dict[str, Any]]: Sessione completa oppure `None` se non ancora sincronizzata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        try:
+            return self._http().get(f"/api/v1/credits-audit/sessions/{iso}")
+        except ServiceApiError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def list_credits_audit_sessions(
+        self,
+        *,
+        start_date: Optional[date | str] = None,
+        end_date: Optional[date | str] = None,
+        status: Optional[str] = None,
+        only_with_anomalies: bool = False,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Elenca le sessioni storiche di controllo accrediti (`list_credits_audit_sessions`).
+
+        Args:
+            start_date (Optional[date | str]): Data iniziale inclusa.
+            end_date (Optional[date | str]): Data finale inclusa.
+            status (Optional[str]): Filtro stato (`OPEN` o `CLOSED`).
+            only_with_anomalies (bool): Se `True`, filtra solo giornate con anomalie.
+            limit (int): Numero massimo record.
+
+        Returns:
+            list[dict[str, Any]]: Lista riepilogativa delle sessioni storiche.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if start_date:
+            params["start_date"] = start_date.isoformat() if isinstance(start_date, date) else str(start_date)[:10]
+        if end_date:
+            params["end_date"] = end_date.isoformat() if isinstance(end_date, date) else str(end_date)[:10]
+        if status:
+            params["status"] = status
+        if only_with_anomalies:
+            params["only_with_anomalies"] = True
+        res = self._http().get("/api/v1/credits-audit/sessions", params=params)
+        return list(res.get("sessions") or [])
+
+    def update_credits_audit_item(
+        self,
+        audit_date: date | str,
+        item_id: int,
+        *,
+        checked: Optional[bool] = None,
+        operator_note: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Salva stato spunta e/o nota operatore per una singola riga accredito (`update_credits_audit_item`).
+
+        Args:
+            audit_date (date | str): Data sessione.
+            item_id (int): ID riga.
+            checked (Optional[bool]): Nuovo stato spunta.
+            operator_note (Optional[str]): Nota operatore.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        body: dict[str, Any] = {}
+        if checked is not None:
+            body["checked"] = bool(checked)
+        if operator_note is not None:
+            body["operator_note"] = str(operator_note)
+        return self._http().patch(f"/api/v1/credits-audit/sessions/{iso}/items/{int(item_id)}", json=body)
+
+    def batch_update_credits_audit_items(
+        self,
+        audit_date: date | str,
+        updates: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Aggiorna in blocco spunte/note su più righe della stessa giornata (`batch_update_credits_audit_items`).
+
+        Args:
+            audit_date (date | str): Data sessione.
+            updates (list[dict[str, Any]]): Elenco `{item_id, checked?, operator_note?}`.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        return self._http().patch(f"/api/v1/credits-audit/sessions/{iso}/items", json={"updates": updates})
+
+    def add_credits_audit_unmatched_entry(
+        self,
+        audit_date: date | str,
+        *,
+        room_number: str,
+        group_key: str,
+        payment_method_label: str = "",
+        amount_cents: int,
+        description: str = "",
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Registra manualmente uno scontrino/transazione non trovata sul PMS (`add_credits_audit_unmatched_entry`).
+
+        Args:
+            audit_date (date | str): Data sessione.
+            room_number (str): Numero camera o riferimento.
+            group_key (str): Gruppo (`cards_pos`, `bank_transfer`, `cash`, `other`).
+            payment_method_label (str): Metodo/circuito.
+            amount_cents (int): Importo in centesimi interi.
+            description (str): Descrizione breve.
+            note (str): Nota per il turno successivo.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        return self._http().post(
+            f"/api/v1/credits-audit/sessions/{iso}/unmatched",
+            json={
+                "room_number": room_number,
+                "group_key": group_key,
+                "payment_method_label": payment_method_label,
+                "amount_cents": int(amount_cents),
+                "description": description,
+                "note": note,
+            },
+        )
+
+    def delete_credits_audit_unmatched_entry(
+        self,
+        audit_date: date | str,
+        entry_id: int,
+    ) -> dict[str, Any]:
+        """Rimuove un'anomalia manuale registrata nella sessione (`delete_credits_audit_unmatched_entry`).
+
+        Args:
+            audit_date (date | str): Data sessione.
+            entry_id (int): ID anomalia.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        return self._http().delete(f"/api/v1/credits-audit/sessions/{iso}/unmatched/{int(entry_id)}")
+
+    def update_credits_audit_session_status(
+        self,
+        audit_date: date | str,
+        *,
+        status: Optional[str] = None,
+        notes: Optional[str] = None,
+        selected_groups: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        """Aggiorna stato (`OPEN`/`CLOSED`), note turno e/o multiselezione gruppi (`update_credits_audit_session_status`).
+
+        Args:
+            audit_date (date | str): Data sessione.
+            status (Optional[str]): Nuovo stato (`OPEN` o `CLOSED`).
+            notes (Optional[str]): Note di turno.
+            selected_groups (Optional[list[str]]): Gruppi selezionati.
+
+        Returns:
+            dict[str, Any]: Sessione aggiornata.
+        """
+        iso = audit_date.isoformat() if isinstance(audit_date, date) else str(audit_date).strip()[:10]
+        body: dict[str, Any] = {}
+        if status is not None:
+            body["status"] = status
+        if notes is not None:
+            body["notes"] = notes
+        if selected_groups is not None:
+            body["selected_groups"] = list(selected_groups)
+        return self._http().patch(f"/api/v1/credits-audit/sessions/{iso}/status", json=body)
+
+    def get_credits_audit_summary(
+        self,
+        start_date: date | str,
+        end_date: date | str,
+        *,
+        groups: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        """Recupera il Riepilogo Periodo aggregato filtrato per gruppi (`get_credits_audit_summary`).
+
+        Args:
+            start_date (date | str): Data iniziale inclusa.
+            end_date (date | str): Data finale inclusa.
+            groups (Optional[list[str]]): Gruppi da includere (default `cards_pos,other`).
+
+        Returns:
+            dict[str, Any]: Riepilogo periodo completo.
+        """
+        s_iso = start_date.isoformat() if isinstance(start_date, date) else str(start_date).strip()[:10]
+        e_iso = end_date.isoformat() if isinstance(end_date, date) else str(end_date).strip()[:10]
+        params: dict[str, Any] = {"start_date": s_iso, "end_date": e_iso}
+        if groups:
+            params["groups"] = ",".join(str(g).strip().lower() for g in groups if str(g).strip())
+        return self._http().get("/api/v1/credits-audit/summary", params=params)
+
+    def sync_credits_audit_summary_missing(
+        self,
+        start_date: date | str,
+        end_date: date | str,
+        *,
+        groups: Optional[list[str]] = None,
+        include_open_sessions: bool = True,
+        headless: Optional[bool] = True,
+        unattended: bool = False,
+        progress_cb: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Sincronizza dal PMS i giorni mancanti/aperti nel periodo preservando spunte/note (`sync_credits_audit_summary_missing`).
+
+        Args:
+            start_date (date | str): Data iniziale inclusa.
+            end_date (date | str): Data finale inclusa.
+            groups (Optional[list[str]]): Filtro gruppi per il riepilogo restituito.
+            include_open_sessions (bool): Se `True`, aggiorna anche le giornate ancora `OPEN`.
+            headless (Optional[bool]): Modalità headless.
+            unattended (bool): Flag non presidiato.
+            progress_cb (Optional[Any]): Callback `(step, total, message)`.
+
+        Returns:
+            dict[str, Any]: Riepilogo aggiornato con `synced_dates` e `warnings`.
+        """
+        s_iso = start_date.isoformat() if isinstance(start_date, date) else str(start_date).strip()[:10]
+        e_iso = end_date.isoformat() if isinstance(end_date, date) else str(end_date).strip()[:10]
+        op_id: Optional[str] = None
+        stop_evt = None
+        poll_thread = None
+        if progress_cb is not None:
+            import threading
+            import uuid
+
+            op_id = f"car-{uuid.uuid4().hex[:12]}"
+            stop_evt = threading.Event()
+            seen_idx = [0]
+
+            def _poll_ca_range_loop() -> None:
+                while not stop_evt.is_set():
+                    try:
+                        pr = self._http().get(
+                            f"/api/v1/pms/operations/{op_id}/progress",
+                            params={"since": seen_idx[0]},
+                            timeout=3.0,
+                        )
+                        for ev in pr.get("events") or []:
+                            try:
+                                progress_cb(
+                                    int(ev.get("step") or 0),
+                                    int(ev.get("total") or 5),
+                                    str(ev.get("message") or ""),
+                                )
+                            except Exception:
+                                pass
+                        seen_idx[0] = int(pr.get("next_index") or seen_idx[0])
+                        if pr.get("done"):
+                            break
+                    except Exception:
+                        pass
+                    stop_evt.wait(0.25)
+
+            poll_thread = threading.Thread(target=_poll_ca_range_loop, daemon=True)
+            poll_thread.start()
+
+        try:
+            return self._http().post(
+                "/api/v1/credits-audit/summary/sync-missing",
+                json={
+                    "start_date": s_iso,
+                    "end_date": e_iso,
+                    "groups": list(groups) if groups else None,
+                    "include_open_sessions": bool(include_open_sessions),
+                    "headless": headless,
+                    "unattended": unattended,
+                    "operation_id": op_id,
+                },
+                timeout=180.0,
+            )
+        finally:
+            if stop_evt is not None:
+                stop_evt.set()
+            if poll_thread is not None:
+                poll_thread.join(timeout=1.0)
+
+    def run_credits_audit_summary(
+        self,
+        *,
+        date_range_preset: str = "yesterday",
+        last_n_days: int = 7,
+        start_date: Optional[date | str] = None,
+        end_date: Optional[date | str] = None,
+        groups: Optional[list[str]] = None,
+        sync_from_pms: bool = True,
+        delivery_channel: Optional[str] = None,
+        recipients: Optional[str] = None,
+        whatsapp_recipients: Optional[str] = None,
+        only_if_changed: bool = False,
+        dry_run: bool = False,
+        trigger_source: str = "manual_ui",
+    ) -> dict[str, Any]:
+        """Invoca il job schedulato `POST /api/v1/jobs/credits-audit/send-summary` (`run_credits_audit_summary`).
+
+        Returns:
+            dict[str, Any]: Esito esecuzione job.
+        """
+        s_iso = start_date.isoformat() if isinstance(start_date, date) else start_date
+        e_iso = end_date.isoformat() if isinstance(end_date, date) else end_date
+        return self._http().post(
+            "/api/v1/jobs/credits-audit/send-summary",
+            json={
+                "date_range_preset": date_range_preset,
+                "last_n_days": last_n_days,
+                "start_date": s_iso,
+                "end_date": e_iso,
+                "groups": list(groups) if groups else None,
+                "sync_from_pms": bool(sync_from_pms),
+                "delivery_channel": delivery_channel,
+                "recipients": recipients,
+                "whatsapp_recipients": whatsapp_recipients,
+                "only_if_changed": bool(only_if_changed),
+                "dry_run": bool(dry_run),
+                "trigger_source": trigger_source,
+            },
+            timeout=180.0,
+        )

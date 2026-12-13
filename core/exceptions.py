@@ -1282,6 +1282,48 @@ class NightAuditNotFoundError(PaoloSoftLookupError):
     )
 
 
+class CreditsAuditError(PaoloSoftRuntimeError):
+    """Errore operativo del modulo Controllo Accrediti & Incassi (Codice errore: `PS-CRD-001`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-CRD-001`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-CRD-001"
+    description: str = (
+        "Errore operativo durante la sincronizzazione PMS, la verifica Teya o l'elaborazione degli accrediti."
+    )
+
+
+class CreditsAuditValidationError(PaoloSoftValidationError):
+    """Errore di validazione sui dati o filtri del Controllo Accrediti & Incassi (Codice errore: `PS-CRD-002`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-CRD-002`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-CRD-002"
+    description: str = (
+        "Parametri, importi, date o configurazione del modulo Controllo Accrediti & Incassi non validi."
+    )
+
+
+class CreditsAuditNotFoundError(PaoloSoftLookupError):
+    """Sessione, riga accredito o voce anomala del Controllo Accrediti & Incassi non trovata (Codice errore: `PS-CRD-003`).
+
+    Attributes:
+        code (str): Codice identificativo univoco dell'errore (`PS-CRD-003`).
+        description (str): Descrizione italiana dell'errore.
+    """
+
+    code: str = "PS-CRD-003"
+    description: str = (
+        "La sessione, la riga accredito o la voce anomala richiesta nel Controllo Accrediti & Incassi non esiste."
+    )
+
+
 # Registry of all concrete and base PaoloSoft exception classes for introspection & documentation verification
 ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     PaoloSoftError,
@@ -1359,6 +1401,9 @@ ALL_PAOLOSOFT_EXCEPTIONS: tuple[type[PaoloSoftError], ...] = (
     NightAuditError,
     NightAuditValidationError,
     NightAuditNotFoundError,
+    CreditsAuditError,
+    CreditsAuditValidationError,
+    CreditsAuditNotFoundError,
 )
 
 EXCEPTION_BY_CODE: dict[str, type[PaoloSoftError]] = {

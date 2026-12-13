@@ -7,6 +7,7 @@ def register_settings_page_adapters() -> None:
     from features.breakfast.ui.breakfast_settings import register_breakfast_settings_tab
     from features.housekeeping.ui.housekeeping_settings import register_housekeeping_settings_tab
     from features.night_audit.ui.night_audit_settings import register_night_audit_settings_tab
+    from features.credits_audit.ui.credits_audit_settings import register_credits_audit_settings_tab
     from features.quotes.domain.pms import DEFAULT_OPTION_EXPIRED_TEMPLATES
     from features.quotes.domain.pms_note_builder import (
         PRESET_CLEAN_2_LINES,
@@ -40,3 +41,4 @@ def register_settings_page_adapters() -> None:
     SettingsPageRegistry.register_section_registrar("breakfast", register_breakfast_settings_tab)
     SettingsPageRegistry.register_section_registrar("housekeeping", register_housekeeping_settings_tab)
     SettingsPageRegistry.register_section_registrar("night_audit", register_night_audit_settings_tab)
+    SettingsPageRegistry.register_section_registrar("credits_audit", register_credits_audit_settings_tab)

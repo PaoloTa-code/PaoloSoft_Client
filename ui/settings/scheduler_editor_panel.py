@@ -428,6 +428,55 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
     na_form.addRow(owner.tr("Aggiornamento PMS:"), owner.na_sync_from_pms_chk)
     owner.job_options_stack.addWidget(na_w)
 
+    # Page 7: credits_audit.send_summary
+    ca_w = QWidget()
+    ca_form = QFormLayout(ca_w)
+    ca_form.setContentsMargins(0, 4, 0, 4)
+
+    ca_range_row = QHBoxLayout()
+    owner.ca_range_preset_combo = QComboBox()
+    owner.ca_range_preset_combo.addItem(owner.tr("Ieri (giornata singola)"), "yesterday")
+    owner.ca_range_preset_combo.addItem(owner.tr("Oggi (giornata singola)"), "today")
+    owner.ca_range_preset_combo.addItem(owner.tr("Ultimi 7 giorni (fino a ieri)"), "last_7_days")
+    owner.ca_range_preset_combo.addItem(owner.tr("Settimana scorsa (Lun – Dom)"), "previous_week")
+    owner.ca_range_preset_combo.addItem(owner.tr("Mese corrente (dal 1° a ieri/oggi)"), "current_month")
+    owner.ca_range_preset_combo.addItem(owner.tr("Mese scorso (intero mese)"), "previous_month")
+    owner.ca_range_preset_combo.addItem(owner.tr("Ultimi N giorni personalizzati"), "last_n_days")
+    owner.ca_range_preset_combo.currentIndexChanged.connect(owner._on_ca_range_preset_changed)
+    ca_range_row.addWidget(owner.ca_range_preset_combo, 1)
+
+    owner.ca_last_n_days_spin = QSpinBox()
+    owner.ca_last_n_days_spin.setRange(1, 365)
+    owner.ca_last_n_days_spin.setValue(7)
+    owner.ca_last_n_days_spin.setSuffix(owner.tr(" giorni"))
+    owner.ca_last_n_days_spin.valueChanged.connect(owner._update_cli_preview)
+    ca_range_row.addWidget(owner.ca_last_n_days_spin)
+    ca_form.addRow(owner.tr("Intervallo Report:"), ca_range_row)
+
+    ca_groups_row = QHBoxLayout()
+    owner.ca_group_checks = {}
+    for gk, lbl, default_on in (
+        ("cards_pos", owner.tr("Carte & POS"), True),
+        ("bank_transfer", owner.tr("Bonifici"), False),
+        ("cash", owner.tr("Contanti"), False),
+        ("other", owner.tr("Altri"), True),
+    ):
+        chk = QCheckBox(lbl)
+        chk.setChecked(default_on)
+        chk.stateChanged.connect(owner._update_cli_preview)
+        owner.ca_group_checks[gk] = chk
+        ca_groups_row.addWidget(chk)
+    ca_groups_row.addStretch(1)
+    ca_form.addRow(owner.tr("Gruppi inclusi:"), ca_groups_row)
+
+    owner.ca_sync_from_pms_chk = QCheckBox(
+        owner.tr("Sincronizza automaticamente dal PMS le giornate mancanti/aperte prima dell'invio (preserva spunte)")
+    )
+    owner.ca_sync_from_pms_chk.setChecked(True)
+    owner.ca_sync_from_pms_chk.stateChanged.connect(owner._update_cli_preview)
+    ca_form.addRow(owner.tr("Aggiornamento PMS:"), owner.ca_sync_from_pms_chk)
+    owner.job_options_stack.addWidget(ca_w)
+
     ed_layout.addWidget(owner.job_options_stack)
 
 

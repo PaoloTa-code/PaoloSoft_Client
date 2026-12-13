@@ -667,3 +667,167 @@ class DocumentServiceClient(BaseServiceClient):
             return False, str(exc), None
         saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
         return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_credits_audit_pdf(
+        self,
+        session_data: dict[str, Any],
+        *,
+        selected_groups: Optional[list[str]] = None,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il PDF A4 del Controllo Accrediti e lo materializza localmente (`generate_credits_audit_pdf`).
+
+        Args:
+            session_data (dict[str, Any]): Payload sessione Controllo Accrediti.
+            selected_groups (Optional[list[str]]): Override opzionale gruppi selezionati.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso di salvataggio locale.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_pdf)`.
+        """
+        audit_compact = str(session_data.get("audit_date") or "").replace("-", "")[:8] or "oggi"
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Controllo_Accrediti_{audit_compact}.pdf")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/credits-audit/pdf",
+                json={
+                    "session": session_data,
+                    "selected_groups": list(selected_groups) if selected_groups else None,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_credits_audit_excel(
+        self,
+        session_data: dict[str, Any],
+        *,
+        selected_groups: Optional[list[str]] = None,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il file Excel `.xlsx` del Controllo Accrediti (`generate_credits_audit_excel`).
+
+        Args:
+            session_data (dict[str, Any]): Payload sessione Controllo Accrediti.
+            selected_groups (Optional[list[str]]): Override opzionale gruppi selezionati.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso locale `.xlsx`.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_xlsx)`.
+        """
+        audit_compact = str(session_data.get("audit_date") or "").replace("-", "")[:8] or "oggi"
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Controllo_Accrediti_{audit_compact}.xlsx")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/credits-audit/excel",
+                json={
+                    "session": session_data,
+                    "selected_groups": list(selected_groups) if selected_groups else None,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_credits_audit_summary_pdf(
+        self,
+        summary_data: dict[str, Any],
+        *,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server il PDF A4 Landscape del Riepilogo Periodo Accrediti (`generate_credits_audit_summary_pdf`).
+
+        Args:
+            summary_data (dict[str, Any]): Payload riepilogo periodo.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso locale desiderato.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_pdf)`.
+        """
+        s_iso = str(summary_data.get("start_date") or "").replace("-", "")[:8] or "inizio"
+        e_iso = str(summary_data.get("end_date") or s_iso).replace("-", "")[:8]
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Riepilogo_Accrediti_{s_iso}_{e_iso}.pdf")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/credits-audit/summary/pdf",
+                json={
+                    "summary": summary_data,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes
+
+    def generate_credits_audit_summary_excel(
+        self,
+        summary_data: dict[str, Any],
+        *,
+        hotel_name: Optional[str] = None,
+        output_path: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[bytes]]:
+        """Genera lato Server l'Excel `.xlsx` a 4 fogli del Riepilogo Periodo Accrediti (`generate_credits_audit_summary_excel`).
+
+        Args:
+            summary_data (dict[str, Any]): Payload riepilogo periodo.
+            hotel_name (Optional[str]): Nome struttura opzionale.
+            output_path (Optional[str]): Percorso `.xlsx` locale.
+
+        Returns:
+            tuple[bool, str, Optional[bytes]]: Tripla `(ok, percorso_o_errore, bytes_xlsx)`.
+        """
+        s_iso = str(summary_data.get("start_date") or "").replace("-", "")[:8] or "inizio"
+        e_iso = str(summary_data.get("end_date") or s_iso).replace("-", "")[:8]
+        target_path = (output_path or "").strip()
+        if not target_path:
+            temp_dir = os.path.join(app_dir(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            target_path = os.path.join(temp_dir, f"Riepilogo_Accrediti_{s_iso}_{e_iso}.xlsx")
+
+        try:
+            res = self._http().post(
+                "/api/v1/documents/credits-audit/summary/excel",
+                json={
+                    "summary": summary_data,
+                    "hotel_name": hotel_name,
+                    "output_path": None,
+                    "return_base64": True,
+                },
+            )
+        except ServiceClientError as exc:
+            return False, str(exc), None
+        saved_path, raw_bytes = _materialize_binary_if_needed(res, target_path)
+        return bool(res.get("ok")), saved_path, raw_bytes

@@ -90,6 +90,13 @@ class MenuBarController:
         )
         self._register_menu_action(
             file_menu,
+            "action_credits_audit",
+            lambda: tr("💳 Controllo Accrediti & Incassi..."),
+            self._window.show_credits_audit_dialog,
+            shortcut="Ctrl+I",
+        )
+        self._register_menu_action(
+            file_menu,
             "action_automations",
             lambda: tr("🤖 Automazioni & Task Scheduler..."),
             lambda: self._window.open_settings_section("scheduler"),
@@ -168,6 +175,7 @@ class MenuBarController:
                     ("breakfast", lambda: tr("🥐 Report Colazioni & Pasti")),
                     ("housekeeping", lambda: tr("🧹 Situazione Governante")),
                     ("night_audit", lambda: tr("🌙 Controllo Addebiti (Night Audit)")),
+                    ("credits_audit", lambda: tr("💳 Controllo Accrediti & Incassi")),
                 ],
             ),
             (

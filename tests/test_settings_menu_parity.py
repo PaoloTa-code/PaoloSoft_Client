@@ -73,6 +73,9 @@ def test_settings_menubar_contains_all_sidebar_sections_and_activates_them() -> 
         def show_night_audit_dialog(self) -> None:
             """Stub azione Controllo Addebiti Bar & Ristorante (`show_night_audit_dialog`)."""
 
+        def show_credits_audit_dialog(self) -> None:
+            """Stub azione Controllo Accrediti & Incassi (`show_credits_audit_dialog`)."""
+
         def open_teya_auth_dialog(self) -> None:
             """Stub azione autenticazione Teya (`open_teya_auth_dialog`)."""
 

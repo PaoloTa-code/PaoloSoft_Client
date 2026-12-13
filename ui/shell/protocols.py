@@ -105,6 +105,10 @@ class AppShellProtocol(Protocol):
         """Apre la finestra operativa Controllo Addebiti Bar & Ristorante per il portiere di notte (`show_night_audit_dialog`)."""
         ...
 
+    def show_credits_audit_dialog(self) -> None:
+        """Apre la finestra operativa Controllo Accrediti & Incassi (`show_credits_audit_dialog`)."""
+        ...
+
     def open_settings_section(self, section_key: str) -> None:
         """Avvia, configura o prepara impostazioni sezione documento (`open_settings_section`) di `AppShellProtocol`.
 
