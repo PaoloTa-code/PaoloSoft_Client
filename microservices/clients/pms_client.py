@@ -599,7 +599,29 @@ class PmsServiceClient(BaseServiceClient):
                     ],
                     "series_group_id": getattr(request, "series_group_id", None),
                     "company_name": getattr(request, "company_name", None),
+                    "company_id": getattr(request, "company_id", None),
+                    "agency_id": getattr(request, "agency_id", None),
+                    "agency_name": getattr(request, "agency_name", None),
+                    "agency_iata_code": getattr(request, "agency_iata_code", None),
+                    "booker_differs_from_guest": bool(getattr(request, "booker_differs_from_guest", False)),
+                    "main_guest_id": getattr(request, "main_guest_id", None),
+                    "main_guest_first_name": getattr(request, "main_guest_first_name", None),
+                    "main_guest_last_name": getattr(request, "main_guest_last_name", None),
+                    "main_guest_email": getattr(request, "main_guest_email", None),
+                    "main_guest_phone": getattr(request, "main_guest_phone", None),
+                    "billing_info": (
+                        request.billing_info.to_dict()
+                        if getattr(request, "billing_info", None) is not None
+                        else None
+                    ),
+                    "fiscal_type_for_advances": getattr(request, "fiscal_type_for_advances", None),
                     "market_segment_id": getattr(request, "market_segment_id", None),
+                    "tags_ids": list(getattr(request, "tags_ids", ()) or ()),
+                    "voucher": getattr(request, "voucher", None),
+                    "pa_cig": getattr(request, "pa_cig", None),
+                    "pa_cup": getattr(request, "pa_cup", None),
+                    "pa_order": getattr(request, "pa_order", None),
+                    "pa_id_documento": getattr(request, "pa_id_documento", None),
                     "allow_meeting_overbooking": bool(getattr(request, "allow_meeting_overbooking", False)),
                     "attach_to_existing_reservation": bool(getattr(request, "attach_to_existing_reservation", False)),
                     "headless": headless,
@@ -1524,4 +1546,98 @@ class PmsServiceClient(BaseServiceClient):
             "available_resource_ids": [],
             "available_resources": [],
             "warning": "Risposta disponibilità sala meeting non valida.",
+        }
+
+    def get_reservation_metadata(
+        self,
+        *,
+        force_refresh: bool = False,
+        unattended: bool = True,
+        layer1_only: bool = True,
+    ) -> dict[str, Any]:
+        """Recupera dal Server segmenti di mercato (`MarketSegments`) e tag (`Tags`) TeamSystem (`get_reservation_metadata`).
+
+        Args:
+            force_refresh (bool): Se `True`, ignora eventuali cache lato Server.
+            unattended (bool): Se `True`, evita aperture browser interattive.
+            layer1_only (bool): Se `True`, utilizza solo Layer 1 HTTP diretto.
+
+        Returns:
+            dict[str, Any]: Dizionario con `market_segments`, `tags` e `warning`.
+        """
+        try:
+            res = self._http().get(
+                "/api/v1/pms/reservation-metadata",
+                params={
+                    "force_refresh": "true" if force_refresh else "false",
+                    "unattended": "true" if unattended else "false",
+                    "layer1_only": "true" if layer1_only else "false",
+                },
+            )
+            if isinstance(res, dict):
+                return res
+        except ServiceClientError as exc:
+            return {
+                "ok": False,
+                "source": "fallback",
+                "market_segments": [],
+                "tags": [],
+                "warning": str(exc),
+            }
+        return {
+            "ok": False,
+            "source": "fallback",
+            "market_segments": [],
+            "tags": [],
+            "warning": "Risposta metadati prenotazione PMS non valida.",
+        }
+
+    def search_customers(
+        self,
+        query_text: str,
+        *,
+        customer_type: Optional[str] = None,
+        limit: int = 15,
+        unattended: bool = True,
+        layer1_only: bool = True,
+    ) -> dict[str, Any]:
+        """Cerca anagrafiche clienti, aziende o agenzie su TeamSystem dal Server HTTP (`search_customers`).
+
+        Args:
+            query_text (str): Testo di ricerca (ragione sociale, nominativo, P.IVA o Codice Fiscale).
+            customer_type (Optional[str]): Filtro opzionale `'COMPANY'` o `'PERSON'`.
+            limit (int): Numero massimo risultati (`1..50`).
+            unattended (bool): Se `True`, evita aperture browser interattive.
+            layer1_only (bool): Se `True`, utilizza solo Layer 1 HTTP diretto.
+
+        Returns:
+            dict[str, Any]: Dizionario con `customers` e `warning`.
+        """
+        q_clean = str(query_text or "").strip()
+        if len(q_clean) < 2:
+            return {"ok": True, "source": "live", "customers": [], "warning": None}
+        params: dict[str, Any] = {
+            "q": q_clean,
+            "limit": str(max(1, min(50, int(limit or 15)))),
+            "unattended": "true" if unattended else "false",
+            "layer1_only": "true" if layer1_only else "false",
+        }
+        if customer_type and str(customer_type).strip().upper() in ("COMPANY", "PERSON"):
+            params["customer_type"] = str(customer_type).strip().upper()
+        try:
+            res = self._http().get("/api/v1/pms/customers/search", params=params)
+            if isinstance(res, dict):
+                return res
+        except ServiceClientError as exc:
+            return {
+                "ok": False,
+                "source": "fallback",
+                "customers": [],
+                "warning": str(exc),
+            }
+        return {
+            "ok": False,
+            "source": "fallback",
+            "customers": [],
+            "warning": "Risposta ricerca anagrafiche PMS non valida.",
         }

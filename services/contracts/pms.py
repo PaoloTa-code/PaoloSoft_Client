@@ -613,6 +613,254 @@ class PmsMeetingRoomReservationItem:
 
 
 @dataclass(frozen=True)
+class PmsTagItem:
+    """Rappresenta un tag prenotazione (`Tag`) configurato su TeamSystem PMS (`PmsTagItem`).
+
+    Attributes:
+        id (str): Identificativo univoco TeamSystem (`Tag.id`).
+        label (str): Etichetta visibile del tag.
+        color (str): Colore esadecimale del badge sul PMS.
+        order (int): Ordine di visualizzazione.
+    """
+
+    id: str
+    label: str
+    color: str = ""
+    order: int = 0
+
+
+@dataclass(frozen=True)
+class PmsCustomerSearchItem:
+    """Risultato normalizzato della ricerca anagrafiche clienti/aziende/agenzie su TeamSystem (`PmsCustomerSearchItem`).
+
+    Attributes:
+        id (str): ID `Customer.id` su TeamSystem.
+        customer_type (str): Tipo anagrafica TeamSystem (`'COMPANY'` o `'PERSON'`).
+        name (str): Ragione sociale o nominativo completo.
+        first_name (str): Eventuale nome (`PERSON`).
+        last_name (str): Eventuale cognome (`PERSON`).
+        vat_number (str): Partita IVA.
+        fiscal_code (str): Codice Fiscale.
+        sdi_code (str): Codice Destinatario SDI.
+        pec_email (str): Indirizzo PEC.
+        email (str): Indirizzo email principale.
+        phone (str): Recapito telefonico principale.
+        address (str): Indirizzo sede/residenza.
+        postal_code (str): CAP.
+        city (str): Comune / Città.
+        province (str): Sigla provincia (2 lettere per Italia).
+        country_iso (str): Codice ISO-2 nazione (es. `'IT'`).
+        split_payment (bool): Flag Scissione Pagamenti PA.
+        physical_person (bool): Flag Ditta Individuale / Persona Fisica con P.IVA.
+        default_fiscal_type (str): Eventuale documento fiscale predefinito (`'INVOICE'`, `'RECEIPT'`, `'NON_FISCAL'`).
+        iata_code (str): Eventuale codice IATA (agenzie / TO).
+    """
+
+    id: str
+    customer_type: str = "COMPANY"
+    name: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    vat_number: str = ""
+    fiscal_code: str = ""
+    sdi_code: str = ""
+    pec_email: str = ""
+    email: str = ""
+    phone: str = ""
+    address: str = ""
+    postal_code: str = ""
+    city: str = ""
+    province: str = ""
+    country_iso: str = ""
+    split_payment: bool = False
+    physical_person: bool = False
+    default_fiscal_type: str = ""
+    iata_code: str = ""
+
+
+_VALID_BILLING_TARGETS = frozenset({"COMPANY", "AGENCY", "PERSON"})
+_VALID_FISCAL_TYPES = frozenset({"INVOICE", "RECEIPT", "NON_FISCAL"})
+_SDI_CODE_RE = re.compile(r"^[A-Za-z0-9]{6,7}$")
+
+
+@dataclass(frozen=True)
+class PmsBillingInfo:
+    """Dati di fatturazione strutturati da salvare sull'anagrafica `Customer` TeamSystem (`PmsBillingInfo`).
+
+    Attributes:
+        target (str): Soggetto intestatario fatturazione (`'COMPANY'`, `'AGENCY'` o `'PERSON'`).
+        name (str): Ragione sociale o denominazione intestatario.
+        vat_number (str): Partita IVA (es. `'IT01234567890'` o `'01234567890'`).
+        fiscal_code (str): Codice Fiscale (11 cifre o 16 caratteri alfanumerici).
+        sdi_code (str): Codice Destinatario SDI (7 caratteri privati, 6 caratteri PA).
+        pec_email (str): Indirizzo PEC per fatturazione elettronica (`MailContactType.PEC`).
+        email (str): Email ordinaria di fatturazione (`MailContactType.MAIN`).
+        phone (str): Recapito telefonico aziendale/fatturazione.
+        address (str): Indirizzo completo (via/piazza e civico).
+        postal_code (str): CAP.
+        city (str): Comune o città.
+        province (str): Sigla provincia italiana (2 lettere, es. `'MI'`).
+        country_iso (str): Codice ISO-2 nazione (default `'IT'`).
+        split_payment (bool): Scissione dei pagamenti PA (art. 17-ter DPR 633/72).
+        physical_person (bool): Ditta individuale / persona fisica con Partita IVA.
+        default_fiscal_type (Optional[str]): Documento fiscale predefinito (`'INVOICE'`, `'RECEIPT'`, `'NON_FISCAL'`).
+        iata_code (str): Eventuale codice IATA (per agenzie/tour operator).
+    """
+
+    target: str = "COMPANY"
+    name: str = ""
+    vat_number: str = ""
+    fiscal_code: str = ""
+    sdi_code: str = ""
+    pec_email: str = ""
+    email: str = ""
+    phone: str = ""
+    address: str = ""
+    postal_code: str = ""
+    city: str = ""
+    province: str = ""
+    country_iso: str = "IT"
+    split_payment: bool = False
+    physical_person: bool = False
+    default_fiscal_type: Optional[str] = "INVOICE"
+    iata_code: str = ""
+
+    def __post_init__(self) -> None:
+        """Valida e normalizza i vincoli di formato essenziali sui dati di fatturazione (`__post_init__`).
+
+        Raises:
+            PmsReservationValidationError: Se `target`, `sdi_code` o `default_fiscal_type` non sono validi.
+        """
+        tgt = str(self.target or "COMPANY").strip().upper()
+        if tgt not in _VALID_BILLING_TARGETS:
+            raise PmsReservationValidationError(
+                f"Intestatario fatturazione non valido ('{self.target}'): atteso COMPANY, AGENCY o PERSON."
+            )
+        clean_sdi = str(self.sdi_code or "").strip().upper()
+        if clean_sdi and not _SDI_CODE_RE.match(clean_sdi):
+            raise PmsReservationValidationError(
+                f"Codice Destinatario SDI non valido ('{clean_sdi}'): deve contenere 6 o 7 caratteri alfanumerici."
+            )
+        clean_ft = str(self.default_fiscal_type or "").strip().upper()
+        if clean_ft and clean_ft not in _VALID_FISCAL_TYPES:
+            raise PmsReservationValidationError(
+                f"Tipo documento fiscale predefinito non valido ('{clean_ft}'): atteso INVOICE, RECEIPT o NON_FISCAL."
+            )
+        object.__setattr__(self, "target", tgt)
+        object.__setattr__(self, "name", str(self.name or "").strip())
+        object.__setattr__(self, "vat_number", str(self.vat_number or "").strip().upper().replace(" ", ""))
+        object.__setattr__(self, "fiscal_code", str(self.fiscal_code or "").strip().upper().replace(" ", ""))
+        object.__setattr__(self, "sdi_code", clean_sdi)
+        object.__setattr__(self, "pec_email", str(self.pec_email or "").strip())
+        object.__setattr__(self, "email", str(self.email or "").strip())
+        object.__setattr__(self, "phone", str(self.phone or "").strip())
+        object.__setattr__(self, "address", str(self.address or "").strip())
+        object.__setattr__(self, "postal_code", str(self.postal_code or "").strip())
+        object.__setattr__(self, "city", str(self.city or "").strip())
+        object.__setattr__(self, "province", str(self.province or "").strip().upper()[:2])
+        object.__setattr__(self, "country_iso", str(self.country_iso or "IT").strip().upper()[:2] or "IT")
+        object.__setattr__(self, "split_payment", bool(self.split_payment))
+        object.__setattr__(self, "physical_person", bool(self.physical_person))
+        object.__setattr__(self, "default_fiscal_type", clean_ft or None)
+        object.__setattr__(self, "iata_code", str(self.iata_code or "").strip().upper())
+
+    @property
+    def has_any_fiscal_data(self) -> bool:
+        """Indica se almeno un dato fiscale o di indirizzo fatturazione è valorizzato (`has_any_fiscal_data`).
+
+        Returns:
+            bool: `True` se è presente almeno un dato fiscale/anagrafico utile.
+        """
+        return bool(
+            any(
+                str(v or "").strip()
+                for v in (
+                    self.vat_number,
+                    self.fiscal_code,
+                    self.sdi_code,
+                    self.pec_email,
+                    self.email,
+                    self.phone,
+                    self.address,
+                    self.postal_code,
+                    self.city,
+                    self.province,
+                    self.iata_code,
+                )
+            )
+            or self.split_payment
+            or self.physical_person
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializza l'oggetto in dizionario JSON-compatibile (`to_dict`).
+
+        Returns:
+            dict[str, Any]: Mappa dei campi di fatturazione normalizzati.
+        """
+        return {
+            "target": str(self.target or "COMPANY").strip().upper(),
+            "name": str(self.name or "").strip(),
+            "vat_number": str(self.vat_number or "").strip().upper().replace(" ", ""),
+            "fiscal_code": str(self.fiscal_code or "").strip().upper().replace(" ", ""),
+            "sdi_code": str(self.sdi_code or "").strip().upper(),
+            "pec_email": str(self.pec_email or "").strip(),
+            "email": str(self.email or "").strip(),
+            "phone": str(self.phone or "").strip(),
+            "address": str(self.address or "").strip(),
+            "postal_code": str(self.postal_code or "").strip(),
+            "city": str(self.city or "").strip(),
+            "province": str(self.province or "").strip().upper()[:2],
+            "country_iso": (str(self.country_iso or "IT").strip().upper()[:2] or "IT"),
+            "split_payment": bool(self.split_payment),
+            "physical_person": bool(self.physical_person),
+            "default_fiscal_type": (
+                str(self.default_fiscal_type).strip().upper()
+                if str(self.default_fiscal_type or "").strip()
+                else None
+            ),
+            "iata_code": str(self.iata_code or "").strip().upper(),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> Optional["PmsBillingInfo"]:
+        """Ricostruisce un `PmsBillingInfo` da un dizionario JSON (`from_dict`).
+
+        Args:
+            raw (Any): Dizionario sorgente o `None`.
+
+        Returns:
+            Optional[PmsBillingInfo]: Istanza validata oppure `None` se vuoto.
+        """
+        if not isinstance(raw, dict):
+            return None
+        obj = cls(
+            target=str(raw.get("target") or "COMPANY").strip().upper(),
+            name=str(raw.get("name") or "").strip(),
+            vat_number=str(raw.get("vat_number") or "").strip().upper().replace(" ", ""),
+            fiscal_code=str(raw.get("fiscal_code") or "").strip().upper().replace(" ", ""),
+            sdi_code=str(raw.get("sdi_code") or "").strip().upper(),
+            pec_email=str(raw.get("pec_email") or "").strip(),
+            email=str(raw.get("email") or "").strip(),
+            phone=str(raw.get("phone") or "").strip(),
+            address=str(raw.get("address") or "").strip(),
+            postal_code=str(raw.get("postal_code") or "").strip(),
+            city=str(raw.get("city") or "").strip(),
+            province=str(raw.get("province") or "").strip().upper()[:2],
+            country_iso=(str(raw.get("country_iso") or "IT").strip().upper()[:2] or "IT"),
+            split_payment=bool(raw.get("split_payment", False)),
+            physical_person=bool(raw.get("physical_person", False)),
+            default_fiscal_type=(
+                str(raw.get("default_fiscal_type")).strip().upper()
+                if str(raw.get("default_fiscal_type") or "").strip()
+                else None
+            ),
+            iata_code=str(raw.get("iata_code") or "").strip().upper(),
+        )
+        return obj if (obj.name or obj.has_any_fiscal_data) else None
+
+
+@dataclass(frozen=True)
 class PmsReservationRequest:
     """Richiesta completa per l'inserimento o aggiornamento di una prenotazione (camere e/o sale meeting) su PMS (`PmsReservationRequest`).
 
@@ -678,7 +926,25 @@ class PmsReservationRequest:
     series_group_id: Optional[int] = None
     meetings: tuple[PmsMeetingRoomReservationItem, ...] = ()
     company_name: Optional[str] = None
+    company_id: Optional[str] = None
+    agency_id: Optional[str] = None
+    agency_name: Optional[str] = None
+    agency_iata_code: Optional[str] = None
+    booker_differs_from_guest: bool = False
+    main_guest_id: Optional[str] = None
+    main_guest_first_name: Optional[str] = None
+    main_guest_last_name: Optional[str] = None
+    main_guest_email: Optional[str] = None
+    main_guest_phone: Optional[str] = None
+    billing_info: Optional[PmsBillingInfo] = None
+    fiscal_type_for_advances: Optional[str] = None
     market_segment_id: Optional[str] = None
+    tags_ids: tuple[str, ...] = ()
+    voucher: Optional[str] = None
+    pa_cig: Optional[str] = None
+    pa_cup: Optional[str] = None
+    pa_order: Optional[str] = None
+    pa_id_documento: Optional[str] = None
     allow_meeting_overbooking: bool = False
     attach_to_existing_reservation: bool = False
 
@@ -689,7 +955,7 @@ class PmsReservationRequest:
             PmsReservationValidationError: Se si verifica una condizione di errore gestita da `PmsReservationValidationError`.
         """
         if not self.first_name.strip() or not self.last_name.strip():
-            raise PmsReservationValidationError("Nome e Cognome dell'ospite sono obbligatori per l'inserimento nel PMS.")
+            raise PmsReservationValidationError("Nome e Cognome del prenotante/ospite sono obbligatori per l'inserimento nel PMS.")
         if not self.rooms and not self.meetings:
             raise PmsReservationValidationError(
                 "Almeno una camera o una sala meeting è richiesta per l'inserimento nel PMS."
@@ -704,15 +970,95 @@ class PmsReservationRequest:
             raise PmsReservationValidationError(
                 "Per collegare risorse a una prenotazione esistente è necessario indicare il codice prenotazione PMS."
             )
+        if self.booker_differs_from_guest:
+            has_guest_id = bool(str(self.main_guest_id or "").strip())
+            has_guest_name = bool(
+                str(self.main_guest_first_name or "").strip()
+                and str(self.main_guest_last_name or "").strip()
+            )
+            if not (has_guest_id or has_guest_name):
+                raise PmsReservationValidationError(
+                    "Quando l'ospite principale è diverso dal prenotante è necessario indicare Nome e Cognome dell'ospite."
+                )
+        clean_fta = str(self.fiscal_type_for_advances or "").strip().upper()
+        if clean_fta and clean_fta not in _VALID_FISCAL_TYPES:
+            raise PmsReservationValidationError(
+                f"Tipo documento per acconti non valido ('{clean_fta}'): atteso INVOICE, RECEIPT o NON_FISCAL."
+            )
 
     @property
     def pms_customer_full_name(self) -> str:
-        """Esegue l'operazione di PMS TeamSystem cliente completo nome (`pms_customer_full_name`) di `PmsReservationRequest`.
+        """Restituisce il nominativo completo del referente/prenotante nel formato TeamSystem (`pms_customer_full_name`).
 
         Returns:
-            str: Stringa formattata o percorso risultante dall'elaborazione.
+            str: Stringa `COGNOME NOME`.
         """
         return f"{self.last_name.strip()} {self.first_name.strip()}".strip()
+
+    @property
+    def pms_main_guest_full_name(self) -> str:
+        """Restituisce il nominativo completo dell'ospite principale effettivo (`pms_main_guest_full_name`).
+
+        Quando `booker_differs_from_guest=True` restituisce `main_guest_last_name + main_guest_first_name`;
+        altrimenti coincide con `pms_customer_full_name`.
+
+        Returns:
+            str: Nominativo completo dell'ospite principale.
+        """
+        if self.booker_differs_from_guest:
+            g_last = str(self.main_guest_last_name or "").strip()
+            g_first = str(self.main_guest_first_name or "").strip()
+            combined = f"{g_last} {g_first}".strip()
+            if combined:
+                return combined
+        return self.pms_customer_full_name
+
+    def extract_persisted_pms_metadata(self) -> dict[str, Any]:
+        """Estrae i metadati PMS avanzati serializzabili sul documento (`extract_persisted_pms_metadata`).
+
+        Consente di preservare azienda, agenzia, ospite diverso dal prenotante, dati di fatturazione,
+        segmento mercato, tag, voucher e codici PA tra un'Opzione e la successiva Conferma.
+
+        Returns:
+            dict[str, Any]: Dizionario compatto con soli campi valorizzati (vuoto se nessun dato avanzato).
+        """
+        meta: dict[str, Any] = {}
+        for key, val in (
+            ("company_id", self.company_id),
+            ("company_name", self.company_name),
+            ("agency_id", self.agency_id),
+            ("agency_name", self.agency_name),
+            ("agency_iata_code", self.agency_iata_code),
+            ("fiscal_type_for_advances", self.fiscal_type_for_advances),
+            ("market_segment_id", self.market_segment_id),
+            ("voucher", self.voucher),
+            ("pa_cig", self.pa_cig),
+            ("pa_cup", self.pa_cup),
+            ("pa_order", self.pa_order),
+            ("pa_id_documento", self.pa_id_documento),
+        ):
+            clean = str(val or "").strip()
+            if clean:
+                meta[key] = clean
+        if self.booker_differs_from_guest:
+            meta["booker_differs_from_guest"] = True
+            for g_key, g_val in (
+                ("main_guest_id", self.main_guest_id),
+                ("main_guest_first_name", self.main_guest_first_name),
+                ("main_guest_last_name", self.main_guest_last_name),
+                ("main_guest_email", self.main_guest_email),
+                ("main_guest_phone", self.main_guest_phone),
+            ):
+                clean_g = str(g_val or "").strip()
+                if clean_g:
+                    meta[g_key] = clean_g
+        if self.tags_ids:
+            clean_tags = [str(t).strip() for t in self.tags_ids if str(t or "").strip()]
+            if clean_tags:
+                meta["tags_ids"] = clean_tags
+        if self.billing_info is not None and (self.billing_info.name or self.billing_info.has_any_fiscal_data):
+            meta["billing_info"] = self.billing_info.to_dict()
+        return meta
 
     @property
     def total_agreed_rooms_amount(self) -> float:

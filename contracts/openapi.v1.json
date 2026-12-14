@@ -6379,6 +6379,162 @@
         }
       }
     },
+    "/api/v1/pms/reservation-metadata": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Get Pms Reservation Metadata",
+        "description": "Endpoint HTTP `GET /api/v1/pms/reservation-metadata` per leggere segmenti di mercato e tag PMS (`get_pms_reservation_metadata`).\n\nArgs:\n    force_refresh (bool): Se `True`, ignora la cache in memoria lato Server.\n    unattended (bool): Se `True`, evita aperture browser interattive su sfida 2FA/CAPTCHA.\n    layer1_only (bool): Se `True` (default UI), usa esclusivamente Layer 1 HTTP diretto.\n\nReturns:\n    PmsReservationMetadataResponseSchema: Elenco `market_segments` e `tags` della struttura/tenant.",
+        "operationId": "get_pms_reservation_metadata_api_v1_pms_reservation_metadata_get",
+        "parameters": [
+          {
+            "name": "force_refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force Refresh"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "layer1_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Layer1 Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsReservationMetadataResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pms/customers/search": {
+      "get": {
+        "tags": [
+          "PMS"
+        ],
+        "summary": "Search Pms Customers",
+        "description": "Endpoint HTTP `GET /api/v1/pms/customers/search` per cercare anagrafiche clienti/aziende/agenzie su TeamSystem (`search_pms_customers`).\n\nArgs:\n    q (str): Testo di ricerca (ragione sociale, cognome, P.IVA o Codice Fiscale; minimo 2 caratteri).\n    customer_type (Optional[str]): Filtro opzionale `'COMPANY'` o `'PERSON'`.\n    limit (int): Numero massimo risultati (`1..50`).\n    unattended (bool): Se `True`, evita aperture browser interattive.\n    layer1_only (bool): Se `True` (default UI), utilizza solo Layer 1 HTTP diretto.\n\nReturns:\n    PmsCustomerSearchResponseSchema: Elenco anagrafiche trovate comprensive di dati di fatturazione.",
+        "operationId": "search_pms_customers_api_v1_pms_customers_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "customer_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Customer Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 15,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "unattended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Unattended"
+            }
+          },
+          {
+            "name": "layer1_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Layer1 Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PmsCustomerSearchResponseSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pms/reservations/{reservation_id}/attachments": {
       "post": {
         "tags": [
@@ -17977,6 +18133,105 @@
         "title": "PmsBillChargesRequestSchema",
         "description": "Schema Pydantic `PmsBillChargesRequestSchema` per la richiesta batch di inserimento addebiti sui conti PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    charges (list[PmsBillChargeItemSchema]): Elenco degli addebiti da inserire.\n    operator_confirmed (bool): Conferma esplicita dell'operatore (tutela contabile obbligatoria).\n    provider (Optional[str]): Provider PMS esplicito opzionale.\n    headless (Optional[bool]): Sovrascrittura opzionale modalità headless Playwright.\n    operation_id (Optional[str]): ID operazione per polling avanzamento live."
       },
+      "PmsBillingInfoSchema": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "default": "COMPANY"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "vat_number": {
+            "type": "string",
+            "title": "Vat Number",
+            "default": ""
+          },
+          "fiscal_code": {
+            "type": "string",
+            "title": "Fiscal Code",
+            "default": ""
+          },
+          "sdi_code": {
+            "type": "string",
+            "title": "Sdi Code",
+            "default": ""
+          },
+          "pec_email": {
+            "type": "string",
+            "title": "Pec Email",
+            "default": ""
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "default": ""
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone",
+            "default": ""
+          },
+          "address": {
+            "type": "string",
+            "title": "Address",
+            "default": ""
+          },
+          "postal_code": {
+            "type": "string",
+            "title": "Postal Code",
+            "default": ""
+          },
+          "city": {
+            "type": "string",
+            "title": "City",
+            "default": ""
+          },
+          "province": {
+            "type": "string",
+            "title": "Province",
+            "default": ""
+          },
+          "country_iso": {
+            "type": "string",
+            "title": "Country Iso",
+            "default": "IT"
+          },
+          "split_payment": {
+            "type": "boolean",
+            "title": "Split Payment",
+            "default": false
+          },
+          "physical_person": {
+            "type": "boolean",
+            "title": "Physical Person",
+            "default": false
+          },
+          "default_fiscal_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Fiscal Type",
+            "default": "INVOICE"
+          },
+          "iata_code": {
+            "type": "string",
+            "title": "Iata Code",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PmsBillingInfoSchema",
+        "description": "Schema Pydantic dei dati di fatturazione strutturati per anagrafica `Customer` TeamSystem (`PmsBillingInfoSchema`).\n\nAttributes:\n    target (str): Intestatario fatturazione (`'COMPANY'`, `'AGENCY'` o `'PERSON'`).\n    name (str): Ragione sociale o denominazione.\n    vat_number (str): Partita IVA.\n    fiscal_code (str): Codice Fiscale.\n    sdi_code (str): Codice Destinatario SDI (6 o 7 caratteri).\n    pec_email (str): Indirizzo PEC.\n    email (str): Indirizzo email fatturazione.\n    phone (str): Recapito telefonico.\n    address (str): Indirizzo via/civico.\n    postal_code (str): CAP.\n    city (str): Comune / città.\n    province (str): Sigla provincia (2 lettere per Italia).\n    country_iso (str): Codice ISO-2 nazione (default `'IT'`).\n    split_payment (bool): Flag Scissione Pagamenti PA.\n    physical_person (bool): Flag Ditta Individuale / Persona Fisica con P.IVA.\n    default_fiscal_type (Optional[str]): Documento fiscale predefinito (`'INVOICE'`, `'RECEIPT'`, `'NON_FISCAL'`).\n    iata_code (str): Eventuale codice IATA agenzia/TO."
+      },
       "PmsCapabilitiesResponseSchema": {
         "properties": {
           "provider": {
@@ -18034,6 +18289,150 @@
         ],
         "title": "PmsCapabilitiesResponseSchema",
         "description": "Schema Pydantic `PmsCapabilitiesResponseSchema` per esporre le capacità multi-PMS al Client (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    provider (str): Provider PMS attivo configurato sul Server.\n    display_name (str): Nome leggibile del provider attivo.\n    supports_reservation_insert (bool): Supporto all'inserimento prenotazioni/opzioni.\n    supports_option_expiration (bool): Supporto all'annullamento automatico opzioni scadute.\n    supports_cruscotto (bool): Supporto estrazione dati colazioni.\n    supports_housekeeping (bool): Supporto estrazione Situazione Governante.\n    supports_availability_scrape (bool): Supporto scraping disponibilità web.\n    metadata (dict[str, str]): Metadati tecnici aggiuntivi del provider.\n    available_providers (list[PmsProviderSummarySchema]): Elenco di tutti i provider PMS registrati nella factory Server."
+      },
+      "PmsCustomerSearchItemSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "customer_type": {
+            "type": "string",
+            "title": "Customer Type",
+            "default": "COMPANY"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "first_name": {
+            "type": "string",
+            "title": "First Name",
+            "default": ""
+          },
+          "last_name": {
+            "type": "string",
+            "title": "Last Name",
+            "default": ""
+          },
+          "vat_number": {
+            "type": "string",
+            "title": "Vat Number",
+            "default": ""
+          },
+          "fiscal_code": {
+            "type": "string",
+            "title": "Fiscal Code",
+            "default": ""
+          },
+          "sdi_code": {
+            "type": "string",
+            "title": "Sdi Code",
+            "default": ""
+          },
+          "pec_email": {
+            "type": "string",
+            "title": "Pec Email",
+            "default": ""
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "default": ""
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone",
+            "default": ""
+          },
+          "address": {
+            "type": "string",
+            "title": "Address",
+            "default": ""
+          },
+          "postal_code": {
+            "type": "string",
+            "title": "Postal Code",
+            "default": ""
+          },
+          "city": {
+            "type": "string",
+            "title": "City",
+            "default": ""
+          },
+          "province": {
+            "type": "string",
+            "title": "Province",
+            "default": ""
+          },
+          "country_iso": {
+            "type": "string",
+            "title": "Country Iso",
+            "default": ""
+          },
+          "split_payment": {
+            "type": "boolean",
+            "title": "Split Payment",
+            "default": false
+          },
+          "physical_person": {
+            "type": "boolean",
+            "title": "Physical Person",
+            "default": false
+          },
+          "default_fiscal_type": {
+            "type": "string",
+            "title": "Default Fiscal Type",
+            "default": ""
+          },
+          "iata_code": {
+            "type": "string",
+            "title": "Iata Code",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PmsCustomerSearchItemSchema",
+        "description": "Schema Pydantic per un'anagrafica restituita da `GET /api/v1/pms/customers/search` (`PmsCustomerSearchItemSchema`).\n\nAttributes:\n    id (str): ID `Customer.id` su TeamSystem.\n    customer_type (str): Tipo anagrafica (`'COMPANY'` o `'PERSON'`).\n    name (str): Ragione sociale o nominativo completo.\n    first_name (str): Nome opzionale (`PERSON`).\n    last_name (str): Cognome opzionale (`PERSON`).\n    vat_number (str): Partita IVA.\n    fiscal_code (str): Codice Fiscale.\n    sdi_code (str): Codice Destinatario SDI.\n    pec_email (str): Indirizzo PEC.\n    email (str): Indirizzo email principale.\n    phone (str): Recapito telefonico principale.\n    address (str): Indirizzo.\n    postal_code (str): CAP.\n    city (str): Comune / Città.\n    province (str): Sigla provincia.\n    country_iso (str): Codice ISO-2 nazione.\n    split_payment (bool): Flag Split Payment PA.\n    physical_person (bool): Flag Ditta Individuale / Persona Fisica con P.IVA.\n    default_fiscal_type (str): Documento fiscale predefinito.\n    iata_code (str): Eventuale codice IATA."
+      },
+      "PmsCustomerSearchResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "live"
+          },
+          "customers": {
+            "items": {
+              "$ref": "#/components/schemas/PmsCustomerSearchItemSchema"
+            },
+            "type": "array",
+            "title": "Customers"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "title": "PmsCustomerSearchResponseSchema",
+        "description": "Schema Pydantic per risposta `GET /api/v1/pms/customers/search` (`PmsCustomerSearchResponseSchema`).\n\nAttributes:\n    ok (bool): Esito chiamata HTTP.\n    source (str): Origine dati (`'live'` o `'fallback'`).\n    customers (list[PmsCustomerSearchItemSchema]): Elenco anagrafiche corrispondenti.\n    warning (Optional[str]): Eventuale avviso diagnostico."
       },
       "PmsInsertionResultSchema": {
         "properties": {
@@ -18108,6 +18507,16 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "color": {
+            "type": "string",
+            "title": "Color",
+            "default": ""
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "default": 0
           }
         },
         "type": "object",
@@ -18116,7 +18525,7 @@
           "name"
         ],
         "title": "PmsMarketSegmentSchema",
-        "description": "Schema Pydantic per un segmento di mercato TeamSystem (`PmsMarketSegmentSchema`).\n\nAttributes:\n    id (str): Identificativo univoco TeamSystem (`MarketSegment.id`).\n    name (str): Denominazione del segmento di mercato."
+        "description": "Schema Pydantic per un segmento di mercato TeamSystem (`PmsMarketSegmentSchema`).\n\nAttributes:\n    id (str): Identificativo univoco TeamSystem (`MarketSegment.id`).\n    name (str): Denominazione del segmento di mercato.\n    color (str): Eventuale colore esadecimale del segmento.\n    order (int): Ordine di visualizzazione."
       },
       "PmsMeetingRoomReservationItemSchema": {
         "properties": {
@@ -18852,6 +19261,48 @@
         "title": "PmsRequestHeadersWriteSchema",
         "description": "Schema Pydantic `PmsRequestHeadersWriteSchema` per salvare gli header HTTP personalizzati di TeamSystem PMS (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    headers (dict[str, str]): Mappa chiave-valore degli header HTTP personalizzati per Playwright e Layer 1 GraphQL."
       },
+      "PmsReservationMetadataResponseSchema": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "live"
+          },
+          "market_segments": {
+            "items": {
+              "$ref": "#/components/schemas/PmsMarketSegmentSchema"
+            },
+            "type": "array",
+            "title": "Market Segments"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PmsTagSchema"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "title": "PmsReservationMetadataResponseSchema",
+        "description": "Schema Pydantic per `GET /api/v1/pms/reservation-metadata` (`PmsReservationMetadataResponseSchema`).\n\nAttributes:\n    ok (bool): Esito chiamata HTTP.\n    source (str): Origine dati (`'live'` o `'fallback'`).\n    market_segments (list[PmsMarketSegmentSchema]): Segmenti di mercato della struttura.\n    tags (list[PmsTagSchema]): Tag prenotazione del tenant.\n    warning (Optional[str]): Eventuale avviso diagnostico."
+      },
       "PmsReservationRequestSchema": {
         "properties": {
           "document_id": {
@@ -19130,6 +19581,131 @@
             ],
             "title": "Company Name"
           },
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "agency_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Id"
+          },
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
+          "agency_iata_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Iata Code"
+          },
+          "booker_differs_from_guest": {
+            "type": "boolean",
+            "title": "Booker Differs From Guest",
+            "default": false
+          },
+          "main_guest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Guest Id"
+          },
+          "main_guest_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Guest First Name"
+          },
+          "main_guest_last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Guest Last Name"
+          },
+          "main_guest_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Guest Email"
+          },
+          "main_guest_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Guest Phone"
+          },
+          "billing_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PmsBillingInfoSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fiscal_type_for_advances": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Type For Advances"
+          },
           "market_segment_id": {
             "anyOf": [
               {
@@ -19140,6 +19716,68 @@
               }
             ],
             "title": "Market Segment Id"
+          },
+          "tags_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags Ids"
+          },
+          "voucher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voucher"
+          },
+          "pa_cig": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pa Cig"
+          },
+          "pa_cup": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pa Cup"
+          },
+          "pa_order": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pa Order"
+          },
+          "pa_id_documento": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pa Id Documento"
           },
           "allow_meeting_overbooking": {
             "type": "boolean",
@@ -19580,6 +20218,35 @@
         "type": "object",
         "title": "PmsSyncRoomGuestsRequestSchema",
         "description": "Schema Pydantic per l'aggiornamento/sovrascrittura degli ospiti in un alloggio PMS (`PmsSyncRoomGuestsRequestSchema`).\n\nAttributes:\n    guests (list[dict[str, Any]]): Elenco ordinato (`Ospite 1..N`) serializzato da `ExtractedGuestData.to_dict()`.\n    unattended (bool): Se `True`, esegue senza browser interattivo in caso di sfida sicurezza.\n    operation_id (Optional[str]): ID operazione opzionale per tracciamento avanzamento."
+      },
+      "PmsTagSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "color": {
+            "type": "string",
+            "title": "Color",
+            "default": ""
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "PmsTagSchema",
+        "description": "Schema Pydantic per un tag prenotazione TeamSystem (`PmsTagSchema`).\n\nAttributes:\n    id (str): Identificativo univoco TeamSystem (`Tag.id`).\n    label (str): Etichetta visibile del tag.\n    color (str): Eventuale colore esadecimale del tag.\n    order (int): Ordine di visualizzazione."
       },
       "PmsTimeResourceAvailabilityRequestSchema": {
         "properties": {

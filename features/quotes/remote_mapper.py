@@ -639,6 +639,11 @@ def build_thin_client_pms_reservation_request(
 
     existing_pms_code: Optional[str] = None
     convert_existing = False
+    persisted_meta: dict[str, Any] = (
+        dict(doc_payload.get("pms_metadata") or {})
+        if isinstance(doc_payload.get("pms_metadata"), dict)
+        else {}
+    )
     if doc_payload.get("pms_inserted_at"):
         own_code = extract_pms_numeric_code(doc_payload.get("pms_insertion_notes"))
         if own_code:
@@ -650,11 +655,14 @@ def build_thin_client_pms_reservation_request(
         try:
             try:
                 src_quote = client.core.get_quote_by_hash(saved_doc.source_quote_hash)
-                if isinstance(src_quote, dict) and src_quote.get("pms_inserted_at"):
-                    matched = extract_pms_numeric_code(src_quote.get("pms_insertion_notes"))
-                    if matched:
-                        existing_pms_code = matched
-                        convert_existing = True
+                if isinstance(src_quote, dict):
+                    if not persisted_meta and isinstance(src_quote.get("pms_metadata"), dict):
+                        persisted_meta = dict(src_quote["pms_metadata"])
+                    if src_quote.get("pms_inserted_at"):
+                        matched = extract_pms_numeric_code(src_quote.get("pms_insertion_notes"))
+                        if matched:
+                            existing_pms_code = matched
+                            convert_existing = True
             except Exception:
                 pass
             if not existing_pms_code:
@@ -675,7 +683,7 @@ def build_thin_client_pms_reservation_request(
 
     gw_provider = getattr(sys_settings, "payment_gateway_provider", None) or "teya"
     gw_name = get_payment_gateway_display_name(gw_provider)
-    return build_pms_reservation_request_from_domain(
+    req = build_pms_reservation_request_from_domain(
         saved_doc,
         catalog_items_by_type=catalog_items_by_type,
         reservation_note_template=getattr(sys_settings, "pms_reservation_note_template", None) or "",
@@ -691,6 +699,46 @@ def build_thin_client_pms_reservation_request(
         existing_pms_code=existing_pms_code,
         convert_existing_option=convert_existing,
     )
+    if persisted_meta:
+        from dataclasses import replace as dataclass_replace
+        from services.contracts.pms import PmsBillingInfo
+
+        try:
+            billing_obj = PmsBillingInfo.from_dict(persisted_meta.get("billing_info"))
+        except Exception:
+            billing_obj = None
+        raw_tags = persisted_meta.get("tags_ids") or ()
+        tags_tuple = tuple(str(t).strip() for t in raw_tags if str(t or "").strip())
+        booker_diff = bool(persisted_meta.get("booker_differs_from_guest", False))
+        mg_id = str(persisted_meta.get("main_guest_id") or "").strip() or None
+        mg_fn = str(persisted_meta.get("main_guest_first_name") or "").strip() or None
+        mg_ln = str(persisted_meta.get("main_guest_last_name") or "").strip() or None
+        if booker_diff and not (mg_id or (mg_fn and mg_ln)):
+            booker_diff = False
+        req = dataclass_replace(
+            req,
+            company_id=str(persisted_meta.get("company_id") or "").strip() or req.company_id,
+            company_name=str(persisted_meta.get("company_name") or "").strip() or req.company_name,
+            agency_id=str(persisted_meta.get("agency_id") or "").strip() or req.agency_id,
+            agency_name=str(persisted_meta.get("agency_name") or "").strip() or req.agency_name,
+            agency_iata_code=str(persisted_meta.get("agency_iata_code") or "").strip() or req.agency_iata_code,
+            booker_differs_from_guest=booker_diff,
+            main_guest_id=mg_id if booker_diff else None,
+            main_guest_first_name=mg_fn if booker_diff else None,
+            main_guest_last_name=mg_ln if booker_diff else None,
+            main_guest_email=(str(persisted_meta.get("main_guest_email") or "").strip() or None) if booker_diff else None,
+            main_guest_phone=(str(persisted_meta.get("main_guest_phone") or "").strip() or None) if booker_diff else None,
+            billing_info=billing_obj,
+            fiscal_type_for_advances=str(persisted_meta.get("fiscal_type_for_advances") or "").strip() or None,
+            market_segment_id=str(persisted_meta.get("market_segment_id") or "").strip() or req.market_segment_id,
+            tags_ids=tags_tuple,
+            voucher=str(persisted_meta.get("voucher") or "").strip() or None,
+            pa_cig=str(persisted_meta.get("pa_cig") or "").strip() or None,
+            pa_cup=str(persisted_meta.get("pa_cup") or "").strip() or None,
+            pa_order=str(persisted_meta.get("pa_order") or "").strip() or None,
+            pa_id_documento=str(persisted_meta.get("pa_id_documento") or "").strip() or None,
+        )
+    return req
 
 
 def build_thin_client_pms_reservation_request_for_series_group(
