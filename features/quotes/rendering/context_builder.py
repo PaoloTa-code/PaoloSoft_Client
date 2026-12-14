@@ -178,6 +178,15 @@ class DocumentContextBuilder:
             prop_sub_full, prop_disc_full, prop_grand_full = document.calculate_proposal_breakdown(room)
 
             eff_stay = room.get_effective_stay(ref_stay)
+            has_var_daily = bool(getattr(room, "has_variable_daily_prices", False)) and not is_comp
+            daily_prices_ctx = [
+                {
+                    "day": d_iso,
+                    "day_str": f"{d_iso[8:10]}/{d_iso[5:7]}/{d_iso[0:4]}" if len(d_iso) == 10 else d_iso,
+                    "price": p_eur,
+                }
+                for d_iso, p_eur in (getattr(room, "daily_prices", ()) or ())
+            ]
             multi_flag = has_multiple_date_ranges if force_multi_dates is None else bool(force_multi_dates)
             has_custom_dates = bool(
                 multi_flag
@@ -260,6 +269,9 @@ class DocumentContextBuilder:
                 "rate_type": room.rate_type.value,
                 "is_complimentary": is_comp,
                 "complimentary_label": complimentary_lbl,
+                "has_daily_prices": bool(daily_prices_ctx) and not is_comp,
+                "has_variable_daily_prices": has_var_daily,
+                "daily_prices": daily_prices_ctx,
                 "unit_label": (
                     per_night_lbl
                     if room.rate_type.value == "PER_NIGHT"
@@ -270,7 +282,11 @@ class DocumentContextBuilder:
                 "rate_display_str": (
                     complimentary_lbl
                     if is_comp
-                    else f"{room.unit_price:.2f} euro ({per_night_lbl if room.rate_type.value == 'PER_NIGHT' else per_stay_lbl})"
+                    else (
+                        f"{line_tot:.2f} euro"
+                        if has_var_daily
+                        else f"{room.unit_price:.2f} euro ({per_night_lbl if room.rate_type.value == 'PER_NIGHT' else per_stay_lbl})"
+                    )
                 ),
                 "proposal_number": idx,
                 "proposal_label": proposal_label,
@@ -279,6 +295,9 @@ class DocumentContextBuilder:
                 "proposal_full_subtotal": prop_sub_full,
                 "proposal_full_discount": prop_disc_full,
                 "proposal_with_extras_total": prop_grand_full,
+                "proposal_has_strikethrough": bool(
+                    prop_disc_full > 0 and prop_sub_full > prop_grand_full
+                ),
             }
 
         rooms_ctx = [_build_room_ctx(room, i) for i, room in enumerate(document.rooms, start=1)]
@@ -686,6 +705,9 @@ class DocumentContextBuilder:
             "discount_reason": document.discount.reason,
             "discount_amount": discount_savings,
             "discount_savings": discount_savings,
+            "has_strikethrough_total": bool(
+                discount_savings > 0 and document.subtotal > document.grand_total
+            ),
             "grand_total": document.grand_total,
             "caparra_amount": document.caparra_amount if is_conf else 0.0,
             "payment_link_url": safe_pay_url,
@@ -800,8 +822,21 @@ def _format_supplement_pricing_detail(
     logic = getattr(supp, "pricing_logic", PricingLogic.PER_STAY)
     unit_price = round_currency(float(getattr(supp, "default_price", 0.0) or 0.0))
     qty = max(1, int(getattr(supp, "quantity", 1) or 1))
-    nights = max(1, int(getattr(stay, "nights", 1) or 1))
-    days = nights + 1
+    eff_dur_fn = getattr(supp, "effective_duration_units", None)
+    if callable(eff_dur_fn) and logic in (
+        PricingLogic.PER_NIGHT,
+        PricingLogic.PER_PERSON_PER_NIGHT,
+    ):
+        nights = max(1, int(eff_dur_fn(stay)))
+    else:
+        nights = max(1, int(getattr(stay, "nights", 1) or 1))
+    if callable(eff_dur_fn) and logic in (
+        PricingLogic.PER_DAY,
+        PricingLogic.PER_PERSON_PER_DAY,
+    ):
+        days = max(1, int(eff_dur_fn(stay)))
+    else:
+        days = nights + 1
     guests = max(1, int(getattr(party, "total_guests", 1) or 1))
 
     night_sg = str(labels.get("unit_night_sg") or ("notte" if is_it else "night"))

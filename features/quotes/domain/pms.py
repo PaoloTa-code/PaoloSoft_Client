@@ -172,7 +172,10 @@ def build_pms_bill_charges_from_document(
         if unit_price <= 0.0:
             continue
         qty = supp.calculate_effective_pms_quantity(eff_stay, eff_party)
-        desc = str(getattr(supp, "pms_description", "") or supp.snapshot_supplement_name or "").strip()
+        if bool(getattr(supp, "is_name_custom", False)) and str(supp.snapshot_supplement_name or "").strip():
+            desc = str(supp.snapshot_supplement_name).strip()
+        else:
+            desc = str(getattr(supp, "pms_description", "") or supp.snapshot_supplement_name or "").strip()
         cat_name = str(getattr(supp, "pms_charge_category_name", "") or "").strip() or "Servizi"
         charges.append(
             PmsBillChargeItem(
@@ -665,6 +668,7 @@ def build_pms_reservation_request_from_domain(
                 cleaning_note=room.cleaning_note or cleaning_note_template or "",
                 meal_note=room.meal_note or meal_note_template or "",
                 pms_room_code=room_pms_code,
+                daily_prices=tuple(getattr(room, "daily_prices", ()) or ()),
             )
         )
 

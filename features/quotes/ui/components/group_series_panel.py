@@ -610,6 +610,7 @@ class GroupSeriesPanel(QWidget):
             "check_in": comp.check_in_date.toPyDate(),
             "check_out": comp.check_out_date.toPyDate(),
             "is_complimentary": is_foc,
+            "daily_prices": list(comp.get_daily_prices()),
             "stay_note": comp.stay_note_edit.text().strip(),
             "cleaning_note": comp.cleaning_note_edit.text().strip(),
             "meal_note": comp.meal_note_edit.text().strip(),
@@ -647,6 +648,8 @@ class GroupSeriesPanel(QWidget):
             "quantity": qty,
             "unit_price": float(comp.price_spin.value()),
             "pricing_logic": comp.pricing_logic.value,
+            "duration_units": getattr(comp, "duration_units", None),
+            "is_name_custom": bool(getattr(comp, "is_name_custom", False)),
             "pms_product_id": meta.get("pms_product_id"),
             "pms_charge_category_id": meta.get("pms_charge_category_id"),
             "pms_charge_category_name": str(meta.get("pms_charge_category_name") or ""),
@@ -783,7 +786,10 @@ class GroupSeriesPanel(QWidget):
 
         is_foc = bool(r_draft.get("is_complimentary", False))
         comp.complimentary_check.setChecked(is_foc)
-        comp.price_spin.setValue(0.0 if is_foc else max(0.0, float(r_draft.get("unit_price") or 0.0)))
+        if not is_foc and r_draft.get("daily_prices"):
+            comp.set_daily_prices(r_draft["daily_prices"], auto_expand=True)
+        else:
+            comp.price_spin.setValue(0.0 if is_foc else max(0.0, float(r_draft.get("unit_price") or 0.0)))
 
         comp.stay_note_edit.setText(str(r_draft.get("stay_note") or ""))
         comp.cleaning_note_edit.setText(str(r_draft.get("cleaning_note") or ""))
@@ -798,6 +804,32 @@ class GroupSeriesPanel(QWidget):
         comp.connect_signals(self._on_active_group_data_changed)
         return comp
 
+    def _get_active_group_nights_and_guests(self) -> tuple[int, int]:
+        """Calcola notti e ospiti correnti del gruppo aperto nell'editor (`_get_active_group_nights_and_guests`).
+
+        Returns:
+            tuple[int, int]: Coppia `(stay_nights, total_guests)` entrambi `>= 1`.
+        """
+        cin = self.group_cin_edit.date().toPyDate()
+        cout = self.group_cout_edit.date().toPyDate()
+        nights = max(1, (cout - cin).days)
+        guests = (
+            max(
+                1,
+                sum((r.adults + r.children + r.infants) * r.quantity for r in self._active_room_rows),
+            )
+            if self._active_room_rows
+            else 2
+        )
+        return nights, guests
+
+    def _sync_active_group_supplements_context(self) -> None:
+        """Aggiorna notti e ospiti correnti su tutte le righe supplemento del gruppo attivo (`_sync_active_group_supplements_context`)."""
+        nights, guests = self._get_active_group_nights_and_guests()
+        for s_comp in self._active_supp_rows:
+            if hasattr(s_comp, "update_stay_context"):
+                s_comp.update_stay_context(nights, guests)
+
     def _create_supp_row_from_draft(self, s_draft: dict[str, Any]) -> SupplementRowComponent:
         """Istanzia una `SupplementRowComponent` attiva per il gruppo corrente (`_create_supp_row_from_draft`).
 
@@ -811,12 +843,16 @@ class GroupSeriesPanel(QWidget):
         spec.setdefault("unit_price", float(spec.get("default_price", 0.0) or 0.0))
         spec.setdefault("quantity", 1)
         spec.setdefault("pricing_logic", "PER_STAY")
+        stay_nights, total_guests = self._get_active_group_nights_and_guests()
         comp = SupplementRowComponent(
             spec,
             on_change=self._on_active_group_data_changed,
             max_quantity=50,
             on_remove=self._remove_supp_from_active_group,
-            is_custom_row=True,
+            on_duplicate=self._duplicate_supp_in_active_group,
+            is_custom_row=bool(spec.get("supplement_id") is None),
+            stay_nights=stay_nights,
+            total_guests=total_guests,
         )
         comp.checkbox.setChecked(True)
         comp.widget.show()
@@ -945,6 +981,7 @@ class GroupSeriesPanel(QWidget):
                     ),
                     custom_stay=StayPeriod(r_cin, r_cout),
                     is_complimentary=is_foc,
+                    daily_prices=r.get("daily_prices") or (),
                 )
             )
 
@@ -954,6 +991,7 @@ class GroupSeriesPanel(QWidget):
                 logic = PricingLogic(str(s.get("pricing_logic") or "PER_STAY"))
             except ValueError:
                 logic = PricingLogic.PER_STAY
+            raw_dur = s.get("duration_units")
             supps_dom.append(
                 AbstractSupplement.create(
                     supplement_id=s.get("supplement_id"),
@@ -961,6 +999,8 @@ class GroupSeriesPanel(QWidget):
                     default_price=max(0.0, float(s.get("unit_price", s.get("default_price", 0.0)) or 0.0)),
                     pricing_logic=logic,
                     snapshot_supplement_name=str(s.get("name") or ""),
+                    duration_units=(int(raw_dur) if raw_dur is not None and int(raw_dur) > 0 else None),
+                    is_name_custom=bool(s.get("is_name_custom", False)),
                 )
             )
 
@@ -1174,6 +1214,7 @@ class GroupSeriesPanel(QWidget):
         """Gestisce le modifiche provenienti da righe camera o supplementi del gruppo attivo (`_on_active_group_data_changed`)."""
         if self._internal_updating:
             return
+        self._sync_active_group_supplements_context()
         self._refresh_active_row_in_table()
         self._update_collapsible_headers()
         self._emit_change()
@@ -1258,6 +1299,24 @@ class GroupSeriesPanel(QWidget):
         comp = self._create_supp_row_from_draft(spec)
         self.active_supps_layout.addWidget(comp.widget)
         self._active_supp_rows.append(comp)
+        self._update_collapsible_headers()
+        self._refresh_active_row_in_table()
+        self._emit_change()
+
+    def _duplicate_supp_in_active_group(self, source_comp: SupplementRowComponent) -> None:
+        """Duplica una riga supplemento nel gruppo attivo posizionando il clone subito sotto (`_duplicate_supp_in_active_group`).
+
+        Args:
+            source_comp (SupplementRowComponent): Riga sorgente da duplicare.
+        """
+        spec = source_comp.export_spec()
+        comp = self._create_supp_row_from_draft(spec)
+        try:
+            idx = self._active_supp_rows.index(source_comp) + 1
+        except ValueError:
+            idx = len(self._active_supp_rows)
+        self.active_supps_layout.insertWidget(idx, comp.widget)
+        self._active_supp_rows.insert(idx, comp)
         self._update_collapsible_headers()
         self._refresh_active_row_in_table()
         self._emit_change()
@@ -1616,6 +1675,7 @@ class GroupSeriesPanel(QWidget):
                         "check_in": r_cin,
                         "check_out": r_cout,
                         "is_complimentary": is_comp,
+                        "daily_prices": list(rr.get("daily_prices") or []),
                         "stay_note": str(rr.get("stay_note") or ""),
                         "cleaning_note": str(rr.get("cleaning_note") or ""),
                         "meal_note": str(rr.get("meal_note") or ""),
@@ -1654,6 +1714,12 @@ class GroupSeriesPanel(QWidget):
                         "quantity": max(1, int(sr.get("quantity") or 1)),
                         "unit_price": float(sr.get("default_price", sr.get("unit_price", 0.0)) or 0.0),
                         "pricing_logic": str(sr.get("pricing_logic") or "PER_STAY"),
+                        "duration_units": (
+                            int(sr["duration_units"])
+                            if sr.get("duration_units") is not None and int(sr["duration_units"]) > 0
+                            else None
+                        ),
+                        "is_name_custom": bool(sr.get("is_name_custom", False)),
                         "pms_product_id": sr.get("pms_product_id"),
                         "pms_charge_category_id": sr.get("pms_charge_category_id"),
                         "pms_charge_category_name": str(sr.get("pms_charge_category_name") or ""),
@@ -1916,6 +1982,7 @@ class GroupSeriesPanel(QWidget):
                         cleaning_note=str(rr.get("cleaning_note") or ""),
                         meal_note=str(rr.get("meal_note") or ""),
                         is_complimentary=is_foc,
+                        daily_prices=rr.get("daily_prices") or (),
                     )
                 )
 
@@ -1927,15 +1994,17 @@ class GroupSeriesPanel(QWidget):
                     logic = PricingLogic(str(sr.get("pricing_logic") or "PER_STAY"))
                 except ValueError:
                     logic = PricingLogic.PER_STAY
+                is_custom_nm = bool(sr.get("is_name_custom", False))
                 s_name = str(sr.get("name") or "").strip()
                 s_desc = str(sr.get("description") or "").strip()
                 if s_obj is not None:
-                    if not s_name:
-                        s_name = s_obj.get_localized("name", lang)
+                    if not is_custom_nm:
+                        s_name = s_obj.get_localized("name", lang) or s_name
                     if not s_desc:
                         s_desc = s_obj.get_localized("description", lang)
                 if not s_name:
                     s_name = "Supplemento"
+                raw_dur = sr.get("duration_units")
                 domain_supps.append(
                     AbstractSupplement.create(
                         supplement_id=int(sid) if sid is not None else None,
@@ -1951,9 +2020,11 @@ class GroupSeriesPanel(QWidget):
                         pms_charge_category_name=str(sr.get("pms_charge_category_name") or "").strip(),
                         pms_vat_id=(str(sr["pms_vat_id"]).strip() if sr.get("pms_vat_id") else None),
                         pms_vat_rate=(float(sr["pms_vat_rate"]) if sr.get("pms_vat_rate") is not None else None),
-                        pms_description=str(sr.get("pms_description") or "").strip() or s_name,
+                        pms_description=(s_name if is_custom_nm else (str(sr.get("pms_description") or "").strip() or s_name)),
                         send_to_pms=bool(sr.get("send_to_pms", False)),
                         target_room_index=sr.get("target_room_index"),
+                        duration_units=(int(raw_dur) if raw_dur is not None and int(raw_dur) > 0 else None),
+                        is_name_custom=is_custom_nm,
                     )
                 )
 

@@ -172,6 +172,9 @@ def _serialize_room_payload(r: RoomLineItem) -> dict[str, Any]:
         "cleaning_note": r.cleaning_note,
         "meal_note": r.meal_note,
         "is_complimentary": bool(getattr(r, "is_complimentary", False)),
+        "daily_prices": [
+            {"day": d, "price": p} for d, p in (getattr(r, "daily_prices", ()) or ())
+        ],
     }
 
 
@@ -199,6 +202,8 @@ def _serialize_supplement_payload(s: Any) -> dict[str, Any]:
         "pms_description": s.pms_description,
         "send_to_pms": bool(s.send_to_pms),
         "target_room_index": s.target_room_index,
+        "duration_units": getattr(s, "duration_units", None),
+        "is_name_custom": bool(getattr(s, "is_name_custom", False)),
     }
 
 
@@ -243,6 +248,7 @@ def _deserialize_room_payload(rr: dict[str, Any]) -> RoomLineItem:
         cleaning_note=str(rr.get("cleaning_note") or ""),
         meal_note=str(rr.get("meal_note") or ""),
         is_complimentary=is_comp,
+        daily_prices=rr.get("daily_prices") or (),
     )
 
 
@@ -276,6 +282,12 @@ def _deserialize_supplement_payload(sr: dict[str, Any]):
             if sr.get("target_room_index") is not None
             else None
         ),
+        duration_units=(
+            int(sr["duration_units"])
+            if sr.get("duration_units") is not None and int(sr["duration_units"]) > 0
+            else None
+        ),
+        is_name_custom=bool(sr.get("is_name_custom", False)),
     )
 
 

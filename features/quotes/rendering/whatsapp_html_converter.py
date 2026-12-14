@@ -186,7 +186,7 @@ def decorate_whatsapp_line_with_icon(line: str) -> str:
         or (plain.startswith("_") and plain.endswith("_"))
     ):
         plain = plain[1:-1].strip()
-    low = plain.replace("*", "").replace("_", "").strip().lower()
+    low = plain.replace("*", "").replace("_", "").replace("~", "").strip().lower()
 
     for icon, prefixes in _WA_SUFFIX_ICONS:
         if low.startswith(prefixes):

@@ -344,6 +344,41 @@ class PmsRoomReservationItem:
     cleaning_note: str = ""
     meal_note: str = ""
     pms_room_code: str = ""
+    daily_prices: tuple[tuple[str, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Normalizza `daily_prices` in coppie ordinate `(YYYY-MM-DD, eur)`."""
+        entries: dict[str, float] = {}
+        raw = self.daily_prices or ()
+        items = raw.items() if isinstance(raw, dict) else raw
+        for item in items:
+            day_raw: Any = None
+            price_raw: Any = None
+            if isinstance(item, dict):
+                day_raw = item.get("day") or item.get("date")
+                price_raw = item.get("price") if "price" in item else item.get("price_eur")
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                day_raw, price_raw = item[0], item[1]
+            if day_raw is None or price_raw is None:
+                continue
+            day_s = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw).strip()[:10]
+            try:
+                date.fromisoformat(day_s)
+                entries[day_s] = round_currency(max(0.0, float(price_raw)))
+            except (TypeError, ValueError):
+                continue
+        object.__setattr__(self, "daily_prices", tuple(sorted(entries.items(), key=lambda pair: pair[0])))
+
+    @property
+    def has_variable_daily_prices(self) -> bool:
+        """Indica se la camera prevede tariffe giornaliere diverse tra le notti (`has_variable_daily_prices`).
+
+        Returns:
+            bool: `True` se esistono almeno due prezzi giornalieri distinti al centesimo.
+        """
+        if len(self.daily_prices) < 2:
+            return False
+        return len({int(round(p * 100)) for _, p in self.daily_prices}) > 1
 
     @property
     def per_unit_agreed_price(self) -> float:
@@ -354,6 +389,105 @@ class PmsRoomReservationItem:
         """
         qty = max(1, self.quantity)
         return round_currency(self.agreed_total_price / qty)
+
+
+def compute_manual_daily_prices_payload(
+    check_in: date,
+    check_out: date,
+    total_price_eur: float,
+    *,
+    daily_prices: Optional[Any] = None,
+) -> list[dict[str, Any]]:
+    """Costruisce l'array `manualDailyPrices` (`[{"day": "YYYY-MM-DD", "price": <cent>}]`) per TeamSystem (`compute_manual_daily_prices_payload`).
+
+    Se `daily_prices` copre tutte le notti nell'intervallo `[check_in, check_out)`, mantiene le tariffe
+    giornaliere originali e, qualora `total_price_eur` differisca dalla loro somma (es. sconto PaoloSoft),
+    applica la differenza come variazione fissa uguale per ogni notte in centesimi interi, applicando una
+    redistribuzione iterativa *zero-floor* (`price >= 0`) così che nessuna notte scenda in negativo e
+    `sum(price) == round(total_price_eur * 100)`.
+    In assenza di `daily_prices` coerenti con l'intervallo, distribuisce uniformemente `total_price_eur`
+    con allocazione degli eventuali centesimi di resto sulle ultime notti.
+
+    Args:
+        check_in (date): Data di arrivo dell'alloggio.
+        check_out (date): Data di partenza dell'alloggio.
+        total_price_eur (float): Prezzo totale unitario concordato in Euro.
+        daily_prices (Optional[Any]): Eventuali tariffe giornaliere `(day, price_eur)` o `{"day": ..., "price": ...}`.
+
+    Returns:
+        list[dict[str, Any]]: Lista ordinata `[{"day": "YYYY-MM-DD", "price": int_cents}]`.
+    """
+    from datetime import timedelta
+
+    nights = max(1, (check_out - check_in).days)
+    target_cents = max(0, int(round(round_currency(total_price_eur) * 100)))
+    expected_days = [(check_in + timedelta(days=offset)).isoformat() for offset in range(nights)]
+
+    parsed_map: dict[str, int] = {}
+    if daily_prices:
+        items = daily_prices.items() if isinstance(daily_prices, dict) else daily_prices
+        for item in items:
+            d_raw: Any = None
+            p_raw: Any = None
+            if isinstance(item, dict):
+                d_raw = item.get("day") or item.get("date")
+                p_raw = item.get("price") if "price" in item else item.get("price_eur")
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                d_raw, p_raw = item[0], item[1]
+            if d_raw is None or p_raw is None:
+                continue
+            d_iso = d_raw.isoformat() if isinstance(d_raw, date) else str(d_raw).strip()[:10]
+            try:
+                date.fromisoformat(d_iso)
+                p_cents = max(0, int(round(round_currency(float(p_raw)) * 100)))
+            except (TypeError, ValueError):
+                continue
+            parsed_map[d_iso] = p_cents
+
+    if parsed_map and all(d_iso in parsed_map for d_iso in expected_days):
+        prices_cents = [parsed_map[d_iso] for d_iso in expected_days]
+        diff = target_cents - sum(prices_cents)
+        if diff < 0:
+            remaining = -diff
+            while remaining > 0:
+                positive_idx = [idx for idx, val in enumerate(prices_cents) if val > 0]
+                if not positive_idx:
+                    break
+                share = remaining // len(positive_idx)
+                rem = remaining % len(positive_idx)
+                order = sorted(positive_idx, key=lambda i: (-prices_cents[i], i))
+                if share == 0:
+                    for i in order[:rem]:
+                        prices_cents[i] -= 1
+                        remaining -= 1
+                    break
+                extra_set = set(order[:rem])
+                deducted_any = False
+                for i in positive_idx:
+                    want = share + (1 if i in extra_set else 0)
+                    take = min(prices_cents[i], want)
+                    if take > 0:
+                        prices_cents[i] -= take
+                        remaining -= take
+                        deducted_any = True
+                if not deducted_any:
+                    break
+        elif diff > 0:
+            share = diff // nights
+            rem = diff % nights
+            for idx in range(nights):
+                prices_cents[idx] += share + (1 if idx >= (nights - rem) else 0)
+        return [{"day": d_iso, "price": int(c)} for d_iso, c in zip(expected_days, prices_cents)]
+
+    base_cents = target_cents // nights
+    remainder = target_cents % nights
+    return [
+        {
+            "day": d_iso,
+            "price": base_cents + (1 if i >= (nights - remainder) else 0),
+        }
+        for i, d_iso in enumerate(expected_days)
+    ]
 
 
 _PMS_TIME_HHMM_RE = re.compile(r"^\s*(\d{1,2})[:.](\d{2})(?::\d{2})?\s*$")
@@ -1754,6 +1888,30 @@ class RawScrapedRoomOffer:
     cancellation_summary: Optional[str] = None
     image_url: Optional[str] = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    daily_prices: tuple[tuple[str, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Normalizza `daily_prices` in coppie ordinate `(YYYY-MM-DD, eur)`."""
+        entries: dict[str, float] = {}
+        raw = self.daily_prices or ()
+        items = raw.items() if isinstance(raw, dict) else raw
+        for item in items:
+            day_raw: Any = None
+            price_raw: Any = None
+            if isinstance(item, dict):
+                day_raw = item.get("day") or item.get("date")
+                price_raw = item.get("price") if "price" in item else item.get("price_eur")
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                day_raw, price_raw = item[0], item[1]
+            if day_raw is None or price_raw is None:
+                continue
+            day_s = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw).strip()[:10]
+            try:
+                date.fromisoformat(day_s)
+                entries[day_s] = round_currency(max(0.0, float(price_raw)))
+            except (TypeError, ValueError):
+                continue
+        object.__setattr__(self, "daily_prices", tuple(sorted(entries.items(), key=lambda pair: pair[0])))
 
 
 @dataclass(frozen=True)

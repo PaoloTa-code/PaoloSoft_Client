@@ -55,7 +55,10 @@ from features.quotes.domain.pms import (
     compute_net_room_prices,
     map_circuit_to_teamsystem,
 )
-from services.contracts.pms import normalize_pms_time_range
+from services.contracts.pms import (
+    compute_manual_daily_prices_payload,
+    normalize_pms_time_range,
+)
 from core.service_ports import get_pms_service_client
 
 TOTAL_PMS_STEPS = 10
@@ -360,12 +363,31 @@ class PmsInsertDialog(QDialog):
                 if pms_code_val
                 else ""
             )
+            daily_sub_html = ""
+            if getattr(r, "has_variable_daily_prices", False):
+                eff_daily = compute_manual_daily_prices_payload(
+                    r.check_in,
+                    r.check_out,
+                    r.per_unit_agreed_price,
+                    daily_prices=r.daily_prices,
+                )
+                chips = [
+                    f"{d['day'][8:10]}/{d['day'][5:7]}: € {int(d['price']) / 100.0:.2f}"
+                    for d in eff_daily
+                    if len(str(d.get("day") or "")) >= 10
+                ]
+                if chips:
+                    daily_sub_html = (
+                        f"<br><span style='color: #0369a1; font-size: 11px;'>"
+                        f"&nbsp;&nbsp;&nbsp;&nbsp;📅 {html.escape(self.tr('Tariffe per notte (PMS)'))}: "
+                        f"{html.escape(' · '.join(chips))}</span>"
+                    )
             rooms_html_lines.append(
                 f"• <b>Camera {idx}:</b> {qty_txt}{html.escape(r.room_name)}{pms_map_badge} — "
                 f"<i>{html.escape(r.rate_plan_name)}</i> — "
                 f"{html.escape(r.board_basis_name)} ({', '.join(pax_parts)}, "
                 f"{r.check_in.strftime('%d/%m/%Y')} → {r.check_out.strftime('%d/%m/%Y')}) "
-                f"— <b>€ {r.agreed_total_price:.2f}</b>"
+                f"— <b>€ {r.agreed_total_price:.2f}</b>{daily_sub_html}"
             )
 
         meetings_html_lines = []
@@ -798,7 +820,7 @@ class PmsInsertDialog(QDialog):
         vbox.setSpacing(6)
 
         total_rows = len(raw_charges) + len(complimentary_items)
-        self.pos_charges_table = QTableWidget(total_rows, 6)
+        self.pos_charges_table = QTableWidget(total_rows, 7)
         self.pos_charges_table.setHorizontalHeaderLabels(
             [
                 self.tr("Invia"),
@@ -807,6 +829,7 @@ class PmsInsertDialog(QDialog):
                 self.tr("Qtà × Prezzo"),
                 self.tr("Totale"),
                 self.tr("Destinazione Conto"),
+                self.tr("Data competenza"),
             ]
         )
         self.pos_charges_table.verticalHeader().setVisible(False)
@@ -817,7 +840,13 @@ class PmsInsertDialog(QDialog):
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         self.pos_charges_table.setMaximumHeight(min(170, max(78, 34 + total_rows * 30)))
+
+        min_comp_d = self.request.check_in
+        max_comp_d = max(self.request.check_in, self.request.check_out)
+        q_min_comp = QDate(min_comp_d.year, min_comp_d.month, min_comp_d.day)
+        q_max_comp = QDate(max_comp_d.year, max_comp_d.month, max_comp_d.day)
 
         room_targets: list[tuple[Optional[int], str]] = [
             (None, self.tr("Conto Principale (MAIN)"))
@@ -869,12 +898,28 @@ class PmsInsertDialog(QDialog):
             target_combo.setEnabled(len(room_targets) > 2)
             self.pos_charges_table.setCellWidget(row_idx, 5, target_combo)
 
+            init_comp_d = chg.competence_date or min_comp_d
+            if init_comp_d < min_comp_d:
+                init_comp_d = min_comp_d
+            elif init_comp_d > max_comp_d:
+                init_comp_d = max_comp_d
+            comp_date_edit = QDateEdit()
+            comp_date_edit.setCalendarPopup(True)
+            comp_date_edit.setDisplayFormat("dd/MM/yyyy")
+            comp_date_edit.setDateRange(q_min_comp, q_max_comp)
+            comp_date_edit.setDate(QDate(init_comp_d.year, init_comp_d.month, init_comp_d.day))
+            comp_date_edit.setToolTip(
+                self.tr("Data contabile di competenza dell'addebito sul conto PMS (tra check-in e check-out)")
+            )
+            self.pos_charges_table.setCellWidget(row_idx, 6, comp_date_edit)
+
             self._pos_charge_rows.append(
                 {
                     "is_complimentary": False,
                     "charge": chg,
                     "checkbox": cb,
                     "target_combo": target_combo,
+                    "competence_date_edit": comp_date_edit,
                 }
             )
             row_idx += 1
@@ -896,6 +941,7 @@ class PmsInsertDialog(QDialog):
                 (3, f"{comp_it['quantity']} × € 0.00"),
                 (4, self.tr("Incluso (0,00 €)")),
                 (5, self.tr("Omaggio — solo documento")),
+                (6, "—"),
             ):
                 it = QTableWidgetItem(txt)
                 it.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -934,7 +980,17 @@ class PmsInsertDialog(QDialog):
             chg: PmsBillChargeItem = entry["charge"]
             target_combo: QComboBox = entry["target_combo"]
             chosen_idx = target_combo.currentData()
-            out.append(replace(chg, target_room_index=chosen_idx))
+            comp_edit: Optional[QDateEdit] = entry.get("competence_date_edit")
+            chosen_comp_date = (
+                comp_edit.date().toPyDate() if comp_edit is not None else chg.competence_date
+            )
+            out.append(
+                replace(
+                    chg,
+                    target_room_index=chosen_idx,
+                    competence_date=chosen_comp_date,
+                )
+            )
         return tuple(out)
 
     def _compute_effective_resource_totals(self, has_pos_charges: bool) -> tuple[list[float], list[float]]:

@@ -73,6 +73,7 @@ def _execute_scrape_query(query: AvailabilityQuery) -> ScrapedAvailabilityResult
                 currency=o.currency,
                 cancellation_summary=o.cancellation_summary or "",
                 metadata=meta,
+                daily_prices=tuple(getattr(o, "daily_prices", ()) or ()),
             )
         )
     return ScrapedAvailabilityResult(
@@ -253,11 +254,16 @@ class GeneratorScrapingMixin:
                 target_row.loaded_board_snapshot = None
                 target_row.board_combo.setCurrentIndex(idx)
 
-        # 3. Apply Price matching row's rate_type
-        if target_row.rate_type_combo.currentData() == "PER_NIGHT":
-            target_row.price_spin.setValue(offer.per_night_price)
+        # 3. Apply Price (preserving variable per-night breakdown when returned by Booking Engine)
+        if getattr(offer, "has_variable_daily_prices", False):
+            target_row.set_daily_prices(offer.daily_prices, auto_expand=True)
         else:
-            target_row.price_spin.setValue(offer.total_stay_price)
+            if getattr(target_row, "has_daily_prices_enabled", False):
+                target_row.clear_daily_prices(emit_change=False)
+            if target_row.rate_type_combo.currentData() == "PER_NIGHT":
+                target_row.price_spin.setValue(offer.per_night_price)
+            else:
+                target_row.price_spin.setValue(offer.total_stay_price)
 
         # 4. Apply Rate Plan (with on-the-fly matcher fallback if needed)
         target_rp_id = offer.matched_rate_plan_id

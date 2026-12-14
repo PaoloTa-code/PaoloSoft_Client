@@ -1,5 +1,6 @@
 """Modulo `features/quotes/ui/generator/persistence_controller.py` dedicato a persistenza controller (del modulo Preventivi e Conferme)."""
 import logging
+from typing import Any
 from PyQt6.QtCore import QDate, QTime, QDateTime
 from PyQt6.QtWidgets import QMessageBox, QInputDialog
 
@@ -54,6 +55,56 @@ class GeneratorPersistenceMixin:
         finally:
             self.lang_combo.blockSignals(prev_b)
 
+    def _get_current_stay_nights_and_guests(self) -> tuple[int, int]:
+        """Calcola notti e ospiti correnti dal form del generatore per aggiornare i supplementi (`_get_current_stay_nights_and_guests`).
+
+        Returns:
+            tuple[int, int]: Coppia `(stay_nights, total_guests)` entrambi `>= 1`.
+        """
+        is_series = bool(getattr(self.current_mode, "is_group_series", False))
+        if is_series and hasattr(self, "group_series_panel"):
+            min_cin, max_cout = self.group_series_panel.get_date_bounds()
+            nights = max(1, (max_cout.toPyDate() - min_cin.toPyDate()).days)
+            return nights, 2
+        if self.room_inputs:
+            cins = [r.check_in_date.toPyDate() for r in self.room_inputs]
+            couts = [r.check_out_date.toPyDate() for r in self.room_inputs]
+            nights = max(1, (max(couts) - min(cins)).days)
+            is_multi = (
+                hasattr(self, "multi_option_check")
+                and self.multi_option_check.isChecked()
+                and not self.current_mode.is_group
+                and self.current_mode.kind == DocumentKind.QUOTATION
+            )
+            if is_multi:
+                guests = max(
+                    1,
+                    max(r.adults + r.children + r.infants for r in self.room_inputs),
+                )
+            else:
+                guests = max(
+                    1,
+                    sum((r.adults + r.children + r.infants) * r.quantity for r in self.room_inputs),
+                )
+            return nights, guests
+        cin = self._fallback_cin.date().toPyDate()
+        cout = self._fallback_cout.date().toPyDate()
+        return max(1, (cout - cin).days), 2
+
+    def _sync_supplements_stay_and_language(self, *, update_language: bool = False) -> None:
+        """Sincronizza notti soggiorno, numero ospiti e (opzionalmente) lingua su tutte le righe supplemento (`_sync_supplements_stay_and_language`).
+
+        Args:
+            update_language (bool): Se `True`, aggiorna il titolo localizzato sui supplementi di catalogo non personalizzati.
+        """
+        nights, guests = self._get_current_stay_nights_and_guests()
+        doc_lang = (self.lang_combo.currentText() if hasattr(self, "lang_combo") else "IT") or "IT"
+        for supp_comp in self.supp_inputs:
+            if hasattr(supp_comp, "update_stay_context"):
+                supp_comp.update_stay_context(nights, guests)
+            if update_language and hasattr(supp_comp, "apply_language"):
+                supp_comp.apply_language(doc_lang)
+
     def _on_room_changed(self, *_args) -> None:
         """Gestisce l'evento o il callback relativo a camera modificato (`_on_room_changed`) di `GeneratorPersistenceMixin`.
 
@@ -62,6 +113,7 @@ class GeneratorPersistenceMixin:
         """
         self.mark_dirty()
         self._update_room_titles()
+        self._sync_supplements_stay_and_language(update_language=False)
         self._update_validity_constraints()
         self.update_preview()
 
@@ -352,6 +404,7 @@ class GeneratorPersistenceMixin:
             finally:
                 self.check_out.blockSignals(prev_out_block)
 
+        self._sync_supplements_stay_and_language(update_language=False)
         self._update_validity_constraints()
         self.update_preview()
 
@@ -379,6 +432,7 @@ class GeneratorPersistenceMixin:
         self.auto_fill_ending_text()
         for m_inp in self.meeting_inputs:
             m_inp.populate_layouts(preserve_custom=False)
+        self._sync_supplements_stay_and_language(update_language=True)
         self.update_preview()
 
     def update_validity_default(self) -> None:
@@ -878,17 +932,6 @@ class GeneratorPersistenceMixin:
             if idx >= 0:
                 self.payment_combo.setCurrentIndex(idx)
 
-        max_supp_qty = bundle["max_supplement_quantity"]
-        for s in bundle["supplements"]:
-            supp_comp = SupplementRowComponent(
-                s,
-                on_change=self.on_user_field_changed,
-                max_quantity=max_supp_qty,
-                on_remove=self.remove_supplement_component,
-            )
-            self.supp_layout.addWidget(supp_comp.widget)
-            self.supp_inputs.append(supp_comp)
-            supp_comp.widget.hide()
         self.update_supp_selector_combo()
 
         for sec in bundle["sections"]:
@@ -913,48 +956,120 @@ class GeneratorPersistenceMixin:
         self._set_web_retrieve_visible(mode.supports_web_retrieval)
 
     def update_supp_selector_combo(self) -> None:
-        """Aggiorna e sincronizza supplemento selettore DOM menu a tendina (`update_supp_selector_combo`) di `GeneratorPersistenceMixin`.
-        """
+        """Aggiorna il selettore supplementi di catalogo mantenendoli sempre selezionabili per istanze multiple (`update_supp_selector_combo`)."""
         if not hasattr(self, "supp_selector_combo"):
             return
         self.supp_selector_combo.blockSignals(True)
         self.supp_selector_combo.clear()
         self.supp_selector_combo.addItem(self.tr("-- Seleziona supplemento da aggiungere --"), None)
 
-        supp_map = {s.id: s for s in CatalogHttpCache.get_items("supplements")}
         ui_lang = get_ui_lang_code()
-        for supp_comp in self.supp_inputs:
-            if not getattr(supp_comp, "is_custom_row", False) and not supp_comp.checkbox.isChecked():
-                supp = supp_map.get(supp_comp.supplement_id)
-                if supp:
-                    s_name = supp.get_localized("name", ui_lang)
-                    price = supp_comp.price_spin.value()
-                    logic_str = supp_comp.pricing_logic.value
-                    self.supp_selector_combo.addItem(
-                        f"{s_name} ({price:.2f} € - {logic_str})", supp_comp.supplement_id
-                    )
+        for supp in CatalogHttpCache.get_items("supplements"):
+            if supp.id is None:
+                continue
+            s_name = supp.get_localized("name", ui_lang)
+            price = float(getattr(supp, "default_price", 0.0) or 0.0)
+            raw_logic = getattr(supp, "pricing_logic", "PER_STAY")
+            logic_str = raw_logic.value if hasattr(raw_logic, "value") else str(raw_logic)
+            self.supp_selector_combo.addItem(
+                f"{s_name} ({price:.2f} € - {logic_str})", supp.id
+            )
         self.supp_selector_combo.blockSignals(False)
 
         has_active = any(c.checkbox.isChecked() for c in self.supp_inputs)
         if hasattr(self, "supp_empty_lbl"):
             self.supp_empty_lbl.setVisible(not has_active)
 
-    def add_selected_supplement(self) -> None:
-        """Esegue l'operazione di aggiunta selezionato supplemento (`add_selected_supplement`) di `GeneratorPersistenceMixin`.
+    def _create_supplement_component(
+        self,
+        source: object,
+        *,
+        is_custom_row: bool = False,
+        connect_signals: bool = True,
+        insert_index: int | None = None,
+    ) -> SupplementRowComponent:
+        """Istanzia e inserisce una nuova riga `SupplementRowComponent` nel layout supplementi (`_create_supplement_component`).
+
+        Args:
+            source (object): DTO catalogo `Supplement` oppure dizionario specifica salvata/POS/duplicata.
+            is_custom_row (bool): Flag riga custom/POS.
+            connect_signals (bool): Se `True`, collega subito `on_user_field_changed`.
+            insert_index (int | None): Posizione opzionale di inserimento (usata da `duplicate_supplement_component`).
+
+        Returns:
+            SupplementRowComponent: Componente creato e agganciato al layout.
         """
+        settings = CatalogHttpCache.get_system_settings()
+        max_supp_qty = getattr(settings, "max_supplement_quantity", None) or 20
+        stay_nights, total_guests = self._get_current_stay_nights_and_guests()
+        doc_lang = (self.lang_combo.currentText() if hasattr(self, "lang_combo") else "IT") or "IT"
+        change_cb = getattr(self, "on_user_field_changed", None)
+        comp = SupplementRowComponent(
+            source,
+            on_change=change_cb if connect_signals else None,
+            max_quantity=max_supp_qty,
+            on_remove=self.remove_supplement_component,
+            on_duplicate=self.duplicate_supplement_component,
+            is_custom_row=is_custom_row,
+            stay_nights=stay_nights,
+            total_guests=total_guests,
+            doc_lang=doc_lang,
+        )
+        comp.checkbox.setChecked(True)
+        comp.widget.show()
+        if insert_index is not None and 0 <= insert_index <= len(self.supp_inputs):
+            self.supp_layout.insertWidget(insert_index, comp.widget)
+            self.supp_inputs.insert(insert_index, comp)
+        else:
+            self.supp_layout.addWidget(comp.widget)
+            self.supp_inputs.append(comp)
+        return comp
+
+    def add_selected_supplement(self) -> None:
+        """Aggiunge una nuova istanza del supplemento di catalogo selezionato (`add_selected_supplement`)."""
         supp_id = self.supp_selector_combo.currentData()
         if not supp_id:
             return
-        target = next(
-            (c for c in self.supp_inputs if not getattr(c, "is_custom_row", False) and c.supplement_id == supp_id),
+        supp = next(
+            (s for s in CatalogHttpCache.get_items("supplements") if s.id == supp_id),
             None,
         )
-        if target:
-            target.checkbox.setChecked(True)
-            target.widget.show()
-            self.update_supp_selector_combo()
-            self.mark_dirty()
-            self.update_preview()
+        if supp is None:
+            return
+        self._create_supplement_component(supp, is_custom_row=False, connect_signals=True)
+        prev_b = self.supp_selector_combo.blockSignals(True)
+        try:
+            self.supp_selector_combo.setCurrentIndex(0)
+        finally:
+            self.supp_selector_combo.blockSignals(prev_b)
+        self.update_supp_selector_combo()
+        self.mark_dirty()
+        self.update_preview()
+
+    def duplicate_supplement_component(self, source_comp: SupplementRowComponent) -> SupplementRowComponent:
+        """Duplica una riga supplemento esistente inserendo il clone subito sotto l'originale (`duplicate_supplement_component`).
+
+        Args:
+            source_comp (SupplementRowComponent): Riga sorgente da duplicare.
+
+        Returns:
+            SupplementRowComponent: Nuova riga duplicata e agganciata al layout.
+        """
+        spec = source_comp.export_spec()
+        try:
+            insert_idx = self.supp_inputs.index(source_comp) + 1
+        except ValueError:
+            insert_idx = len(self.supp_inputs)
+        clone = self._create_supplement_component(
+            spec,
+            is_custom_row=bool(spec.get("is_custom_row", False)),
+            connect_signals=True,
+            insert_index=insert_idx,
+        )
+        self.update_supp_selector_combo()
+        self.mark_dirty()
+        self.update_preview()
+        return clone
 
     def open_pos_picker_dialog(self, *, start_generic: bool = False) -> None:
         """Apre il selettore addebiti POS / Generico e aggiunge la riga scelta al documento (`open_pos_picker_dialog`).
@@ -976,29 +1091,21 @@ class GeneratorPersistenceMixin:
         *,
         update_ui: bool = True,
     ) -> SupplementRowComponent:
-        """Aggiunge dinamicamente una riga addebito POS o generica on-the-spot (`add_custom_supplement_row`).
+        """Aggiunge dinamicamente una riga addebito POS, generica o istanza da catalogo salvata (`add_custom_supplement_row`).
 
         Args:
-            spec (dict[str, Any]): Specifica campi (`name`, `unit_price`, `pricing_logic`, `quantity`, `pms_*`).
+            spec (dict[str, Any]): Specifica campi (`name`, `unit_price`, `pricing_logic`, `quantity`, `duration_units`, `pms_*`).
             update_ui (bool): Se `True`, segna modificato e aggiorna l'anteprima live.
 
         Returns:
             SupplementRowComponent: Componente riga creato e inserito nel pannello supplementi.
         """
-        settings = CatalogHttpCache.get_system_settings()
-        max_supp_qty = getattr(settings, "max_supplement_quantity", None) or 20
-        change_cb = getattr(self, "on_user_field_changed", None)
-        comp = SupplementRowComponent(
+        is_custom = spec.get("supplement_id") is None
+        comp = self._create_supplement_component(
             spec,
-            on_change=change_cb if update_ui else None,
-            max_quantity=max_supp_qty,
-            on_remove=self.remove_supplement_component,
-            is_custom_row=True,
+            is_custom_row=is_custom,
+            connect_signals=update_ui,
         )
-        comp.checkbox.setChecked(True)
-        comp.widget.show()
-        self.supp_layout.addWidget(comp.widget)
-        self.supp_inputs.append(comp)
         self.update_supp_selector_combo()
         if update_ui:
             self.mark_dirty()
@@ -1006,19 +1113,15 @@ class GeneratorPersistenceMixin:
         return comp
 
     def remove_supplement_component(self, comp: SupplementRowComponent) -> None:
-        """Rimuove o azzera supplemento componente (`remove_supplement_component`) di `GeneratorPersistenceMixin`.
+        """Rimuove definitivamente una riga supplemento dal pannello (`remove_supplement_component`).
 
         Args:
-            comp (SupplementRowComponent): Parametro relativo a comp (`comp`).
+            comp (SupplementRowComponent): Riga da rimuovere.
         """
-        if getattr(comp, "is_custom_row", False):
-            self.supp_layout.removeWidget(comp.widget)
-            comp.widget.deleteLater()
-            if comp in self.supp_inputs:
-                self.supp_inputs.remove(comp)
-        else:
-            comp.checkbox.setChecked(False)
-            comp.widget.hide()
+        self.supp_layout.removeWidget(comp.widget)
+        comp.widget.deleteLater()
+        if comp in self.supp_inputs:
+            self.supp_inputs.remove(comp)
         self.update_supp_selector_combo()
         self.mark_dirty()
         self.update_preview()
@@ -1153,67 +1256,25 @@ class GeneratorPersistenceMixin:
             self.payment_combo.setCurrentIndex(target_pm_idx)
 
     def _reload_supplements_list(self, session, settings) -> None:
-        """Aggiorna e sincronizza supplementi elenco (`_reload_supplements_list`) di `GeneratorPersistenceMixin`.
+        """Aggiorna il selettore supplementi e ricrea le righe attive preservando istanze multiple e personalizzazioni (`_reload_supplements_list`).
 
         Args:
-            session: Sessione SQLAlchemy attiva per le operazioni di persistenza sul database.
-            settings: Oggetto o dizionario contenente le impostazioni di sistema (`SystemSettings`).
+            session: Sessione SQLAlchemy attiva (ignorata sul Thin Client).
+            settings: Impostazioni di sistema correnti.
         """
-        checked_supps = {
-            supp_comp.supplement_id: (
-                supp_comp.checkbox.isChecked(),
-                supp_comp.qty_combo.currentText(),
-                supp_comp.price_spin.value(),
-                supp_comp.pricing_logic,
-                supp_comp.get_pos_metadata(),
-            )
+        _ = (session, settings)
+        active_specs = [
+            supp_comp.export_spec()
             for supp_comp in self.supp_inputs
-            if not getattr(supp_comp, "is_custom_row", False) and supp_comp.supplement_id is not None
-        }
-        custom_specs = []
-        for supp_comp in self.supp_inputs:
-            if getattr(supp_comp, "is_custom_row", False) and supp_comp.checkbox.isChecked():
-                meta = supp_comp.get_pos_metadata()
-                meta["supplement_id"] = supp_comp.supplement_id
-                meta["name"] = supp_comp.name_edit.text().strip() if supp_comp.name_edit is not None else ""
-                meta["description"] = getattr(supp_comp, "_custom_description", "")
-                meta["unit_price"] = float(supp_comp.price_spin.value())
-                meta["pricing_logic"] = supp_comp.pricing_logic.value
-                try:
-                    meta["quantity"] = max(1, int(supp_comp.qty_combo.currentText().strip()))
-                except (ValueError, TypeError):
-                    meta["quantity"] = 1
-                custom_specs.append(meta)
-        while self.supp_layout.count():
-            child = self.supp_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
-        self.supp_inputs.clear()
-        max_supp_qty = getattr(settings, "max_supplement_quantity", None) or 20
-
-        supplements = CatalogHttpCache.get_items("supplements")
-
-        for s in supplements:
-            supp_comp = SupplementRowComponent(
-                s,
-                on_change=None,
-                max_quantity=max_supp_qty,
-                on_remove=self.remove_supplement_component,
+            if supp_comp.checkbox.isChecked()
+        ]
+        self._clear_dynamic_rows(self.supp_layout, self.supp_inputs)
+        for spec in active_specs:
+            self._create_supplement_component(
+                spec,
+                is_custom_row=bool(spec.get("supplement_id") is None),
+                connect_signals=False,
             )
-            if s.id in checked_supps:
-                was_checked, prev_qty, prev_price, prev_logic, prev_meta = checked_supps[s.id]
-                supp_comp.checkbox.setChecked(was_checked)
-                supp_comp.qty_combo.setCurrentText(prev_qty)
-                supp_comp.price_spin.setValue(prev_price)
-                supp_comp.pricing_logic = prev_logic
-                supp_comp.apply_pos_metadata(prev_meta)
-                supp_comp.widget.setVisible(bool(was_checked))
-            else:
-                supp_comp.reset_to_default()
-            self.supp_layout.addWidget(supp_comp.widget)
-            self.supp_inputs.append(supp_comp)
-        for spec in custom_specs:
-            self.add_custom_supplement_row(spec, update_ui=False)
         self.update_supp_selector_combo()
 
     def _reload_template_sections_list(self, session, mode) -> None:
@@ -1469,31 +1530,17 @@ class GeneratorPersistenceMixin:
 
         snapshots = extract_loaded_document_snapshots(session, raw_doc_dict if raw_doc_dict is not None else doc)
         self.loaded_supp_snapshots = snapshots.supp_snapshots
-        doc_supp_data = snapshots.doc_supp_data
 
-        for custom_comp in [c for c in self.supp_inputs if getattr(c, "is_custom_row", False)]:
-            self.supp_layout.removeWidget(custom_comp.widget)
-            custom_comp.widget.deleteLater()
-            self.supp_inputs.remove(custom_comp)
+        self._clear_dynamic_rows(self.supp_layout, self.supp_inputs)
+        loaded_supp_list = getattr(snapshots, "loaded_supplements", None) or []
+        for spec in loaded_supp_list:
+            self._create_supplement_component(
+                spec,
+                is_custom_row=bool(spec.get("supplement_id") is None),
+                connect_signals=False,
+            )
 
-        for supp_comp in self.supp_inputs:
-            sid = supp_comp.supplement_id
-            if sid in doc_supp_data:
-                supp_comp.checkbox.setChecked(True)
-                saved_qty, saved_unit_price = doc_supp_data[sid]
-                supp_comp.qty_combo.setCurrentText(str(saved_qty))
-                supp_comp.price_spin.setValue(
-                    float(saved_unit_price) if saved_unit_price is not None else float(supp_comp.default_price)
-                )
-                snap = snapshots.supp_snapshots.get(sid) or {}
-                supp_comp.apply_pos_metadata(snap)
-                supp_comp.widget.show()
-            else:
-                supp_comp.reset_to_default()
-
-        for spec in getattr(snapshots, "custom_supplements", None) or []:
-            self.add_custom_supplement_row(spec, update_ui=False)
-
+        self._sync_supplements_stay_and_language(update_language=False)
         self.update_supp_selector_combo()
 
         self.loaded_sec_snapshots = snapshots.sec_snapshots
@@ -1812,12 +1859,7 @@ class GeneratorPersistenceMixin:
                     self._fallback_cout.date(),
                 )
             self._clear_dynamic_rows(self.meetings_container_layout, self.meeting_inputs)
-            for custom_comp in [c for c in self.supp_inputs if getattr(c, "is_custom_row", False)]:
-                self.supp_layout.removeWidget(custom_comp.widget)
-                custom_comp.widget.deleteLater()
-                self.supp_inputs.remove(custom_comp)
-            for supp_comp in self.supp_inputs:
-                supp_comp.reset_to_default()
+            self._clear_dynamic_rows(self.supp_layout, self.supp_inputs)
             self.update_supp_selector_combo()
 
             self._apply_clear_defaults_from_db(mode)

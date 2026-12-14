@@ -1,4 +1,5 @@
 """Modulo `features/quotes/ui/components/room_row.py` dedicato a camera riga (del modulo Preventivi e Conferme)."""
+from datetime import date, timedelta
 from typing import Any, Callable, Optional
 from PyQt6.QtCore import Qt, QDate
 from PyQt6.QtGui import QIcon, QIntValidator
@@ -11,10 +12,12 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -76,6 +79,10 @@ class RoomRowComponent(GeneratorRowComponent):
         self.loaded_board_snapshot: Optional[dict[str, Any]] = None
         self.loaded_rate_plan_snapshot: Optional[dict[str, Any]] = None
         self._inherited_rate_plan_name: Optional[str] = None
+        self._daily_prices_enabled: bool = False
+        self._daily_prices_map: dict[str, float] = {}
+        self._daily_spinboxes: dict[str, QDoubleSpinBox] = {}
+        self._connected_change_cb: Optional[Callable[[], None]] = on_change
 
         row_layout = QFormLayout()
         row_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -145,6 +152,58 @@ class RoomRowComponent(GeneratorRowComponent):
         self.check_out_edit.setToolTip(self.tr("Check-out camera"))
 
         self.check_in_edit.dateChanged.connect(self._on_room_cin_changed)
+        self.check_out_edit.dateChanged.connect(self._on_room_cout_changed)
+
+        self.daily_rates_toggle_btn = QPushButton(self.tr("📅 Tariffe per notte ▼"))
+        self.daily_rates_toggle_btn.setCheckable(True)
+        self.daily_rates_toggle_btn.setChecked(False)
+        self.daily_rates_toggle_btn.setStyleSheet(
+            "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
+            "border-radius: 4px; padding: 4px 8px; font-weight: 500; font-size: 11px; color: #334155; } "
+            "QPushButton:checked { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: bold; }"
+        )
+        self.daily_rates_toggle_btn.setToolTip(
+            self.tr("Imposta o visualizza tariffe diverse giorno per giorno per ciascuna notte del soggiorno")
+        )
+        self.daily_rates_toggle_btn.clicked.connect(self._toggle_daily_rates_panel)
+
+        self.daily_rates_container = QWidget()
+        self.daily_rates_container.setStyleSheet(
+            "QWidget { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; }"
+        )
+        daily_outer = QVBoxLayout(self.daily_rates_container)
+        daily_outer.setContentsMargins(8, 6, 8, 6)
+        daily_outer.setSpacing(6)
+
+        self._daily_form_host = QWidget()
+        self._daily_form_host.setStyleSheet("QWidget { border: none; background: transparent; }")
+        self._daily_form_layout = QFormLayout(self._daily_form_host)
+        self._daily_form_layout.setContentsMargins(0, 0, 0, 0)
+        self._daily_form_layout.setSpacing(4)
+        daily_outer.addWidget(self._daily_form_host)
+
+        daily_footer = QHBoxLayout()
+        daily_footer.setContentsMargins(0, 2, 0, 0)
+        daily_footer.setSpacing(6)
+        self.daily_rates_sum_lbl = QLabel("")
+        self.daily_rates_sum_lbl.setStyleSheet(
+            "border: none; background: transparent; font-size: 11px; font-weight: 600; color: #0369a1;"
+        )
+        daily_footer.addWidget(self.daily_rates_sum_lbl, 1)
+
+        self.daily_rates_uniform_btn = QPushButton(self.tr("Rendi uniforme"))
+        self.daily_rates_uniform_btn.setToolTip(
+            self.tr("Torna a una singola tariffa uniforme per tutte le notti")
+        )
+        self.daily_rates_uniform_btn.setStyleSheet(
+            "QPushButton { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; "
+            "padding: 2px 8px; font-size: 11px; color: #475569; } "
+            "QPushButton:hover { background-color: #e2e8f0; color: #0f172a; }"
+        )
+        self.daily_rates_uniform_btn.clicked.connect(lambda: self.clear_daily_prices(emit_change=True))
+        daily_footer.addWidget(self.daily_rates_uniform_btn)
+        daily_outer.addLayout(daily_footer)
+        self.daily_rates_container.setVisible(False)
 
         self.line_total_lbl = QLabel("0.00 €")
         self.line_total_lbl.setStyleSheet("font-weight: bold; color: #0056b3; font-size: 11pt;")
@@ -179,6 +238,8 @@ class RoomRowComponent(GeneratorRowComponent):
         row_layout.addRow(self.tr("Rate:"), self.rate_type_combo)
         row_layout.addRow(self.tr("Check-in:"), self.check_in_edit)
         row_layout.addRow(self.tr("Check-out:"), self.check_out_edit)
+        row_layout.addRow(self.daily_rates_toggle_btn)
+        row_layout.addRow(self.daily_rates_container)
         row_layout.addRow(self.tr("Total:"), self.line_total_lbl)
         self.notes_toggle_btn = QPushButton(self.tr("📝 Note PMS Camera ▼"))
         self.notes_toggle_btn.setCheckable(True)
@@ -263,14 +324,272 @@ class RoomRowComponent(GeneratorRowComponent):
         Args:
             checked (bool): `True` se la camera è gratuita (FOC).
         """
-        self.price_spin.setEnabled(not checked)
+        self.price_spin.setEnabled((not checked) and (not self._daily_prices_enabled))
+        self.rate_type_combo.setEnabled((not checked) and (not self._daily_prices_enabled))
+        self.daily_rates_toggle_btn.setEnabled(not checked)
+        self.daily_rates_container.setEnabled(not checked)
         if checked:
             prev_b = self.price_spin.blockSignals(True)
             try:
                 self.price_spin.setValue(0.0)
             finally:
                 self.price_spin.blockSignals(prev_b)
+        elif self._daily_prices_enabled:
+            self._sync_price_spin_from_daily()
         self.update_line_total_display()
+
+    @property
+    def has_daily_prices_enabled(self) -> bool:
+        """Indica se la modalità tariffe per notte è attiva sulla riga camera (`has_daily_prices_enabled`).
+
+        Returns:
+            bool: `True` se il pannello tariffe giornaliere è attivo.
+        """
+        return bool(self._daily_prices_enabled)
+
+    @property
+    def has_variable_daily_prices(self) -> bool:
+        """Indica se le tariffe giornaliere attive variano tra una notte e l'altra (`has_variable_daily_prices`).
+
+        Returns:
+            bool: `True` se non è omaggio e contiene almeno due tariffe distinte al centesimo.
+        """
+        if self.is_complimentary or not self._daily_prices_enabled:
+            return False
+        pairs = self.get_daily_prices()
+        if len(pairs) < 2:
+            return False
+        return len({int(round(p * 100)) for _, p in pairs}) > 1
+
+    def _expected_night_dates(self) -> list[date]:
+        """Restituisce l'elenco ordinato delle notti `[check_in, check_out)` della camera (`_expected_night_dates`).
+
+        Returns:
+            list[date]: Elenco di almeno 1 data corrispondente alle notti del soggiorno.
+        """
+        cin = self.check_in_edit.date().toPyDate()
+        cout = self.check_out_edit.date().toPyDate()
+        nights = max(1, (cout - cin).days)
+        return [cin + timedelta(days=offset) for offset in range(nights)]
+
+    def _default_seed_night_price(self) -> float:
+        """Calcola il prezzo iniziale per notte quando si attiva manualmente il pannello giornaliero (`_default_seed_night_price`).
+
+        Returns:
+            float: Tariffa unitaria per singola notte in Euro.
+        """
+        if self.is_complimentary:
+            return 0.0
+        nights = max(1, len(self._expected_night_dates()))
+        rate_code = self.rate_type_combo.currentData() or "PER_STAY"
+        val = float(self.price_spin.value())
+        if rate_code == "PER_NIGHT":
+            return round(val, 2)
+        return round(val / nights, 2)
+
+    def _rebuild_daily_spinboxes(self) -> None:
+        """Ricostruisce i campi numerici per ogni notte nell'intervallo corrente preservando i prezzi noti (`_rebuild_daily_spinboxes`)."""
+        while self._daily_form_layout.rowCount() > 0:
+            self._daily_form_layout.removeRow(0)
+        self._daily_spinboxes.clear()
+
+        expected = self._expected_night_dates()
+        fallback_val = 0.0
+        if self._daily_prices_map:
+            last_known_key = sorted(self._daily_prices_map.keys())[-1]
+            fallback_val = float(self._daily_prices_map[last_known_key])
+        else:
+            fallback_val = self._default_seed_night_price()
+
+        new_map: dict[str, float] = {}
+        day_names = ("Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom")
+        for d in expected:
+            d_iso = d.isoformat()
+            price_val = round(float(self._daily_prices_map.get(d_iso, fallback_val)), 2)
+            new_map[d_iso] = price_val
+            spin = QDoubleSpinBox()
+            spin.setRange(0.0, 100000.0)
+            spin.setDecimals(2)
+            spin.setSuffix(" €")
+            spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight)
+            spin.setFixedWidth(105)
+            spin.setStyleSheet(
+                "QDoubleSpinBox { background-color: #ffffff; border: 1px solid #cbd5e1; "
+                "border-radius: 4px; padding: 2px 6px; font-size: 12px; }"
+            )
+            spin.setValue(price_val)
+            spin.valueChanged.connect(lambda val, key=d_iso: self._on_daily_spin_changed(key, val))
+            self._daily_spinboxes[d_iso] = spin
+            lbl = QLabel(f"{d.strftime('%d/%m/%Y')} ({day_names[d.weekday()]})")
+            lbl.setStyleSheet("border: none; background: transparent; font-size: 11px; color: #334155;")
+            self._daily_form_layout.addRow(lbl, spin)
+
+        self._daily_prices_map = new_map
+        self._sync_price_spin_from_daily()
+        self._update_daily_rates_button_text()
+
+    def _on_daily_spin_changed(self, day_iso: str, value: float) -> None:
+        """Aggiorna il prezzo della singola notte modificata e ricalcola totale e anteprima (`_on_daily_spin_changed`).
+
+        Args:
+            day_iso (str): Data ISO `'YYYY-MM-DD'` della notte modificata.
+            value (float): Nuovo importo in Euro.
+        """
+        self._daily_prices_map[day_iso] = round(max(0.0, float(value)), 2)
+        self._sync_price_spin_from_daily()
+        self._update_daily_rates_button_text()
+        self.update_line_total_display()
+        if self._connected_change_cb is not None:
+            self._connected_change_cb()
+
+    def _sync_price_spin_from_daily(self) -> None:
+        """Sincronizza `price_spin`, `rate_type_combo` e l'etichetta somma del pannello giornaliero (`_sync_price_spin_from_daily`)."""
+        per_room_sum = round(sum(self._daily_prices_map.values()), 2)
+        prev_p = self.price_spin.blockSignals(True)
+        prev_r = self.rate_type_combo.blockSignals(True)
+        try:
+            self.price_spin.setValue(0.0 if self.is_complimentary else per_room_sum)
+            stay_idx = self.rate_type_combo.findData("PER_STAY")
+            if stay_idx >= 0:
+                self.rate_type_combo.setCurrentIndex(stay_idx)
+        finally:
+            self.price_spin.blockSignals(prev_p)
+            self.rate_type_combo.blockSignals(prev_r)
+        self.price_spin.setEnabled(False)
+        self.price_spin.setToolTip(
+            self.tr("Totale soggiorno calcolato dalle tariffe per notte. Modifica i singoli giorni sotto o clicca 'Rendi uniforme'.")
+        )
+        self.rate_type_combo.setEnabled(False)
+        nights_cnt = len(self._daily_prices_map)
+        self.daily_rates_sum_lbl.setText(
+            self.tr("Somma ({n} notti): {tot:,.2f} € / camera").format(n=nights_cnt, tot=per_room_sum)
+        )
+
+    def _update_daily_rates_button_text(self) -> None:
+        """Aggiorna etichetta e badge del pulsante espandibile 'Tariffe per notte' (`_update_daily_rates_button_text`)."""
+        arrow = "▲" if self.daily_rates_container.isVisible() else "▼"
+        if self._daily_prices_enabled and self._daily_prices_map:
+            n = len(self._daily_prices_map)
+            status = (
+                self.tr("variabili · {n} notti").format(n=n)
+                if self.has_variable_daily_prices
+                else self.tr("{n} notti").format(n=n)
+            )
+            self.daily_rates_toggle_btn.setText(f"📅 {self.tr('Tariffe per notte')} ({status}) {arrow}")
+        else:
+            self.daily_rates_toggle_btn.setText(f"📅 {self.tr('Tariffe per notte')} {arrow}")
+
+    def _toggle_daily_rates_panel(self, checked: bool) -> None:
+        """Mostra o nasconde il pannello 'Tariffe per notte', attivandolo alla prima apertura (`_toggle_daily_rates_panel`).
+
+        Args:
+            checked (bool): Stato espanso del pannello.
+        """
+        if checked and not self._daily_prices_enabled:
+            self._daily_prices_enabled = True
+            self._daily_prices_map = {}
+            self._rebuild_daily_spinboxes()
+            self.update_line_total_display()
+            if self._connected_change_cb is not None:
+                self._connected_change_cb()
+        self.daily_rates_container.setVisible(checked)
+        self._update_daily_rates_button_text()
+
+    def set_daily_prices(
+        self,
+        daily_prices: Any,
+        *,
+        auto_expand: bool = True,
+    ) -> None:
+        """Attiva la modalità tariffe giornaliere popolando i prezzi notte per notte (`set_daily_prices`).
+
+        Args:
+            daily_prices (Any): Sequenza di coppie `(iso_day, eur)` o dizionari `{"day": ..., "price": ...}`.
+            auto_expand (bool): Se `True`, espande visivamente il pannello nella scheda camera.
+        """
+        parsed: dict[str, float] = {}
+        items = daily_prices.items() if isinstance(daily_prices, dict) else (daily_prices or ())
+        for item in items:
+            d_raw: Any = None
+            p_raw: Any = None
+            if isinstance(item, dict):
+                d_raw = item.get("day") or item.get("date")
+                p_raw = item.get("price") if "price" in item else item.get("price_eur")
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                d_raw, p_raw = item[0], item[1]
+            if d_raw is None or p_raw is None:
+                continue
+            d_iso = d_raw.isoformat() if isinstance(d_raw, date) else str(d_raw).strip()[:10]
+            try:
+                date.fromisoformat(d_iso)
+                parsed[d_iso] = round(max(0.0, float(p_raw)), 2)
+            except (TypeError, ValueError):
+                continue
+
+        if not parsed:
+            self.clear_daily_prices(emit_change=False)
+            return
+
+        self._daily_prices_enabled = True
+        self._daily_prices_map = parsed
+        self._rebuild_daily_spinboxes()
+        self.daily_rates_toggle_btn.setChecked(auto_expand)
+        self.daily_rates_container.setVisible(auto_expand)
+        self._update_daily_rates_button_text()
+        self.update_line_total_display()
+
+    def clear_daily_prices(
+        self,
+        *,
+        uniform_price: Optional[float] = None,
+        emit_change: bool = False,
+    ) -> None:
+        """Disattiva la modalità tariffe giornaliere ripristinando il campo tariffa singola (`clear_daily_prices`).
+
+        Args:
+            uniform_price (Optional[float]): Eventuale prezzo uniforme da impostare in `price_spin`.
+            emit_change (bool): Se `True`, notifica la modifica al generatore padre.
+        """
+        was_enabled = self._daily_prices_enabled
+        prev_total = round(sum(self._daily_prices_map.values()), 2) if self._daily_prices_map else self.price_spin.value()
+        self._daily_prices_enabled = False
+        self._daily_prices_map.clear()
+        while self._daily_form_layout.rowCount() > 0:
+            self._daily_form_layout.removeRow(0)
+        self._daily_spinboxes.clear()
+
+        self.price_spin.setEnabled(not self.is_complimentary)
+        self.price_spin.setToolTip("")
+        self.rate_type_combo.setEnabled(not self.is_complimentary)
+        if not self.is_complimentary:
+            target_val = round(float(uniform_price), 2) if uniform_price is not None else prev_total
+            prev_p = self.price_spin.blockSignals(True)
+            try:
+                self.price_spin.setValue(target_val)
+            finally:
+                self.price_spin.blockSignals(prev_p)
+
+        self.daily_rates_toggle_btn.setChecked(False)
+        self.daily_rates_container.setVisible(False)
+        self._update_daily_rates_button_text()
+        self.update_line_total_display()
+        if emit_change and was_enabled and self._connected_change_cb is not None:
+            self._connected_change_cb()
+
+    def get_daily_prices(self) -> tuple[tuple[str, float], ...]:
+        """Restituisce le tariffe giornaliere attive come coppie ordinate `(YYYY-MM-DD, eur)` (`get_daily_prices`).
+
+        Returns:
+            tuple[tuple[str, float], ...]: Tupla vuota se modalità uniforme o camera omaggio.
+        """
+        if self.is_complimentary or not self._daily_prices_enabled:
+            return ()
+        expected = self._expected_night_dates()
+        return tuple(
+            (d.isoformat(), round(float(self._daily_prices_map.get(d.isoformat(), 0.0)), 2))
+            for d in expected
+        )
 
     @property
     def is_complimentary(self) -> bool:
@@ -289,11 +608,15 @@ class RoomRowComponent(GeneratorRowComponent):
         """
         if self.is_complimentary:
             return 0.0
+        qty = self.quantity
+        if self._daily_prices_enabled:
+            daily_pairs = self.get_daily_prices()
+            if daily_pairs:
+                return round(sum(p for _, p in daily_pairs) * qty, 2)
         cin = self.check_in_edit.date().toPyDate()
         cout = self.check_out_edit.date().toPyDate()
         nights = max(1, (cout - cin).days)
         unit_p = self.price_spin.value()
-        qty = self.quantity
         rate_code = self.rate_type_combo.currentData() or "PER_STAY"
         if rate_code == "PER_NIGHT":
             tot = unit_p * qty * nights
@@ -320,6 +643,18 @@ class RoomRowComponent(GeneratorRowComponent):
         """
         if self.check_out_edit.date() <= d:
             self.check_out_edit.setDate(d.addDays(1))
+        if self._daily_prices_enabled:
+            self._rebuild_daily_spinboxes()
+        self.update_line_total_display()
+
+    def _on_room_cout_changed(self, _d: QDate) -> None:
+        """Aggiorna la griglia delle tariffe giornaliere quando varia la data di check-out (`_on_room_cout_changed`).
+
+        Args:
+            _d (QDate): Nuova data di check-out.
+        """
+        if self._daily_prices_enabled:
+            self._rebuild_daily_spinboxes()
         self.update_line_total_display()
 
     @property
@@ -543,6 +878,7 @@ class RoomRowComponent(GeneratorRowComponent):
             on_change (Optional[Callable[[], None]]): Parametro relativo a su modifica (`on_change`).
         """
         cb = on_change or self._on_change
+        self._connected_change_cb = cb
         self.room_combo.currentIndexChanged.connect(cb)
         self.qty_combo.currentTextChanged.connect(cb)
         self.adults_combo.currentTextChanged.connect(cb)
@@ -593,8 +929,10 @@ class RoomRowComponent(GeneratorRowComponent):
                 pass
 
         # Always keep internal room check-in -> check-out constraint and FOC state handler active
+        self._connected_change_cb = None
         try:
             self.check_in_edit.dateChanged.connect(self._on_room_cin_changed)
+            self.check_out_edit.dateChanged.connect(self._on_room_cout_changed)
             self.complimentary_check.toggled.connect(self._on_complimentary_toggled)
         except TypeError:
             pass
@@ -742,15 +1080,21 @@ class RoomRowComponent(GeneratorRowComponent):
 
         is_comp = bool(getattr(dr, "is_complimentary", False))
         self.complimentary_check.setChecked(is_comp)
+        raw_daily = getattr(dr, "daily_prices", None)
         if is_comp:
+            self.clear_daily_prices(emit_change=False)
             self.price_spin.setValue(0.0)
-        elif dr.unit_price and dr.unit_price > 0:
-            self.price_spin.setValue(dr.unit_price)
+        elif raw_daily:
+            self.set_daily_prices(raw_daily, auto_expand=True)
         else:
-            nights = max(1, (req.check_out_date - req.check_in_date).days)
-            if dr.rooms_count > 0:
-                unit_price = dr.total_line_price / (dr.rooms_count * nights)
-                self.price_spin.setValue(unit_price)
+            self.clear_daily_prices(emit_change=False)
+            if dr.unit_price and dr.unit_price > 0:
+                self.price_spin.setValue(dr.unit_price)
+            else:
+                nights = max(1, (req.check_out_date - req.check_in_date).days)
+                if dr.rooms_count > 0:
+                    unit_price = dr.total_line_price / (dr.rooms_count * nights)
+                    self.price_spin.setValue(unit_price)
         self.update_line_total_display()
 
     def to_domain(
@@ -839,12 +1183,19 @@ class RoomRowComponent(GeneratorRowComponent):
                     rate_plan_name = rp.get_localized("name", lang)
                     rate_plan_conditions = rp.get_localized("conditions_text", lang) or ""
 
+        daily_pairs = self.get_daily_prices()
+        eff_rate_type = RateType.PER_STAY if daily_pairs else rate_type
+        eff_unit_price = (
+            0.0
+            if self.is_complimentary
+            else (round(sum(p for _, p in daily_pairs), 2) if daily_pairs else self.price_spin.value())
+        )
         return RoomLineItem(
             room_type_id=rt.id,
             board_basis_id=board_id,
             quantity=self.quantity,
-            unit_price=0.0 if self.is_complimentary else self.price_spin.value(),
-            rate_type=rate_type,
+            unit_price=eff_unit_price,
+            rate_type=eff_rate_type,
             snapshot_room_name=room_name,
             snapshot_room_description=room_desc,
             snapshot_board_name=board_name,
@@ -862,4 +1213,5 @@ class RoomRowComponent(GeneratorRowComponent):
             cleaning_note=self.cleaning_note_edit.text().strip(),
             meal_note=self.meal_note_edit.text().strip(),
             is_complimentary=self.is_complimentary,
+            daily_prices=daily_pairs,
         )

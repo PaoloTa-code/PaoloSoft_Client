@@ -316,6 +316,16 @@ class WebAvailabilityDialog(QDialog):
 
         main_layout.addWidget(self.table)
 
+        # Daily per-night breakdown strip for variable-rate offers
+        self.daily_breakdown_banner = QLabel()
+        self.daily_breakdown_banner.setWordWrap(True)
+        self.daily_breakdown_banner.setStyleSheet(
+            "background-color: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; "
+            "padding: 8px 12px; font-size: 12px; color: #1e3a8a;"
+        )
+        self.daily_breakdown_banner.setVisible(False)
+        main_layout.addWidget(self.daily_breakdown_banner)
+
         # Rate Plan Mapping Card for Quote Generation
         mapping_card = QFrame()
         mapping_card.setObjectName("mappingCard")
@@ -463,8 +473,29 @@ class WebAvailabilityDialog(QDialog):
                 item_rate.setToolTip(f"Mappato a: {self._rate_plan_names_map[offer.matched_rate_plan_id]}")
             self.table.setItem(row_idx, 2, item_rate)
 
-            # Column 3: Per night
-            item_night = QTableWidgetItem(f"{offer.per_night_price:,.2f} €")
+            # Column 3: Per night (or variable range with per-night tooltip)
+            if getattr(offer, "has_variable_daily_prices", False):
+                min_p = offer.min_daily_price or 0.0
+                max_p = offer.max_daily_price or 0.0
+                item_night = QTableWidgetItem(
+                    self.tr("Variabile ({min_p:,.2f}–{max_p:,.2f} €)").format(
+                        min_p=min_p, max_p=max_p
+                    )
+                )
+                item_night.setForeground(QBrush(QColor("#0369a1")))
+                tooltip_lines = [self.tr("Tariffe per singola notte:")]
+                for d_iso, p_eur in offer.daily_prices:
+                    d_fmt = f"{d_iso[8:10]}/{d_iso[5:7]}/{d_iso[0:4]}" if len(d_iso) == 10 else d_iso
+                    tooltip_lines.append(f"• {d_fmt}: {p_eur:,.2f} €")
+                item_night.setToolTip("\n".join(tooltip_lines))
+            else:
+                item_night = QTableWidgetItem(f"{offer.per_night_price:,.2f} €")
+                if getattr(offer, "has_daily_prices", False):
+                    tooltip_lines = [self.tr("Tariffa uniforme per notte:")]
+                    for d_iso, p_eur in offer.daily_prices:
+                        d_fmt = f"{d_iso[8:10]}/{d_iso[5:7]}/{d_iso[0:4]}" if len(d_iso) == 10 else d_iso
+                        tooltip_lines.append(f"• {d_fmt}: {p_eur:,.2f} €")
+                    item_night.setToolTip("\n".join(tooltip_lines))
             item_night.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(row_idx, 3, item_night)
 
@@ -510,6 +541,29 @@ class WebAvailabilityDialog(QDialog):
         """Normalizza e trasforma tabella (`_filter_table`) di `WebAvailabilityDialog`."""
         self._populate_table()
 
+    def _update_daily_breakdown_banner(self, offer: Optional[ScrapedRoomOffer]) -> None:
+        """Aggiorna la barra compatta con il dettaglio notte per notte dell'offerta selezionata (`_update_daily_breakdown_banner`).
+
+        Args:
+            offer (Optional[ScrapedRoomOffer]): Offerta attualmente selezionata nella tabella, oppure `None`.
+        """
+        if offer is None or not getattr(offer, "has_daily_prices", False):
+            self.daily_breakdown_banner.setVisible(False)
+            return
+        chips = []
+        for d_iso, p_eur in offer.daily_prices:
+            d_short = f"{d_iso[8:10]}/{d_iso[5:7]}" if len(d_iso) == 10 else d_iso
+            chips.append(f"{d_short}: <b>{p_eur:,.2f} €</b>")
+        prefix = (
+            self.tr("<b>📅 Tariffe variabili per notte:</b> ")
+            if offer.has_variable_daily_prices
+            else self.tr("<b>📅 Dettaglio notti:</b> ")
+        )
+        self.daily_breakdown_banner.setText(
+            f"{prefix}{' &nbsp;·&nbsp; '.join(chips)} &nbsp;&nbsp;=&nbsp;&nbsp; <b>{offer.total_stay_price:,.2f} €</b>"
+        )
+        self.daily_breakdown_banner.setVisible(True)
+
     def _on_selection_changed(self) -> None:
         """Gestisce l'evento o il callback relativo a selezione modificato (`_on_selection_changed`) di `WebAvailabilityDialog`.
         """
@@ -520,6 +574,7 @@ class WebAvailabilityDialog(QDialog):
             if item:
                 self.selected_offer = item.data(Qt.ItemDataRole.UserRole)
                 self.apply_btn.setEnabled(True)
+                self._update_daily_breakdown_banner(self.selected_offer)
                 if self.selected_offer and self.selected_offer.matched_rate_plan_id is not None:
                     idx = self.mapped_plan_combo.findData(self.selected_offer.matched_rate_plan_id)
                     if idx >= 0:
@@ -529,6 +584,7 @@ class WebAvailabilityDialog(QDialog):
                 return
         self.selected_offer = None
         self.apply_btn.setEnabled(False)
+        self._update_daily_breakdown_banner(None)
 
     def _on_double_click(self, item: QTableWidgetItem) -> None:
         """Gestisce l'evento o il callback relativo a doppio click (`_on_double_click`) di `WebAvailabilityDialog`.

@@ -1,9 +1,44 @@
 """Modulo `features/quotes/domain/scraping.py` dedicato a scraping disponibilità web (del modulo Preventivi e Conferme)."""
 from core.exceptions import ScrapingOccupancyValidationError
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Optional
 from features.quotes.domain.enums import RateType
-from features.quotes.domain.value_objects import Language, PartyComposition, StayPeriod
+from features.quotes.domain.value_objects import Language, PartyComposition, StayPeriod, round_currency
+
+
+def _normalize_scraped_daily_prices(raw: Any) -> tuple[tuple[str, float], ...]:
+    """Normalizza un elenco di prezzi giornalieri in tuple ordinate `(iso_day, eur)` (`_normalize_scraped_daily_prices`).
+
+    Args:
+        raw (Any): Sequenza di coppie `(day, price)`, dizionari `{"day": ..., "price": ...}` o mappa `{day: price}`.
+
+    Returns:
+        tuple[tuple[str, float], ...]: Coppie ordinate per data ISO con importi arrotondati al centesimo.
+    """
+    if not raw:
+        return ()
+    entries: list[tuple[str, float]] = []
+    items = raw.items() if isinstance(raw, dict) else raw
+    for item in items:
+        day_raw: Any = None
+        price_raw: Any = None
+        if isinstance(item, dict):
+            day_raw = item.get("day") or item.get("date")
+            price_raw = item.get("price") if "price" in item else item.get("price_eur")
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            day_raw, price_raw = item[0], item[1]
+        if day_raw is None or price_raw is None:
+            continue
+        day_s = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw).strip()[:10]
+        try:
+            date.fromisoformat(day_s)
+            price_f = round_currency(max(0.0, float(price_raw)))
+        except (TypeError, ValueError):
+            continue
+        entries.append((day_s, price_f))
+    entries.sort(key=lambda pair: pair[0])
+    return tuple(entries)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +134,53 @@ class ScrapedRoomOffer:
     currency: str = "EUR"
     cancellation_summary: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    daily_prices: tuple[tuple[str, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Normalizza `daily_prices` in coppie ordinate `(YYYY-MM-DD, eur)` subito dopo l'inizializzazione."""
+        object.__setattr__(self, "daily_prices", _normalize_scraped_daily_prices(self.daily_prices))
+
+    @property
+    def has_daily_prices(self) -> bool:
+        """Indica se l'offerta contiene il dettaglio prezzi notte per notte (`has_daily_prices`).
+
+        Returns:
+            bool: `True` se `daily_prices` è popolato.
+        """
+        return bool(self.daily_prices)
+
+    @property
+    def has_variable_daily_prices(self) -> bool:
+        """Indica se le tariffe giornaliere variano tra una notte e l'altra (`has_variable_daily_prices`).
+
+        Returns:
+            bool: `True` se sono presenti almeno due prezzi giornalieri distinti al centesimo.
+        """
+        if len(self.daily_prices) < 2:
+            return False
+        return len({int(round(p * 100)) for _, p in self.daily_prices}) > 1
+
+    @property
+    def min_daily_price(self) -> Optional[float]:
+        """Restituisce la tariffa minima tra le notti dell'offerta (`min_daily_price`).
+
+        Returns:
+            Optional[float]: Prezzo minimo giornaliero oppure `None` se assente.
+        """
+        if not self.daily_prices:
+            return None
+        return min(p for _, p in self.daily_prices)
+
+    @property
+    def max_daily_price(self) -> Optional[float]:
+        """Restituisce la tariffa massima tra le notti dell'offerta (`max_daily_price`).
+
+        Returns:
+            Optional[float]: Prezzo massimo giornaliero oppure `None` se assente.
+        """
+        if not self.daily_prices:
+            return None
+        return max(p for _, p in self.daily_prices)
 
     @property
     def per_night_price(self) -> float:
@@ -118,6 +200,8 @@ class ScrapedRoomOffer:
         Returns:
             float: Valore numerico o monetario calcolato.
         """
+        if self.daily_prices:
+            return round_currency(sum(p for _, p in self.daily_prices))
         if self.rate_type == RateType.PER_STAY:
             return self.price
         return round(self.price * max(1, self.nights), 2)

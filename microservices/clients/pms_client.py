@@ -513,6 +513,10 @@ class PmsServiceClient(BaseServiceClient):
                             "cleaning_note": r.cleaning_note,
                             "meal_note": r.meal_note,
                             "pms_room_code": str(getattr(r, "pms_room_code", "") or "").strip().upper(),
+                            "daily_prices": [
+                                {"day": d, "price": p}
+                                for d, p in (getattr(r, "daily_prices", ()) or ())
+                            ],
                         }
                         for r in request.rooms
                     ],
@@ -1069,6 +1073,7 @@ class PmsServiceClient(BaseServiceClient):
                 cancellation_summary=o.get("cancellation_summary"),
                 image_url=o.get("image_url"),
                 metadata=dict(o.get("metadata") or {}),
+                daily_prices=o.get("daily_prices") or (),
             )
             for o in (res.get("offers") or [])
         )

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import re
-from typing import Optional
+from typing import Any, Optional
 from features.quotes.domain.enums import PricingLogic, RateType
 from features.quotes.domain.money import to_decimal
 from features.quotes.domain.value_objects import (
@@ -14,6 +14,47 @@ from features.quotes.domain.value_objects import (
     PartyComposition,
     round_currency,
 )
+
+
+def normalize_daily_prices(raw: Any) -> tuple[tuple[str, float], ...]:
+    """Normalizza e valida una sequenza di tariffe giornaliere `(YYYY-MM-DD, eur)` (`normalize_daily_prices`).
+
+    Accetta coppie `(day, price)`, dizionari `{"day": ..., "price": ...}` oppure mappe `{day: price}`.
+    Le voci vengono ordinate cronologicamente per data ISO e gli importi vengono arrotondati al centesimo.
+
+    Args:
+        raw (Any): Input grezzo delle tariffe per notte.
+
+    Returns:
+        tuple[tuple[str, float], ...]: Tupla ordinata di coppie `(iso_day, price_eur)`.
+
+    Raises:
+        LineItemValidationError: Se una tariffa giornaliera risulta negativa.
+    """
+    if not raw:
+        return ()
+    entries: dict[str, float] = {}
+    items = raw.items() if isinstance(raw, dict) else raw
+    for item in items:
+        day_raw: Any = None
+        price_raw: Any = None
+        if isinstance(item, dict):
+            day_raw = item.get("day") or item.get("date")
+            price_raw = item.get("price") if "price" in item else item.get("price_eur")
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            day_raw, price_raw = item[0], item[1]
+        if day_raw is None or price_raw is None:
+            continue
+        day_s = day_raw.isoformat() if isinstance(day_raw, date) else str(day_raw).strip()[:10]
+        try:
+            date.fromisoformat(day_s)
+            price_val = float(price_raw)
+        except (TypeError, ValueError):
+            continue
+        if price_val < 0.0:
+            raise LineItemValidationError(f"Room daily price cannot be negative for day {day_s}.")
+        entries[day_s] = round_currency(price_val)
+    return tuple(sorted(entries.items(), key=lambda pair: pair[0]))
 
 
 class DocumentComponent(ABC):
@@ -160,6 +201,8 @@ class AbstractSupplement(BillableLineItem, ABC):
         pms_description: str = "",
         send_to_pms: bool = False,
         target_room_index: Optional[int] = None,
+        duration_units: Optional[int] = None,
+        is_name_custom: bool = False,
     ) -> "SupplementLineItem":
         """Esegue l'operazione di creazione (`create`) di `AbstractSupplement`.
 
@@ -178,6 +221,10 @@ class AbstractSupplement(BillableLineItem, ABC):
             pms_description (str): Descrizione specifica da inviare sul conto PMS.
             send_to_pms (bool): Se `True`, l'addebito viene inserito automaticamente sul conto PMS.
             target_room_index (Optional[int]): Indice 0-based camera target o `None` per conto `MAIN`.
+            duration_units (Optional[int]): Eventuale numero esplicito di notti o giorni (`>= 1`) che sostituisce
+                la durata intera del soggiorno per logiche `PER_NIGHT`/`PER_DAY` (anche per persona).
+            is_name_custom (bool): Se `True`, il nome del supplemento è stato personalizzato manualmente e non
+                viene sovrascritto al cambio lingua del documento.
 
         Returns:
             'SupplementLineItem': Istanza di `'SupplementLineItem'` risultante dall'esecuzione.
@@ -212,6 +259,8 @@ class AbstractSupplement(BillableLineItem, ABC):
             pms_description=pms_description,
             send_to_pms=bool(send_to_pms),
             target_room_index=target_room_index,
+            duration_units=duration_units,
+            is_name_custom=bool(is_name_custom),
         )
 
 
@@ -296,6 +345,7 @@ class RoomLineItem(BillableLineItem):
     cleaning_note: str = ""
     meal_note: str = ""
     is_complimentary: bool = False
+    daily_prices: tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self) -> None:
         """Valida gli invarianti di dominio e normalizza i campi subito dopo l'inizializzazione di `RoomLineItem`.
@@ -307,6 +357,40 @@ class RoomLineItem(BillableLineItem):
             raise LineItemValidationError("Room quantity must be at least 1.")
         if self.unit_price < 0.0:
             raise LineItemValidationError("Room unit price cannot be negative.")
+        object.__setattr__(self, "daily_prices", normalize_daily_prices(self.daily_prices))
+
+    @property
+    def has_daily_prices(self) -> bool:
+        """Indica se la riga camera dispone di tariffe esplicite notte per notte (`has_daily_prices`).
+
+        Returns:
+            bool: `True` se `daily_prices` è valorizzato e la camera non è omaggio.
+        """
+        return (not self.is_complimentary) and bool(self.daily_prices)
+
+    @property
+    def has_variable_daily_prices(self) -> bool:
+        """Indica se la riga camera ha tariffe giornaliere diverse tra una notte e l'altra (`has_variable_daily_prices`).
+
+        Returns:
+            bool: `True` se non è omaggio e contiene almeno due tariffe distinte al centesimo.
+        """
+        if self.is_complimentary or len(self.daily_prices) < 2:
+            return False
+        return len({int(round(p * 100)) for _, p in self.daily_prices}) > 1
+
+    @property
+    def daily_prices_unit_total(self) -> float:
+        """Calcola il totale per singola camera come somma esatta delle tariffe giornaliere (`daily_prices_unit_total`).
+
+        Returns:
+            float: Somma arrotondata al centesimo delle notti in `daily_prices` (`0.0` se assenti o omaggio).
+        """
+        if self.is_complimentary or not self.daily_prices:
+            return 0.0
+        return round_currency(
+            sum((to_decimal(p) for _, p in self.daily_prices), Decimal("0"))
+        )
 
     @property
     def component_title(self) -> str:
@@ -351,6 +435,9 @@ class RoomLineItem(BillableLineItem):
     def calculate_total(self, stay: StayPeriod) -> float:
         """Calcola totale (`calculate_total`) di `RoomLineItem`.
 
+        Quando sono presenti `daily_prices` esplicite, somma le tariffe esatte di ogni singola notte
+        e moltiplica per `quantity` evitando qualsiasi media giornaliera fittizia.
+
         Args:
             stay (StayPeriod): Oggetto `StayPeriod` che rappresenta l'intervallo di date del soggiorno.
 
@@ -359,6 +446,9 @@ class RoomLineItem(BillableLineItem):
         """
         if self.is_complimentary:
             return 0.0
+        if self.daily_prices:
+            per_room = sum((to_decimal(p) for _, p in self.daily_prices), Decimal("0"))
+            return round_currency(per_room * self.quantity)
         from features.quotes.domain.pricing import RoomPricingStrategyFactory
 
         effective_stay = self.get_effective_stay(stay)
@@ -408,6 +498,41 @@ class SupplementLineItem(AbstractSupplement, ABC):
     pms_description: str = ""
     send_to_pms: bool = False
     target_room_index: Optional[int] = None
+    duration_units: Optional[int] = None
+    is_name_custom: bool = False
+
+    @property
+    def uses_duration_units(self) -> bool:
+        """Indica se la logica di tariffazione dipende dal numero di notti o giorni (`uses_duration_units`).
+
+        Returns:
+            bool: `True` per `PER_NIGHT`, `PER_DAY`, `PER_PERSON_PER_NIGHT`, `PER_PERSON_PER_DAY`.
+        """
+        return self.pricing_logic in (
+            PricingLogic.PER_NIGHT,
+            PricingLogic.PER_DAY,
+            PricingLogic.PER_PERSON_PER_NIGHT,
+            PricingLogic.PER_PERSON_PER_DAY,
+        )
+
+    def effective_duration_units(self, stay: StayPeriod) -> int:
+        """Restituisce il moltiplicatore effettivo di notti o giorni per il supplemento (`effective_duration_units`).
+
+        Se `duration_units` è valorizzato esplicitamente (es. `3` notti di garage su un soggiorno di `4` notti),
+        sostituisce la durata completa del soggiorno; se `None`, eredita `stay.nights` (notte) o `stay.nights + 1` (giorno).
+
+        Args:
+            stay (StayPeriod): Periodo del soggiorno di riferimento.
+
+        Returns:
+            int: Numero effettivo di notti/giorni applicato (`1` per logiche non giornaliere).
+        """
+        nights = max(1, int(stay.nights or 1))
+        if self.pricing_logic in (PricingLogic.PER_NIGHT, PricingLogic.PER_PERSON_PER_NIGHT):
+            return max(1, int(self.duration_units)) if self.duration_units is not None else nights
+        if self.pricing_logic in (PricingLogic.PER_DAY, PricingLogic.PER_PERSON_PER_DAY):
+            return max(1, int(self.duration_units)) if self.duration_units is not None else (nights + 1)
+        return 1
 
     def calculate_effective_pms_quantity(self, stay: StayPeriod, party: PartyComposition) -> int:
         """Restituisce la quantità intera aggregata equivalente per il conto PMS (`calculate_effective_pms_quantity`).
@@ -419,21 +544,17 @@ class SupplementLineItem(AbstractSupplement, ABC):
             party (PartyComposition): Composizione ospiti.
 
         Returns:
-            int: Quantità moltiplicata per notti/giorni/ospiti in base a `pricing_logic`.
+            int: Quantità moltiplicata per notti/giorni effettivi e ospiti in base a `pricing_logic`.
         """
         q = max(1, int(self.quantity or 1))
-        nights = max(1, int(stay.nights or 1))
+        dur = self.effective_duration_units(stay)
         guests = max(1, int(party.total_guests or 1))
-        if self.pricing_logic == PricingLogic.PER_NIGHT:
-            return q * nights
-        if self.pricing_logic == PricingLogic.PER_DAY:
-            return q * (nights + 1)
+        if self.pricing_logic in (PricingLogic.PER_NIGHT, PricingLogic.PER_DAY):
+            return q * dur
         if self.pricing_logic == PricingLogic.PER_PERSON:
             return q * guests
-        if self.pricing_logic == PricingLogic.PER_PERSON_PER_NIGHT:
-            return q * guests * nights
-        if self.pricing_logic == PricingLogic.PER_PERSON_PER_DAY:
-            return q * guests * (nights + 1)
+        if self.pricing_logic in (PricingLogic.PER_PERSON_PER_NIGHT, PricingLogic.PER_PERSON_PER_DAY):
+            return q * guests * dur
         return q
 
     def __post_init__(self) -> None:
@@ -446,6 +567,15 @@ class SupplementLineItem(AbstractSupplement, ABC):
             raise LineItemValidationError("Supplement quantity must be at least 1.")
         if self.default_price < 0.0:
             raise LineItemValidationError("Supplement unit price cannot be negative.")
+        if self.duration_units is not None:
+            try:
+                dur = int(self.duration_units)
+            except (TypeError, ValueError) as exc:
+                raise LineItemValidationError("Supplement duration units must be a positive integer.") from exc
+            if dur <= 0:
+                raise LineItemValidationError("Supplement duration units must be at least 1.")
+            object.__setattr__(self, "duration_units", dur)
+        object.__setattr__(self, "is_name_custom", bool(self.is_name_custom))
 
     @property
     def item_name(self) -> str:
@@ -511,7 +641,9 @@ class PerNightSupplementLineItem(SupplementLineItem):
         Returns:
             float: Valore numerico o monetario calcolato.
         """
-        return round_currency(to_decimal(self.default_price) * self.quantity * stay.nights)
+        return round_currency(
+            to_decimal(self.default_price) * self.quantity * self.effective_duration_units(stay)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -529,7 +661,9 @@ class PerDaySupplementLineItem(SupplementLineItem):
         Returns:
             float: Valore numerico o monetario calcolato.
         """
-        return round_currency(to_decimal(self.default_price) * self.quantity * (stay.nights + 1))
+        return round_currency(
+            to_decimal(self.default_price) * self.quantity * self.effective_duration_units(stay)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -565,7 +699,10 @@ class PerPersonPerNightSupplementLineItem(SupplementLineItem):
             float: Importo totale calcolato.
         """
         return round_currency(
-            to_decimal(self.default_price) * self.quantity * max(1, party.total_guests) * stay.nights
+            to_decimal(self.default_price)
+            * self.quantity
+            * max(1, party.total_guests)
+            * self.effective_duration_units(stay)
         )
 
 
@@ -574,7 +711,7 @@ class PerPersonPerDaySupplementLineItem(SupplementLineItem):
     """Classe `PerPersonPerDaySupplementLineItem` per supplementi calcolati a persona, al giorno."""
 
     def calculate_total(self, stay: StayPeriod, party: PartyComposition) -> float:
-        """Calcola totale moltiplicando prezzo, quantità, ospiti e giorni (`calculate_total`).
+        """Calcola totale moltiplicando prezzo, quantità, ospiti e giorni effettivi (`calculate_total`).
 
         Args:
             stay (StayPeriod): Oggetto `StayPeriod` del soggiorno.
@@ -584,7 +721,10 @@ class PerPersonPerDaySupplementLineItem(SupplementLineItem):
             float: Importo totale calcolato.
         """
         return round_currency(
-            to_decimal(self.default_price) * self.quantity * max(1, party.total_guests) * (stay.nights + 1)
+            to_decimal(self.default_price)
+            * self.quantity
+            * max(1, party.total_guests)
+            * self.effective_duration_units(stay)
         )
 
 
