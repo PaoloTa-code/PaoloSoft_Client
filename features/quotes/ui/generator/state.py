@@ -22,6 +22,7 @@ class GeneratorState:
         loaded_supp_snapshots (dict[int, dict[str, Any]]): Parametro relativo a caricato supplemento snapshot (`loaded_supp_snapshots`).
         loaded_sec_snapshots (dict[int, dict[str, Any]]): Parametro relativo a caricato secondi / sezione snapshot (`loaded_sec_snapshots`).
         loaded_custom_sections (list[dict[str, Any]]): Parametro relativo a caricato personalizzato sezioni documento (`loaded_custom_sections`).
+        loaded_pms_metadata (dict[str, Any]): Eventuali metadati PMS/fatturazione caricati dal documento per preservare campi extra.
     """
 
     loaded_document_id: Optional[int] = None
@@ -39,6 +40,7 @@ class GeneratorState:
     loaded_sec_snapshots: dict[int, dict[str, Any]] = field(default_factory=dict)
     loaded_custom_sections: list[dict[str, Any]] = field(default_factory=list)
     loaded_rate_plan_snapshot: Optional[dict[str, Any]] = None
+    loaded_pms_metadata: dict[str, Any] = field(default_factory=dict)
 
     is_dirty: bool = False
     is_loading: bool = True

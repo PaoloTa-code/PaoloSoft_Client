@@ -283,6 +283,11 @@ class GeneratorDocumentMapperMixin:
                 else None
             ),
             guest_notes=self.guest_notes_edit.toPlainText().strip(),
+            pms_metadata=(
+                self.billing_card.export_pms_metadata(getattr(self, "loaded_pms_metadata", None))
+                if hasattr(self, "billing_card")
+                else None
+            ),
         )
 
         if not is_group_series:

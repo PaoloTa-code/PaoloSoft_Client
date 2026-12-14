@@ -461,6 +461,11 @@ def build_loaded_model_shim_from_api_dict(doc_dict: dict[str, Any]) -> tuple[Sim
         group_series=group_series_shim,
         is_multi_option=bool(doc_dict.get("is_multi_option", False)),
         custom_preview_html=doc_dict.get("custom_preview_html"),
+        pms_metadata=(
+            dict(doc_dict.get("pms_metadata") or {})
+            if isinstance(doc_dict.get("pms_metadata"), dict)
+            else {}
+        ),
         caparra_amount=float(doc_dict.get("caparra_amount") or 0.0),
         payment_link_url=doc_dict.get("payment_link_url"),
         payment_link_amount=doc_dict.get("payment_link_amount"),

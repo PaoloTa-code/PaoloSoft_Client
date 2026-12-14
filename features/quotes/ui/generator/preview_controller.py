@@ -781,6 +781,13 @@ class GeneratorPreviewMixin:
         try:
             CatalogHttpCache.load_all()
             doc = self.build_domain_document(None, for_preview=True)
+            if hasattr(self, "_update_header_summary"):
+                eff_tot = (
+                    min(doc.proposal_grand_totals)
+                    if (getattr(doc, "is_multi_option", False) and doc.rooms and doc.proposal_grand_totals)
+                    else float(getattr(doc, "grand_total", 0.0) or 0.0)
+                )
+                self._update_header_summary(grand_total=eff_tot)
             ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
             html_out = get_document_service_client().render_html(ctx, template_name="live_preview.html")
             self._current_preview_html = html_out
@@ -933,18 +940,18 @@ class GeneratorPreviewMixin:
             self._web_view_dirty = True
             if hasattr(self, "mark_dirty"):
                 self.mark_dirty()
-            self.preview_mode_lbl.setText(self.tr("✏️ Modifica Manuale ATTIVA (Scrivi direttamente nel testo)"))
-            self.preview_mode_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #d97706;")
+            from features.quotes.ui.generator.theme import apply_status_pill_style
+
+            self.preview_mode_lbl.setText(self.tr("Modifica Manuale ATTIVA (scrivi nell'anteprima)"))
+            apply_status_pill_style(self.preview_mode_lbl, "warning", compact=True)
             self.edit_preview_btn.setText(self.tr("Blocca Modifiche"))
-            self.edit_preview_btn.setStyleSheet(
-                "background-color: #fef08a; color: #854d0e; font-weight: bold; border-radius: 4px; padding: 4px 10px;"
-            )
             self._apply_preview_edit_mode_js(True)
         else:
-            self.preview_mode_lbl.setText(self.tr("🔒 Modifiche Manuali Conservate"))
-            self.preview_mode_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #0284c7;")
+            from features.quotes.ui.generator.theme import apply_status_pill_style
+
+            self.preview_mode_lbl.setText(self.tr("Modifiche Manuali Conservate"))
+            apply_status_pill_style(self.preview_mode_lbl, "info", compact=True)
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
-            self.edit_preview_btn.setStyleSheet("padding: 4px 10px; font-weight: normal;")
             self._apply_preview_edit_mode_js(False)
             self.sync_live_preview_html()
             self._web_view_dirty = False
@@ -987,8 +994,10 @@ class GeneratorPreviewMixin:
             self.format_paste_btn.setVisible(False)
         if hasattr(self, "reset_preview_btn"):
             self.reset_preview_btn.setVisible(False)
-        self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
-        self.preview_mode_lbl.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: bold;")
+        from features.quotes.ui.generator.theme import apply_status_pill_style
+
+        self.preview_mode_lbl.setText(self.tr("Sincronizzato con modulo"))
+        apply_status_pill_style(self.preview_mode_lbl, "success", compact=True)
         if hasattr(self, "mark_dirty"):
             self.mark_dirty()
         self._force_regenerate_preview()

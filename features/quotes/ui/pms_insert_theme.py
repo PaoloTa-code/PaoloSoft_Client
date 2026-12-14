@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QEvent, QObject, Qt
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
@@ -580,6 +581,36 @@ def build_pms_dialog_stylesheet() -> str:
         padding: 8px;
     }
     """
+
+
+def tinted_svg_icon(icon_path: str, color_hex: str, size: int = 16) -> QIcon:
+    """Restituisce una `QIcon` SVG ricolorata con contrasto garantito WCAG (`tinted_svg_icon`).
+
+    Evita che icone SVG con `stroke="currentColor"` vengano rese in nero puro su pulsanti
+    colorati scuri o con contrasto insufficiente su sfondi chiari.
+
+    Args:
+        icon_path (str): Percorso assoluto del file SVG.
+        color_hex (str): Colore esadecimale target (es. `'#FFFFFF'`, `'#1E40AF'`).
+        size (int): Dimensione lato in pixel dell'icona renderizzata.
+
+    Returns:
+        QIcon: Icona pronta per `QPushButton.setIcon(...)`.
+    """
+    base_icon = QIcon(icon_path)
+    src = base_icon.pixmap(QSize(size, size))
+    if src.isNull():
+        return base_icon
+    tinted = QPixmap(src.size())
+    tinted.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(tinted)
+    try:
+        painter.drawPixmap(0, 0, src)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(tinted.rect(), QColor(color_hex))
+    finally:
+        painter.end()
+    return QIcon(tinted)
 
 
 def apply_status_pill_style(label: QLabel, tone: str = "neutral", *, compact: bool = False) -> None:

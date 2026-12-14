@@ -8,10 +8,12 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -19,10 +21,12 @@ from PyQt6.QtWidgets import (
 
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.i18n import get_ui_lang_code
+from core.paths import resource_path
 from features.quotes.domain.enums import PricingLogic
 from features.quotes.domain.line_items import AbstractSupplement, SupplementLineItem
 from features.quotes.domain.value_objects import Language, round_currency
 from features.quotes.ui.components.base import GeneratorRowComponent
+from features.quotes.ui.pms_insert_theme import tinted_svg_icon
 from services.contracts.pms import normalize_vat_rate_percent
 
 _LOGIC_SHORT_LABELS: tuple[tuple[PricingLogic, str], ...] = (
@@ -205,19 +209,28 @@ class SupplementRowComponent(GeneratorRowComponent):
         w.setObjectName("suppCard")
         w.setStyleSheet(
             "QWidget#suppCard {"
-            "  background-color: #FFFFFF;"
+            "  background-color: #F8FAFC;"
             "  border: 1px solid #CBD5E1;"
-            "  border-radius: 6px;"
+            "  border-radius: 8px;"
             "}"
             "QWidget#suppCard:hover {"
             "  border-color: #94A3B8;"
-            "  background-color: #F8FAFC;"
+            "  background-color: #FFFFFF;"
+            "}"
+            "QWidget#suppCard QLabel {"
+            "  background-color: transparent;"
+            "  border: none;"
+            "}"
+            "QWidget#suppCard QComboBox,"
+            "QWidget#suppCard QDoubleSpinBox,"
+            "QWidget#suppCard QSpinBox {"
+            "  max-width: 16777215px;"
             "}"
         )
 
         card_lay = QVBoxLayout(w)
-        card_lay.setContentsMargins(10, 8, 10, 8)
-        card_lay.setSpacing(6)
+        card_lay.setContentsMargins(10, 9, 10, 9)
+        card_lay.setSpacing(8)
 
         # Riga 1 (Testata): attivazione, titolo editabile inline, duplica e rimozione
         header_row = QHBoxLayout()
@@ -226,77 +239,56 @@ class SupplementRowComponent(GeneratorRowComponent):
 
         self.checkbox = QCheckBox("")
         self.checkbox.setChecked(True)
-        self.checkbox.setFixedWidth(18)
+        self.checkbox.setFixedWidth(20)
         self.checkbox.setProperty("supp_id", self.supplement_id)
+        self.checkbox.setAccessibleName("Attiva supplemento nel documento")
         self.checkbox.setToolTip("Includi o escludi temporaneamente questa riga dal documento")
 
         self.name_edit: QLineEdit = QLineEdit(init_name)
         self.name_edit.setPlaceholderText("Descrizione addebito / supplemento...")
+        self.name_edit.setAccessibleName("Descrizione supplemento")
         self.name_edit.setToolTip(
             "Titolo della voce sul documento (modificabile es. 'Garage notte 31/12'). "
             "Se non modificato, si traduce automaticamente al cambio lingua."
         )
         self.name_edit.setStyleSheet(
-            "QLineEdit { font-weight: 600; color: #0F172A; font-size: 12px; padding: 3px 6px; "
-            "border: 1px solid #CBD5E1; border-radius: 4px; background-color: #FFFFFF; }"
-            "QLineEdit:focus { border-color: #0284C7; }"
+            "QLineEdit { font-weight: 600; color: #0F172A; font-size: 12.5px; padding: 4px 8px; "
+            "border: 1px solid #94A3B8; border-radius: 6px; background-color: #FFFFFF; max-width: 16777215px; }"
+            "QLineEdit:focus { border: 2px solid #0284C7; padding: 3px 7px; }"
         )
         self.name_edit.textEdited.connect(self._on_name_edited)
         header_row.addWidget(self.checkbox)
         header_row.addWidget(self.name_edit, 1)
 
-        self.duplicate_btn = QPushButton("⧉")
-        self.duplicate_btn.setFixedSize(24, 24)
+        self.duplicate_btn = QPushButton("")
+        self.duplicate_btn.setObjectName("compactIconBtn")
+        self.duplicate_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/copy.svg"), "#334155", 13))
+        self.duplicate_btn.setFixedSize(28, 28)
+        self.duplicate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.duplicate_btn.setAccessibleName("Duplica supplemento")
         self.duplicate_btn.setToolTip("Duplica supplemento (es. per aggiungere una tariffa diversa su un'altra notte)")
-        self.duplicate_btn.setStyleSheet(
-            "QPushButton {"
-            "  background-color: transparent;"
-            "  color: #64748B;"
-            "  border: 1px solid #CBD5E1;"
-            "  border-radius: 4px;"
-            "  font-weight: bold;"
-            "  font-size: 12px;"
-            "}"
-            "QPushButton:hover {"
-            "  background-color: #E0F2FE;"
-            "  color: #0284C7;"
-            "  border-color: #7DD3FC;"
-            "}"
-        )
         self.duplicate_btn.clicked.connect(self._handle_duplicate)
         header_row.addWidget(self.duplicate_btn)
 
-        self.remove_btn = QPushButton("✕")
-        self.remove_btn.setFixedSize(24, 24)
-        self.remove_btn.setToolTip("Rimuovi supplemento dal preventivo")
-        self.remove_btn.setStyleSheet(
-            "QPushButton {"
-            "  background-color: transparent;"
-            "  color: #94A3B8;"
-            "  border: 1px solid #CBD5E1;"
-            "  border-radius: 4px;"
-            "  font-weight: bold;"
-            "  font-size: 11px;"
-            "}"
-            "QPushButton:hover {"
-            "  background-color: #FEE2E2;"
-            "  color: #DC2626;"
-            "  border-color: #FCA5A5;"
-            "}"
-        )
+        self.remove_btn = QPushButton("×")
+        self.remove_btn.setObjectName("clearIconBtn")
+        self.remove_btn.setFixedSize(28, 28)
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_btn.setAccessibleName("Rimuovi supplemento")
+        self.remove_btn.setToolTip("Rimuovi supplemento dal documento")
         self.remove_btn.clicked.connect(self._handle_remove)
         header_row.addWidget(self.remove_btn)
         card_lay.addLayout(header_row)
 
-        # Riga 2 (Parametri economici): Prezzo, Qtà (unità), Notti/Giorni, Cadenza
-        params_row = QHBoxLayout()
-        params_row.setContentsMargins(0, 0, 0, 0)
-        params_row.setSpacing(6)
+        # Riga 2 (Parametri economici su griglia a 2 fasce — zero overlap a qualsiasi larghezza)
+        params_grid = QGridLayout()
+        params_grid.setContentsMargins(0, 0, 0, 0)
+        params_grid.setHorizontalSpacing(8)
+        params_grid.setVerticalSpacing(4)
 
-        lbl_style = "color: #64748B; font-size: 11px; font-weight: 600;"
-        price_lbl = QLabel("Prezzo:")
+        lbl_style = "color: #334155; font-size: 11.5px; font-weight: 600; background-color: transparent; border: none;"
+        price_lbl = QLabel("Prezzo unitario")
         price_lbl.setStyleSheet(lbl_style)
-        params_row.addWidget(price_lbl)
 
         self.price_spin = QDoubleSpinBox()
         self.price_spin.setRange(0.0, 99999.0)
@@ -304,71 +296,88 @@ class SupplementRowComponent(GeneratorRowComponent):
         self.price_spin.setSuffix(" €")
         self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.price_spin.setValue(self.default_price)
-        self.price_spin.setFixedWidth(84)
+        self.price_spin.setMinimumWidth(92)
+        self.price_spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.price_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.price_spin.setToolTip("Prezzo unitario / Unit price (0,00 € = Incluso / Omaggio)")
-        params_row.addWidget(self.price_spin)
+        self.price_spin.setAccessibleName("Prezzo unitario supplemento")
+        self.price_spin.setToolTip("Prezzo unitario (0,00 € = Incluso / Omaggio)")
+        price_lbl.setBuddy(self.price_spin)
 
-        qty_lbl = QLabel("Qtà:")
+        qty_lbl = QLabel("Quantità")
         qty_lbl.setStyleSheet(lbl_style)
-        params_row.addWidget(qty_lbl)
 
         self.qty_combo = QComboBox()
         self.qty_combo.setEditable(True)
         self.set_max_quantity(max(self.max_quantity, init_qty))
         self.qty_combo.setCurrentText(str(init_qty))
-        self.qty_combo.setFixedWidth(52)
+        self.qty_combo.setMinimumWidth(68)
+        self.qty_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.qty_combo.setAccessibleName("Quantità supplemento")
         self.qty_combo.setToolTip("Numero di unità / auto / pezzi (separato dalle notti/giorni)")
-        params_row.addWidget(self.qty_combo)
+        qty_lbl.setBuddy(self.qty_combo)
 
-        self.duration_lbl = QLabel("Notti:")
+        self.duration_lbl = QLabel("Notti")
         self.duration_lbl.setStyleSheet(lbl_style)
-        params_row.addWidget(self.duration_lbl)
 
         self.duration_spin = QSpinBox()
         self.duration_spin.setRange(1, 365)
-        self.duration_spin.setFixedWidth(52)
+        self.duration_spin.setMinimumWidth(68)
+        self.duration_spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.duration_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.duration_spin.setAccessibleName("Notti o giorni supplemento")
         self.duration_spin.setToolTip(
             "Numero di notti o giorni applicati a questo supplemento "
             "(precompilato dalle date soggiorno, liberamente modificabile es. 3 notti su 4)"
         )
-        params_row.addWidget(self.duration_spin)
+        self.duration_lbl.setBuddy(self.duration_spin)
 
-        logic_lbl = QLabel("Cadenza:")
+        logic_lbl = QLabel("Cadenza di calcolo")
         logic_lbl.setStyleSheet(lbl_style)
-        params_row.addWidget(logic_lbl)
 
         self.logic_combo = QComboBox()
         for logic_enum, logic_lbl_txt in _LOGIC_SHORT_LABELS:
             self.logic_combo.addItem(logic_lbl_txt, logic_enum.value)
-        self.logic_combo.setMinimumWidth(105)
+        self.logic_combo.setMinimumWidth(140)
+        self.logic_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.logic_combo.setAccessibleName("Cadenza di calcolo supplemento")
         self.logic_combo.setToolTip("Cadenza di calcolo / Pricing logic")
+        logic_lbl.setBuddy(self.logic_combo)
         self.pricing_logic = init_logic
-        params_row.addWidget(self.logic_combo, 1)
-        card_lay.addLayout(params_row)
+
+        params_grid.addWidget(price_lbl, 0, 0)
+        params_grid.addWidget(qty_lbl, 0, 1)
+        params_grid.addWidget(self.duration_lbl, 0, 2)
+        params_grid.addWidget(self.price_spin, 1, 0)
+        params_grid.addWidget(self.qty_combo, 1, 1)
+        params_grid.addWidget(self.duration_spin, 1, 2)
+        params_grid.addWidget(logic_lbl, 2, 0, 1, 3)
+        params_grid.addWidget(self.logic_combo, 3, 0, 1, 3)
+        params_grid.setColumnStretch(0, 3)
+        params_grid.setColumnStretch(1, 2)
+        params_grid.setColumnStretch(2, 2)
+        card_lay.addLayout(params_grid)
 
         # Riga 3 (Integrazione PMS + Subtotale live): Flag invio, badge reparto/IVA e totale riga live
         pms_row = QHBoxLayout()
-        pms_row.setContentsMargins(0, 0, 0, 0)
+        pms_row.setContentsMargins(0, 2, 0, 0)
         pms_row.setSpacing(6)
 
         self.send_pms_cb = QCheckBox("Invia al PMS")
         self.send_pms_cb.setToolTip("Invia automaticamente questo addebito sul conto TeamSystem PMS")
-        self.send_pms_cb.setStyleSheet("QCheckBox { font-size: 11px; color: #475569; font-weight: 500; }")
+        self.send_pms_cb.setStyleSheet("QCheckBox { font-size: 11.5px; color: #334155; font-weight: 600; }")
         self.send_pms_cb.toggled.connect(self._on_send_pms_toggled)
         pms_row.addWidget(self.send_pms_cb)
 
         self.pms_badge = QLabel()
-        self.pms_badge.setStyleSheet("font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;")
+        self.pms_badge.setStyleSheet("font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 8px;")
         pms_row.addWidget(self.pms_badge)
         pms_row.addStretch()
 
         self.subtotal_lbl = QLabel("0,00 €")
         self.subtotal_lbl.setStyleSheet(
-            "font-size: 11px; font-weight: 700; color: #0369A1; "
-            "background-color: #F0F9FF; border: 1px solid #BAE6FD; "
-            "border-radius: 4px; padding: 2px 7px;"
+            "font-size: 11.5px; font-weight: 700; color: #1E40AF; "
+            "background-color: #EFF6FF; border: 1px solid #93C5FD; "
+            "border-radius: 8px; padding: 2px 9px;"
         )
         pms_row.addWidget(self.subtotal_lbl)
         card_lay.addLayout(pms_row)
@@ -445,7 +454,7 @@ class SupplementRowComponent(GeneratorRowComponent):
         self.duration_spin.setVisible(uses_dur)
         if not uses_dur:
             return
-        self.duration_lbl.setText("Giorni:" if logic in _DAY_LOGICS else "Notti:")
+        self.duration_lbl.setText("Giorni" if logic in _DAY_LOGICS else "Notti")
         target_val = (
             self._explicit_duration_units
             if (self._duration_manually_overridden and self._explicit_duration_units is not None)
@@ -688,14 +697,14 @@ class SupplementRowComponent(GeneratorRowComponent):
                     lbl = f"{lbl} · IVA {vstr}%"
             self.pms_badge.setText(lbl)
             self.pms_badge.setStyleSheet(
-                "background-color: #EDE9FE; color: #5B21B6; border: 1px solid #C4B5FD; "
-                "font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+                "background-color: #F3E8FF; color: #6B21A8; border: 1px solid #D8B4FE; "
+                "font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 8px;"
             )
         else:
             self.pms_badge.setText("Solo Doc")
             self.pms_badge.setStyleSheet(
-                "background-color: #F1F5F9; color: #64748B; border: 1px solid #E2E8F0; "
-                "font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;"
+                "background-color: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; "
+                "font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 8px;"
             )
 
     def get_pos_metadata(self) -> dict[str, Any]:

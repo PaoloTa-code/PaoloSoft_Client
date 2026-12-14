@@ -9,11 +9,14 @@ from PyQt6.QtWidgets import (
     QDateEdit,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTimeEdit,
     QVBoxLayout,
@@ -27,6 +30,7 @@ from features.quotes.domain.line_items import MeetingRoomLineItem, infer_meeting
 from features.quotes.domain.value_objects import Language
 from features.quotes.ui.components.base import GeneratorRowComponent
 from features.quotes.ui.components.catalog_snapshot import CatalogSnapshot
+from features.quotes.ui.pms_insert_theme import make_field_block, tinted_svg_icon
 
 
 class MeetingRowComponent(GeneratorRowComponent):
@@ -64,7 +68,8 @@ class MeetingRowComponent(GeneratorRowComponent):
             on_remove (Callable[['MeetingRowComponent'], None]): Parametro relativo a su rimozione (`on_remove`).
             catalog_snapshot (Optional[CatalogSnapshot]): Parametro relativo a catalogo snapshot (`catalog_snapshot`).
         """
-        row_widget = QGroupBox("Meeting Room / Sala")
+        row_widget = QGroupBox("Sala Meeting")
+        row_widget.setObjectName("genRoomCard")
         super().__init__(row_widget)
         self._get_lang = get_lang_callable
         self._on_change = on_change
@@ -72,13 +77,19 @@ class MeetingRowComponent(GeneratorRowComponent):
         self._catalog_snapshot: Optional[CatalogSnapshot] = catalog_snapshot
         self.loaded_meeting_snapshot: Optional[dict[str, Any]] = None
 
-        row_layout = QFormLayout()
-        row_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        row_layout.setFormAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
+        card_vbox = QVBoxLayout(row_widget)
+        card_vbox.setContentsMargins(10, 12, 10, 10)
+        card_vbox.setSpacing(8)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(7)
 
         self.meeting_combo = QComboBox()
+        self.meeting_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.meeting_combo.setMinimumContentsLength(6)
+        self.meeting_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         if catalog_snapshot is None:
             catalog_snapshot = CatalogSnapshot.load_remote(get_ui_lang_code())
             self._catalog_snapshot = catalog_snapshot
@@ -89,25 +100,17 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("dd/MM/yyyy")
         self.date_edit.setDate(default_date)
-        self.date_edit.setMaximumWidth(120)
 
         self.end_date_edit = QDateEdit()
         self.end_date_edit.setCalendarPopup(True)
         self.end_date_edit.setDisplayFormat("dd/MM/yyyy")
         self.end_date_edit.setDate(default_date)
-        self.end_date_edit.setMaximumWidth(120)
         self._last_start_qdate: QDate = QDate(default_date)
-
-        dates_row = QHBoxLayout()
-        dates_row.setContentsMargins(0, 0, 0, 0)
-        dates_row.setSpacing(6)
-        dates_row.addWidget(self.date_edit)
-        dates_row.addWidget(QLabel(self.tr("al")))
-        dates_row.addWidget(self.end_date_edit)
-        dates_row.addStretch()
 
         self.duration_combo = QComboBox()
         self.duration_combo.setEditable(True)
+        self.duration_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.duration_combo.setMinimumContentsLength(6)
         self.duration_combo.addItems(
             [
                 "Half Day Pomeridiano (4 ore)",
@@ -119,23 +122,14 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.start_time_edit = QTimeEdit()
         self.start_time_edit.setDisplayFormat("HH:mm")
         self.start_time_edit.setTime(QTime(14, 0))
-        self.start_time_edit.setMaximumWidth(80)
 
         self.end_time_edit = QTimeEdit()
         self.end_time_edit.setDisplayFormat("HH:mm")
         self.end_time_edit.setTime(QTime(18, 0))
-        self.end_time_edit.setMaximumWidth(80)
-
-        times_row = QHBoxLayout()
-        times_row.setContentsMargins(0, 0, 0, 0)
-        times_row.setSpacing(6)
-        times_row.addWidget(QLabel(self.tr("Dalle")))
-        times_row.addWidget(self.start_time_edit)
-        times_row.addWidget(QLabel(self.tr("alle")))
-        times_row.addWidget(self.end_time_edit)
-        times_row.addStretch()
 
         self.layout_combo = QComboBox()
+        self.layout_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.layout_combo.setMinimumContentsLength(6)
 
         self.pax_spin = QSpinBox()
         self.pax_spin.setMaximum(1000)
@@ -144,12 +138,16 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.net_rate_spin = QDoubleSpinBox()
         self.net_rate_spin.setMaximum(100000.0)
         self.net_rate_spin.setDecimals(2)
+        self.net_rate_spin.setSuffix(" €")
+        self.net_rate_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.net_rate_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.net_rate_spin.setValue(400.0)
 
         self.vat_spin = QDoubleSpinBox()
         self.vat_spin.setMaximum(100.0)
         self.vat_spin.setDecimals(1)
+        self.vat_spin.setSuffix(" %")
+        self.vat_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.vat_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.vat_spin.setValue(22.0)
 
@@ -158,46 +156,57 @@ class MeetingRowComponent(GeneratorRowComponent):
         self.qty_combo.addItems([str(i) for i in range(1, 21)])
         self.qty_combo.setCurrentText("1")
 
-        self.notes_toggle_btn = QPushButton(self.tr("▶ Note PMS Sala (opzionali)"))
+        grid.addWidget(make_field_block(self.tr("Sala Meeting"), self.meeting_combo), 0, 0, 1, 4)
+        grid.addWidget(make_field_block(self.tr("Quantità"), self.qty_combo), 0, 4, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Data Inizio"), self.date_edit), 1, 0, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Data Fine"), self.end_date_edit), 1, 3, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Fascia / Durata"), self.duration_combo), 2, 0, 1, 6)
+        grid.addWidget(make_field_block(self.tr("Dalle (PMS)"), self.start_time_edit), 3, 0, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Alle (PMS)"), self.end_time_edit), 3, 2, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Max Pax"), self.pax_spin), 3, 4, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Disposizione / Layout"), self.layout_combo), 4, 0, 1, 6)
+        grid.addWidget(make_field_block(self.tr("Tariffa Netta (€)"), self.net_rate_spin), 5, 0, 1, 3)
+        grid.addWidget(make_field_block(self.tr("IVA (%)"), self.vat_spin), 5, 3, 1, 3)
+        for col_i in range(6):
+            grid.setColumnStretch(col_i, 1)
+        card_vbox.addLayout(grid)
+
+        self.notes_toggle_btn = QPushButton(self.tr("▸ Note PMS Sala (opzionali)"))
+        self.notes_toggle_btn.setObjectName("disclosureToggle")
         self.notes_toggle_btn.setCheckable(True)
         self.notes_toggle_btn.setChecked(False)
-        self.notes_toggle_btn.setFlat(True)
         self.notes_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.notes_toggle_btn.setStyleSheet("text-align: left; color: #475569; font-weight: bold;")
 
-        self.notes_container = QWidget()
+        self.notes_container = QFrame()
+        self.notes_container.setObjectName("pmsSubCard")
         notes_form = QFormLayout(self.notes_container)
-        notes_form.setContentsMargins(4, 2, 0, 2)
-        notes_form.setSpacing(4)
+        notes_form.setContentsMargins(10, 8, 10, 8)
+        notes_form.setSpacing(6)
         self.stay_note_edit = QLineEdit()
         self.stay_note_edit.setPlaceholderText(self.tr("Nota Check-in / Accoglienza sala (opzionale)"))
         self.cleaning_note_edit = QLineEdit()
         self.cleaning_note_edit.setPlaceholderText(self.tr("Nota Pulizie / Allestimento (se vuota: pax + layout)"))
         self.meal_note_edit = QLineEdit()
         self.meal_note_edit.setPlaceholderText(self.tr("Nota Ristorazione / Coffee Break / Light Lunch (opzionale)"))
-        notes_form.addRow(self.tr("Note Soggiorno:"), self.stay_note_edit)
-        notes_form.addRow(self.tr("Note Allestimento:"), self.cleaning_note_edit)
-        notes_form.addRow(self.tr("Note Ristorazione:"), self.meal_note_edit)
+        notes_form.addRow(self.tr("Soggiorno:"), self.stay_note_edit)
+        notes_form.addRow(self.tr("Allestimento:"), self.cleaning_note_edit)
+        notes_form.addRow(self.tr("Ristorazione:"), self.meal_note_edit)
         self.notes_container.setVisible(False)
         self.notes_toggle_btn.toggled.connect(self._on_toggle_notes)
 
-        self.remove_btn = QPushButton(self.tr("Remove Meeting Room"))
-        self.remove_btn.setIcon(QIcon(resource_path("assets/icons/trash.svg")))
-        self.remove_btn.clicked.connect(lambda: self._on_remove(self))
+        card_vbox.addWidget(self.notes_toggle_btn)
+        card_vbox.addWidget(self.notes_container)
 
-        row_layout.addRow(self.tr("Sala:"), self.meeting_combo)
-        row_layout.addRow(self.tr("Date:"), dates_row)
-        row_layout.addRow(self.tr("Durata:"), self.duration_combo)
-        row_layout.addRow(self.tr("Orario PMS:"), times_row)
-        row_layout.addRow(self.tr("Disposizione / Layout:"), self.layout_combo)
-        row_layout.addRow(self.tr("Max Pax / Occupazione:"), self.pax_spin)
-        row_layout.addRow(self.tr("Tariffa Netta (€):"), self.net_rate_spin)
-        row_layout.addRow(self.tr("IVA (%):"), self.vat_spin)
-        row_layout.addRow(self.tr("Qt.:"), self.qty_combo)
-        row_layout.addRow("", self.notes_toggle_btn)
-        row_layout.addRow("", self.notes_container)
-        row_layout.addRow("", self.remove_btn)
-        row_widget.setLayout(row_layout)
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(0, 2, 0, 0)
+        footer_row.addStretch()
+        self.remove_btn = QPushButton(self.tr("Rimuovi Sala"))
+        self.remove_btn.setObjectName("dangerGhostAction")
+        self.remove_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/trash.svg"), "#991B1B", 14))
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_btn.clicked.connect(lambda: self._on_remove(self))
+        footer_row.addWidget(self.remove_btn)
+        card_vbox.addLayout(footer_row)
 
     def _on_toggle_notes(self, checked: bool) -> None:
         """Mostra o nasconde le note PMS opzionali della sala meeting (`_on_toggle_notes`).
@@ -207,7 +216,7 @@ class MeetingRowComponent(GeneratorRowComponent):
         """
         self.notes_container.setVisible(checked)
         self.notes_toggle_btn.setText(
-            self.tr("▼ Note PMS Sala (opzionali)") if checked else self.tr("▶ Note PMS Sala (opzionali)")
+            self.tr("▾ Note PMS Sala (opzionali)") if checked else self.tr("▸ Note PMS Sala (opzionali)")
         )
 
     def _on_start_date_changed(self, new_date: QDate) -> None:

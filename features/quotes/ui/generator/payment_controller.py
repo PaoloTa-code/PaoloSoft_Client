@@ -322,7 +322,7 @@ class GeneratorPaymentMixin:
             prev_url_b = self.payment_link_url_edit.blockSignals(True)
             self.payment_link_url_edit.setText(result.payment_url)
             self.payment_link_url_edit.blockSignals(prev_url_b)
-            self.payment_link_worker_status_lbl.setText(self.tr("✅ Link generato con successo!"))
+            self.payment_link_worker_status_lbl.setText(self.tr("Link generato con successo"))
             self.mark_dirty()
             if hasattr(self, "_sync_payment_link_to_preview"):
                 self._sync_payment_link_to_preview()
@@ -339,7 +339,7 @@ class GeneratorPaymentMixin:
                 msg,
             )
         else:
-            self.payment_link_worker_status_lbl.setText(self.tr("❌ Errore generazione"))
+            self.payment_link_worker_status_lbl.setText(self.tr("Errore generazione link"))
             err_msg = result.error_message or self.tr("Errore sconosciuto")
             msg = (
                 self.tr("Impossibile generare il link di pagamento ({gateway}):\n\n").format(gateway=gateway_name)
@@ -493,7 +493,7 @@ class GeneratorPaymentMixin:
             circuit_lbl = f" ({card_circuit})" if card_circuit else ""
             diff_tag = f" [€ {paid_amt:.2f}]" if is_diff else ""
             self.payment_link_worker_status_lbl.setText(
-                self.tr("✅ Pagamento APPROVATO{circuit}{diff}! (Verificato il {dt})").format(
+                self.tr("Pagamento APPROVATO{circuit}{diff} (Verificato il {dt})").format(
                     circuit=circuit_lbl, diff=diff_tag, dt=ver_dt_str
                 )
             )
@@ -544,23 +544,23 @@ class GeneratorPaymentMixin:
                     msg,
                 )
         elif result.status == PaymentStatus.PENDING:
-            self.payment_link_worker_status_lbl.setText(self.tr("🟡 In attesa di pagamento"))
+            self.payment_link_worker_status_lbl.setText(self.tr("In attesa di pagamento"))
             QMessageBox.information(
                 self,
                 self.tr("Stato Pagamento"),
-                self.tr("🟡 IN ATTESA DI PAGAMENTO\n\n")
+                self.tr("IN ATTESA DI PAGAMENTO\n\n")
                 + self.tr("Il link risulta ancora attivo ma il cliente non ha ancora completato la transazione ({gateway}).").format(gateway=gateway_name),
             )
         elif result.status == PaymentStatus.EXPIRED:
-            self.payment_link_worker_status_lbl.setText(self.tr("🔴 Link scaduto"))
+            self.payment_link_worker_status_lbl.setText(self.tr("Link scaduto"))
             QMessageBox.warning(
                 self,
                 self.tr("Stato Pagamento"),
-                self.tr("🔴 LINK SCADUTO\n\n")
+                self.tr("LINK SCADUTO\n\n")
                 + self.tr("Il termine di validità del link di pagamento è scaduto ({gateway}).").format(gateway=gateway_name),
             )
         else:
-            self.payment_link_worker_status_lbl.setText(self.tr("❌ Verifica fallita"))
+            self.payment_link_worker_status_lbl.setText(self.tr("Verifica fallita"))
             err_msg = result.error_message or self.tr("Nessuna informazione disponibile")
             QMessageBox.warning(
                 self,

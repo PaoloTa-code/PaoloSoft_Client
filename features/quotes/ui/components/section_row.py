@@ -39,21 +39,23 @@ class _DragHandleLabel(QLabel):
         Args:
             parent (Optional[QWidget]): Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
         """
-        super().__init__("⠿", parent)
+        super().__init__("≡", parent)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip("Trascina per spostare su o giù / Drag to reorder")
+        self.setToolTip("Trascina per riordinare la clausola / Drag to reorder")
         self.setStyleSheet(
             "QLabel {"
-            "  color: #94A3B8;"
-            "  font-size: 16px;"
-            "  font-weight: bold;"
-            "  padding: 0 4px;"
+            "  color: #64748B;"
+            "  font-size: 15px;"
+            "  font-weight: 700;"
+            "  padding: 0 5px;"
             "  min-width: 18px;"
+            "  background-color: transparent;"
+            "  border: none;"
             "}"
             "QLabel:hover {"
-            "  color: #2563EB;"
+            "  color: #1D4ED8;"
             "  background-color: #EFF6FF;"
-            "  border-radius: 3px;"
+            "  border-radius: 4px;"
             "}"
         )
         self._drag_start_pos: Optional[QPoint] = None
@@ -113,6 +115,7 @@ class _DraggableSectionRowWidget(QWidget):
         super().__init__()
         self.owner = owner
         self._drag_start_pos: Optional[QPoint] = None
+        self.setObjectName("sectionRowItem")
         self.setAcceptDrops(True)
         self._set_normal_style()
 
@@ -120,14 +123,14 @@ class _DraggableSectionRowWidget(QWidget):
         """Imposta e aggiorna ordinario stile grafico (`_set_normal_style`) di `_DraggableSectionRowWidget`.
         """
         self.setStyleSheet(
-            "QWidget {"
-            "  background-color: #FFFFFF;"
-            "  border: 1px solid #E2E8F0;"
-            "  border-radius: 4px;"
-            "}"
-            "QWidget:hover {"
+            "QWidget#sectionRowItem {"
             "  background-color: #F8FAFC;"
-            "  border-color: #CBD5E1;"
+            "  border: 1px solid #E2E8F0;"
+            "  border-radius: 6px;"
+            "}"
+            "QWidget#sectionRowItem:hover {"
+            "  background-color: #FFFFFF;"
+            "  border-color: #94A3B8;"
             "}"
         )
 
@@ -139,24 +142,24 @@ class _DraggableSectionRowWidget(QWidget):
         """
         if drop_above:
             self.setStyleSheet(
-                "QWidget {"
+                "QWidget#sectionRowItem {"
                 "  background-color: #EFF6FF;"
                 "  border-top: 2px solid #2563EB;"
                 "  border-bottom: 1px solid #E2E8F0;"
                 "  border-left: 1px solid #2563EB;"
                 "  border-right: 1px solid #2563EB;"
-                "  border-radius: 2px;"
+                "  border-radius: 4px;"
                 "}"
             )
         else:
             self.setStyleSheet(
-                "QWidget {"
+                "QWidget#sectionRowItem {"
                 "  background-color: #EFF6FF;"
                 "  border-bottom: 2px solid #2563EB;"
                 "  border-top: 1px solid #E2E8F0;"
                 "  border-left: 1px solid #2563EB;"
                 "  border-right: 1px solid #2563EB;"
-                "  border-radius: 2px;"
+                "  border-radius: 4px;"
                 "}"
             )
 
@@ -315,9 +318,10 @@ class SectionRowComponent(GeneratorRowComponent):
         self.checkbox.setStyleSheet("QCheckBox { font-size: 12px; color: #1E293B; }")
         row_lay.addWidget(self.checkbox, 1)
 
-        self.modified_badge = QLabel("✏️")
+        self.modified_badge = QLabel("Modificata")
         self.modified_badge.setStyleSheet(
-            "QLabel { font-size: 11px; color: #d97706; background: transparent; border: none; padding: 0 2px; }"
+            "QLabel { font-size: 10.5px; font-weight: 700; color: #92400E; "
+            "background-color: #FFFBEB; border: 1px solid #FCD34D; border-radius: 8px; padding: 1px 7px; }"
         )
         self.modified_badge.setToolTip(
             "Sezione modificata manualmente — togli e rimetti la spunta per ripristinare il testo originale."

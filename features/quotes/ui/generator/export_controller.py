@@ -388,6 +388,8 @@ class GeneratorExportMixin:
             self.loaded_document_hash = saved_doc.hash_id
             self.loaded_document_type = saved_doc.kind.value
             self._loaded_quote_meta = dict(saved_dict)
+            if isinstance(saved_dict.get("pms_metadata"), dict):
+                self.loaded_pms_metadata = dict(saved_dict["pms_metadata"])
             if saved_doc.is_group_series and hasattr(self, "group_series_panel"):
                 self.group_series_panel.sync_pms_metadata_from_api_groups(
                     saved_dict.get("group_series") or []
@@ -576,9 +578,9 @@ class GeneratorExportMixin:
             snippet_raw = (msg.snippet or msg.plain_body or "").strip()
             snippet_escaped = html.escape(snippet_raw).replace("\n", "<br>") if snippet_raw else "<i>(Nessun testo)</i>"
             self.linked_email_info_lbl.setText(
-                f"<b>🔗 In risposta a:</b> {sender_str} ({date_str})<br>"
-                f"<b>📌 Oggetto:</b> {subj_str}<br>"
-                f"<b>💬 Prime righe:</b> «{snippet_escaped}»"
+                f"<b>In risposta a:</b> {sender_str} ({date_str})<br>"
+                f"<b>Oggetto:</b> {subj_str}<br>"
+                f"<b>Prime righe:</b> «{snippet_escaped}»"
             )
             self.linked_email_frame.setVisible(True)
 

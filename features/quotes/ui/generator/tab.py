@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QDateEdit,
+    QFrame,
     QHBoxLayout,
     QScrollArea,
     QSplitter,
@@ -35,6 +36,7 @@ from features.quotes.ui.generator.pms_controller import GeneratorPmsMixin
 from features.quotes.ui.generator.preview_controller import GeneratorPreviewMixin
 from features.quotes.ui.generator.scraping_controller import GeneratorScrapingMixin
 from features.quotes.ui.generator.sections import (
+    build_billing_group,
     build_conditions_and_payment_link_groups,
     build_discount_and_expiration_groups,
     build_doc_settings_group,
@@ -46,6 +48,11 @@ from features.quotes.ui.generator.sections import (
     build_top_actions_bar,
 )
 from features.quotes.ui.generator.state import GeneratorState
+from features.quotes.ui.generator.theme import (
+    apply_field_validation_state,
+    apply_status_pill_style,
+    build_generator_stylesheet,
+)
 from core.ui_ports import install_global_clipboard_paste_support
 
 
@@ -237,6 +244,7 @@ class GeneratorTab(
     loaded_sec_snapshots = _state_prop("loaded_sec_snapshots")
     loaded_custom_sections = _state_prop("loaded_custom_sections")
     loaded_rate_plan_snapshot = _state_prop("loaded_rate_plan_snapshot")
+    loaded_pms_metadata = _state_prop("loaded_pms_metadata")
     _current_preview_html = _state_prop("current_preview_html")
     is_dirty = _state_prop("is_dirty")
     is_loading = _state_prop("is_loading")
@@ -261,31 +269,58 @@ class GeneratorTab(
         self._preview_debounce_timer.setInterval(150)
         self._preview_debounce_timer.timeout.connect(self.update_preview)
 
-        layout = QHBoxLayout()
+        self.setObjectName("GeneratorTab")
+        self.setStyleSheet(build_generator_stylesheet())
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # Barra superiore Hospitality Navy unificata
+        self.header_bar = build_top_actions_bar(self)
+        root_layout.addWidget(self.header_bar)
+
+        workspace_host = QWidget()
+        workspace_host.setObjectName("genTransparentBox")
+        workspace_layout = QHBoxLayout(workspace_host)
+        workspace_layout.setContentsMargins(12, 10, 12, 10)
+        workspace_layout.setSpacing(0)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setObjectName("genWorkspaceSplitter")
+        splitter.setChildrenCollapsible(False)
 
         self.left_container = QWidget()
+        self.left_container.setObjectName("genLeftColumn")
         left_container_layout = QVBoxLayout(self.left_container)
-        left_container_layout.setContentsMargins(0, 0, 0, 0)
-        left_container_layout.setSpacing(6)
-        left_container_layout.addWidget(build_top_actions_bar(self))
+        left_container_layout.setContentsMargins(0, 0, 6, 0)
+        left_container_layout.setSpacing(0)
 
         self.left_panel = QScrollArea()
+        self.left_panel.setObjectName("genLeftScroll")
+        self.left_panel.setFrameShape(QFrame.Shape.NoFrame)
         self.left_panel.setWidgetResizable(True)
         self.left_panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         inner_left_widget = QWidget()
         inner_left_widget.setObjectName("inner_left_widget")
         left_layout = QVBoxLayout()
+        left_layout.setContentsMargins(0, 0, 6, 12)
+        left_layout.setSpacing(10)
 
+        # Ordine gestionale per Prossimità: Documento -> Ospite -> Fatturazione -> Camere/Sale -> Supplementi -> Condizioni -> Clausole/Chiusura
         left_layout.addWidget(build_doc_settings_group(self))
         left_layout.addWidget(build_guest_info_group(self))
+        left_layout.addWidget(build_billing_group(self))
 
         room_grp, meeting_grp = build_rooms_and_meetings_groups(self)
         left_layout.addWidget(room_grp)
         series_grp = build_group_series_group(self)
         left_layout.addWidget(series_grp)
         left_layout.addWidget(meeting_grp)
+
+        supp_grp, sec_grp, end_grp = build_supplements_sections_and_ending_groups(self)
+        left_layout.addWidget(supp_grp)
 
         cond_grp, pl_grp = build_conditions_and_payment_link_groups(self)
         left_layout.addWidget(cond_grp)
@@ -295,8 +330,6 @@ class GeneratorTab(
         left_layout.addWidget(disc_grp)
         left_layout.addWidget(exp_grp)
 
-        supp_grp, sec_grp, end_grp = build_supplements_sections_and_ending_groups(self)
-        left_layout.addWidget(supp_grp)
         left_layout.addWidget(sec_grp)
         left_layout.addWidget(end_grp)
         left_layout.addStretch()
@@ -319,14 +352,14 @@ class GeneratorTab(
 
         splitter.addWidget(self.left_container)
         splitter.addWidget(right_container)
-        self.left_container.setMinimumWidth(380)
-        self.left_panel.setMinimumWidth(380)
-        splitter.setSizes([400, 800])
+        self.left_container.setMinimumWidth(470)
+        self.left_panel.setMinimumWidth(464)
+        splitter.setSizes([540, 780])
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
-        layout.addWidget(splitter)
-        self.setLayout(layout)
+        workspace_layout.addWidget(splitter, 1)
+        root_layout.addWidget(workspace_host, 1)
 
         self.load_dynamic_data()
 
@@ -384,67 +417,73 @@ class GeneratorTab(
     def retranslate_ui(self) -> None:
         """Aggiorna dinamicamente tutte le etichette e i testi traducibili dell'interfaccia di `GeneratorTab`.
         """
-        self.doc_group.setTitle(self.tr("Document Settings"))
-        self._lbl_doc_type.setText(self.tr("Type:"))
-        self._lbl_doc_target.setText(self.tr("Target:"))
-        self._lbl_doc_lang.setText(self.tr("Language:"))
+        self.doc_group.setTitle(self.tr("Impostazioni Documento"))
+        self._lbl_doc_type.setText(self.tr("Tipo Documento"))
+        self._lbl_doc_target.setText(self.tr("Destinatario"))
+        self._lbl_doc_lang.setText(self.tr("Lingua"))
 
-        self.guest_group.setTitle(self.tr("Guest Info"))
-        self._lbl_first_name.setText(self.tr("First Name *:"))
-        self._lbl_last_name.setText(self.tr("Last Name *:"))
-        self._lbl_phone.setText(self.tr("Phone / Telefono:"))
-        self._lbl_email.setText(self.tr("Email:"))
-        self._lbl_guest_notes.setText(self.tr("Special Requests / Notes:"))
+        self.guest_group.setTitle(self.tr("Dati Ospite e Prenotante"))
+        self._lbl_first_name.setText(self.tr("Nome *"))
+        self._lbl_last_name.setText(self.tr("Cognome *"))
+        self._lbl_phone.setText(self.tr("Telefono"))
+        self._lbl_email.setText(self.tr("Email"))
+        self._lbl_guest_notes.setText(self.tr("Richieste Speciali / Note Ospite"))
         self.guest_notes_edit.setPlaceholderText(
-            self.tr("Optional: twin beds, crib, food allergies/intolerances, arrival time...")
+            self.tr("Opzionale: letti separati, culla, allergie/intolleranze alimentari, orario di arrivo...")
         )
 
-        self.room_group.setTitle(self.tr("Rooms"))
+        if hasattr(self, "billing_card"):
+            self.billing_card.setTitle(self.tr("Dati di Fatturazione"))
+
+        self.room_group.setTitle(self.tr("Camere e Soggiorno"))
         if hasattr(self, "series_group_box"):
-            self.series_group_box.setTitle(self.tr("Serie di Gruppi / Group Series"))
+            self.series_group_box.setTitle(self.tr("Serie di Gruppi"))
         if hasattr(self, "export_excel_btn"):
-            self.export_excel_btn.setText(self.tr("📊 Esporta Excel (.xlsx)"))
+            self.export_excel_btn.setText(self.tr("Esporta Excel (.xlsx)"))
         self.multi_option_check.setText(self.tr("Proposte alternative (scelta tra più soluzioni)"))
-        self.add_room_btn.setText(self.tr("Add Room"))
+        self.add_room_btn.setText(self.tr("Aggiungi Camera"))
 
-        self.meeting_group.setTitle(self.tr("Sale Meeting / Meeting Rooms"))
-        self.add_meeting_btn.setText(self.tr("Add Meeting Room / Aggiungi Sala"))
+        self.meeting_group.setTitle(self.tr("Sale Meeting e Congressi"))
+        self.add_meeting_btn.setText(self.tr("Aggiungi Sala"))
 
-        self.cond_group.setTitle(self.tr("Booking Conditions"))
-        self._lbl_rate_plan.setText(self.tr("Rate Plan (Default):"))
-        self._lbl_payment_method.setText(self.tr("Payment Method:"))
-        self._lbl_payment_text.setText(self.tr("Payment Text:"))
-        self._lbl_caparra.setText(self.tr("Caparra Confirmatoria:"))
+        self.cond_group.setTitle(self.tr("Condizioni di Prenotazione e Pagamento"))
+        self._lbl_rate_plan.setText(self.tr("Piano Tariffario (Predefinito)"))
+        self._lbl_payment_method.setText(self.tr("Metodo di Pagamento"))
+        self._lbl_payment_text.setText(self.tr("Testo Condizioni Pagamento"))
+        self._lbl_caparra.setText(self.tr("Caparra Confirmatoria (€)"))
 
-        self.disc_group.setTitle(self.tr("Discounts"))
-        self._lbl_disc_type.setText(self.tr("Type:"))
-        self._lbl_disc_amount.setText(self.tr("Amount:"))
-        self._lbl_disc_reason.setText(self.tr("Reason:"))
+        self.disc_group.setTitle(self.tr("Sconti e Riduzioni"))
+        self._lbl_disc_type.setText(self.tr("Tipo Sconto"))
+        self._lbl_disc_amount.setText(self.tr("Valore"))
+        self._lbl_disc_reason.setText(self.tr("Motivazione"))
 
-        self.exp_group.setTitle(self.tr("Offer Validity / Scadenza Offerta"))
-        self.supp_group.setTitle(self.tr("Supplements"))
-        self.sec_group.setTitle(self.tr("Template Sections (Clauses)"))
-        self.save_sec_order_btn.setText(self.tr("Save Default Order"))
-        self.ending_group.setTitle(self.tr("Document Ending / Chiusura"))
-        self._lbl_ending_preset.setText(self.tr("Ending Preset:"))
-        self._lbl_ending_text.setText(self.tr("Ending Text:"))
+        self.exp_group.setTitle(self.tr("Validità Offerta / Scadenza"))
+        self.supp_group.setTitle(self.tr("Supplementi e Addebiti POS"))
+        self.sec_group.setTitle(self.tr("Clausole e Sezioni Documento"))
+        self.save_sec_order_btn.setText(self.tr("Salva Ordine"))
+        self.ending_group.setTitle(self.tr("Chiusura Documento"))
+        self._lbl_ending_preset.setText(self.tr("Modello Chiusura"))
+        self._lbl_ending_text.setText(self.tr("Testo Chiusura"))
 
-        self.clear_btn.setText(self.tr("Clear / New Document"))
-        self.send_email_btn.setText(self.tr("Send by Email"))
-        self.send_wa_btn.setText(self.tr("Send To WhatsApp"))
+        self.clear_btn.setText(self.tr("Nuovo Documento"))
+        self.send_email_btn.setText(self.tr("Invia via Email"))
+        self.send_wa_btn.setText(self.tr("WhatsApp"))
         self.reset_preview_btn.setText(self.tr("Ripristina da Modulo"))
         if hasattr(self, "format_paste_btn"):
-            self.format_paste_btn.setText(self.tr("📋 Incolla"))
+            self.format_paste_btn.setText(self.tr("Incolla"))
             self.format_paste_btn.setToolTip(self.tr("Incolla testo dagli appunti (Ctrl+V)"))
         if self.is_manual_preview_editing:
             self.edit_preview_btn.setText(self.tr("Blocca Modifiche"))
-            self.preview_mode_lbl.setText(self.tr("✏️ Modifica Manuale ATTIVA (Scrivi direttamente nel testo)"))
+            self.preview_mode_lbl.setText(self.tr("Modifica Manuale ATTIVA (scrivi nell'anteprima)"))
+            apply_status_pill_style(self.preview_mode_lbl, "warning", compact=True)
         elif self.has_manual_preview_override:
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
-            self.preview_mode_lbl.setText(self.tr("🔒 Modifiche Manuali Conservate"))
+            self.preview_mode_lbl.setText(self.tr("Modifiche Manuali Conservate"))
+            apply_status_pill_style(self.preview_mode_lbl, "info", compact=True)
         else:
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
-            self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
+            self.preview_mode_lbl.setText(self.tr("Sincronizzato con modulo"))
+            apply_status_pill_style(self.preview_mode_lbl, "success", compact=True)
 
         self._update_action_state()
 
@@ -503,6 +542,84 @@ class GeneratorTab(
         if not self.is_loading:
             self.set_dirty(True)
 
+    def _on_billing_changed(self) -> None:
+        """Gestisce le modifiche nella scheda Dati di Fatturazione marcando il documento da salvare (`_on_billing_changed`)."""
+        if getattr(self, "is_loading", False):
+            return
+        self.mark_dirty()
+        self._update_header_summary()
+
+    def _update_header_summary(self, grand_total: Optional[float] = None) -> None:
+        """Aggiorna la barra Hospitality Navy superiore con tipo, riferimento, ospite, stato e totale live (`_update_header_summary`).
+
+        Args:
+            grand_total (Optional[float]): Eventuale totale già calcolato dal rendering anteprima.
+        """
+        if not hasattr(self, "header_mode_badge"):
+            return
+        mode = self.current_mode
+        mode_lbl = "CONFERMA" if mode.is_confirmation else "PREVENTIVO"
+        if getattr(mode, "is_group_series", False):
+            mode_lbl = f"{mode_lbl} · SERIE GRUPPI"
+            tone = "purple"
+        elif mode.is_group:
+            mode_lbl = f"{mode_lbl} · GRUPPO"
+            tone = "purple"
+        else:
+            tone = "success" if mode.is_confirmation else "info"
+        self.header_mode_badge.setText(mode_lbl)
+        apply_status_pill_style(self.header_mode_badge, tone, compact=True)
+
+        guest_full = f"{self.first_name.text().strip()} {self.last_name.text().strip()}".strip()
+        ref = (self.loaded_document_hash or "").strip()
+        kind_title = self.tr("Conferma") if mode.is_confirmation else self.tr("Preventivo")
+        new_prefix = self.tr("Nuova") if mode.is_confirmation else self.tr("Nuovo")
+        if ref:
+            title_txt = f"{kind_title} #{ref}"
+            if guest_full:
+                title_txt = f"{title_txt} · {guest_full}"
+        elif guest_full:
+            title_txt = f"{new_prefix} {kind_title} · {guest_full}"
+        else:
+            title_txt = f"{new_prefix} {kind_title}"
+        self.header_title_lbl.setText(title_txt)
+
+        if self.loaded_document_id is None:
+            self.header_dirty_badge.setText(self.tr("Bozza non salvata"))
+            apply_status_pill_style(self.header_dirty_badge, "warning", compact=True)
+        elif self.is_dirty:
+            self.header_dirty_badge.setText(self.tr("Modifiche non salvate"))
+            apply_status_pill_style(self.header_dirty_badge, "warning", compact=True)
+        else:
+            self.header_dirty_badge.setText(self.tr("Salvato"))
+            apply_status_pill_style(self.header_dirty_badge, "success", compact=True)
+
+        if grand_total is None:
+            try:
+                doc = self.build_domain_document(None, for_preview=True)
+                grand_total = float(getattr(doc, "grand_total", 0.0) or 0.0)
+                if getattr(doc, "is_multi_option", False) and doc.rooms:
+                    totals = doc.proposal_grand_totals
+                    grand_total = min(totals) if totals else 0.0
+                    self.header_total_pill.setText(f"Da: {grand_total:,.2f} €")
+                    return
+            except Exception:
+                grand_total = None
+        if grand_total is not None:
+            self.header_total_pill.setText(f"Totale: {grand_total:,.2f} €")
+
+        # Feedback inline discreto per i campi obbligatori ospite quando il documento è già in modifica
+        if self.is_dirty:
+            apply_field_validation_state(
+                self.first_name, "normal" if self.first_name.text().strip() else "warning"
+            )
+            apply_field_validation_state(
+                self.last_name, "normal" if self.last_name.text().strip() else "warning"
+            )
+        else:
+            apply_field_validation_state(self.first_name, "normal")
+            apply_field_validation_state(self.last_name, "normal")
+
     def _update_action_state(self) -> None:
         """Aggiorna e sincronizza action stato (`_update_action_state`) di `GeneratorTab`."""
         state = self.current_mode.get_action_button_state(
@@ -510,7 +627,11 @@ class GeneratorTab(
             self.loaded_document_type,
             self.is_dirty,
         )
-        self.generate_btn.setText(self.tr(state.text))
+        translated_btn_text = self.tr(state.text)
+        # Evita underscore mnemonico Qt da '&' singolo su testi inglesi non tradotti
+        if " & " in translated_btn_text:
+            translated_btn_text = translated_btn_text.replace(" & ", " && ")
+        self.generate_btn.setText(translated_btn_text)
         self.generate_btn.setEnabled(state.enabled)
         self.generate_btn.setToolTip(self.tr(state.tooltip) if state.tooltip else "")
 
@@ -523,6 +644,7 @@ class GeneratorTab(
         if hasattr(self, "send_wa_btn"):
             self.send_wa_btn.setToolTip(send_tip)
         self._update_pms_button_visibility()
+        self._update_header_summary()
 
     def _set_caparra_visible(self, visible: bool) -> None:
         """Imposta e aggiorna caparra visibile (`_set_caparra_visible`) di `GeneratorTab`.
@@ -530,11 +652,13 @@ class GeneratorTab(
         Args:
             visible (bool): Parametro relativo a visibile (`visible`).
         """
+        if hasattr(self, "_caparra_block"):
+            self._caparra_block.setVisible(visible)
         self.caparra_spin.setVisible(visible)
         if hasattr(self, "_lbl_caparra"):
             self._lbl_caparra.setVisible(visible)
         parent = self.caparra_spin.parentWidget()
-        if parent and parent.layout():
+        if parent and parent.layout() and hasattr(parent.layout(), "labelForField"):
             label = parent.layout().labelForField(self.caparra_spin)
             if label:
                 label.setVisible(visible)

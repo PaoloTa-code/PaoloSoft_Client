@@ -264,6 +264,8 @@ class GeneratorPersistenceMixin:
         self.payment_link_amount_spin.valueChanged.connect(self._on_payment_link_data_changed)
         self.payment_link_ref_edit.textChanged.connect(self.on_user_text_changed)
         self.payment_link_url_edit.textChanged.connect(self._on_payment_link_data_changed)
+        if hasattr(self, "billing_card"):
+            self.billing_card.connect_signals(self._on_billing_changed)
 
     def _on_section_row_toggled(self, sec_comp: SectionRowComponent, is_checked: bool) -> None:
         """Gestisce spunta e deselezione di una sezione clausola aggiornando anteprima e ripristino originale (`_on_section_row_toggled`).
@@ -752,12 +754,13 @@ class GeneratorPersistenceMixin:
         if hasattr(self, "edit_preview_btn"):
             self.edit_preview_btn.setChecked(False)
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
-            self.edit_preview_btn.setStyleSheet("padding: 4px 10px; font-weight: normal;")
         if hasattr(self, "reset_preview_btn"):
             self.reset_preview_btn.setVisible(False)
         if hasattr(self, "preview_mode_lbl"):
-            self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
-            self.preview_mode_lbl.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: bold;")
+            from features.quotes.ui.generator.theme import apply_status_pill_style
+
+            self.preview_mode_lbl.setText(self.tr("Sincronizzato con modulo"))
+            apply_status_pill_style(self.preview_mode_lbl, "success", compact=True)
 
     def on_doc_type_changed(self) -> None:
         """Gestisce l'evento o il callback relativo a documento tipo modificato (`on_doc_type_changed`) di `GeneratorPersistenceMixin`.
@@ -1410,7 +1413,6 @@ class GeneratorPersistenceMixin:
         if hasattr(self, "edit_preview_btn"):
             self.edit_preview_btn.setChecked(False)
             self.edit_preview_btn.setText(self.tr("Modifica sul Posto"))
-            self.edit_preview_btn.setStyleSheet("padding: 4px 10px; font-weight: normal;")
         if hasattr(self, "right_panel") and self.right_panel is not None:
             self.right_panel.setProperty("paolosoft_editable_preview", False)
         if hasattr(self, "format_bold_btn"):
@@ -1423,12 +1425,14 @@ class GeneratorPersistenceMixin:
         if hasattr(self, "reset_preview_btn"):
             self.reset_preview_btn.setVisible(bool(saved_custom_html))
         if hasattr(self, "preview_mode_lbl"):
+            from features.quotes.ui.generator.theme import apply_status_pill_style
+
             if saved_custom_html:
-                self.preview_mode_lbl.setText(self.tr("🔒 Modifiche Manuali Conservate"))
-                self.preview_mode_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #0284c7;")
+                self.preview_mode_lbl.setText(self.tr("Modifiche Manuali Conservate"))
+                apply_status_pill_style(self.preview_mode_lbl, "info", compact=True)
             else:
-                self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
-                self.preview_mode_lbl.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: bold;")
+                self.preview_mode_lbl.setText(self.tr("Sincronizzato con modulo"))
+                apply_status_pill_style(self.preview_mode_lbl, "success", compact=True)
         if saved_custom_html:
             self._current_preview_html = saved_custom_html
             if hasattr(self, "right_panel"):
@@ -1472,7 +1476,7 @@ class GeneratorPersistenceMixin:
                             circ = ver_rec.get("card_circuit") or ""
                             circ_lbl = f" ({circ})" if circ else ""
                             self.payment_link_worker_status_lbl.setText(
-                                self.tr("✅ Pagamento APPROVATO{circ}! (Verificato il {dt})").format(circ=circ_lbl, dt=dt)
+                                self.tr("Pagamento APPROVATO{circ} (Verificato il {dt})").format(circ=circ_lbl, dt=dt)
                             )
                     except Exception as exc:
                         logger.debug("Unable to fetch stored payment verification on load: %s", exc)
@@ -1680,6 +1684,15 @@ class GeneratorPersistenceMixin:
             self._update_validity_constraints()
             self.guest_notes_edit.setPlainText(doc.guest_notes or "")
 
+            loaded_pms_meta = (
+                dict(raw_doc_dict.get("pms_metadata") or {})
+                if isinstance(raw_doc_dict, dict) and isinstance(raw_doc_dict.get("pms_metadata"), dict)
+                else {}
+            )
+            self.loaded_pms_metadata = loaded_pms_meta
+            if hasattr(self, "billing_card"):
+                self.billing_card.load_pms_metadata(loaded_pms_meta)
+
             is_conf = doc.document_type == "C"
             self.doc_type_combo.setCurrentIndex(1 if is_conf else 0)
             target_idx = 2 if getattr(doc, "is_group_series", False) else (1 if doc.is_group else 0)
@@ -1755,12 +1768,15 @@ class GeneratorPersistenceMixin:
             if hasattr(sec_comp, "set_modified"):
                 sec_comp.set_modified(False)
         if hasattr(self, "preview_mode_lbl"):
-            self.preview_mode_lbl.setText(self.tr("🟢 Sincronizzato con modulo"))
-            self.preview_mode_lbl.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: bold;")
+            from features.quotes.ui.generator.theme import apply_status_pill_style
+
+            self.preview_mode_lbl.setText(self.tr("Sincronizzato con modulo"))
+            apply_status_pill_style(self.preview_mode_lbl, "success", compact=True)
         self.loaded_supp_snapshots = {}
         self.loaded_sec_snapshots = {}
         self.loaded_custom_sections = []
         self.loaded_rate_plan_snapshot = None
+        self.loaded_pms_metadata = {}
         self._web_view_dirty = False
         self._active_scraping_room = None
         if hasattr(self, "set_linked_incoming_email"):
@@ -1834,6 +1850,8 @@ class GeneratorPersistenceMixin:
             self._fallback_cin.setDate(QDate.currentDate())
             self._fallback_cout.setDate(QDate.currentDate().addDays(1))
             self.guest_notes_edit.clear()
+            if hasattr(self, "billing_card"):
+                self.billing_card.clear_fields(emit_change=False)
 
             self.doc_type_combo.setCurrentIndex(0)
             self.target_type_combo.setCurrentIndex(0)
@@ -1935,6 +1953,8 @@ class GeneratorPersistenceMixin:
             m_inp.disconnect_signals()
         if hasattr(self, "group_series_panel"):
             self.group_series_panel.disconnect_signals()
+        if hasattr(self, "billing_card"):
+            self.billing_card.disconnect_signals()
 
     def reconnect_signals(self) -> None:
         """Esegue l'operazione di riconnessione segnali Qt (`reconnect_signals`) di `GeneratorPersistenceMixin`.

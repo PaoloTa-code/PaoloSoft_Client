@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import (
     QDateEdit,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -30,6 +32,11 @@ from features.quotes.domain.modes import WorkflowMode
 from features.quotes.domain.value_objects import Language, PartyComposition, StayPeriod
 from features.quotes.ui.components.base import GeneratorRowComponent
 from features.quotes.ui.components.catalog_snapshot import CatalogSnapshot
+from features.quotes.ui.pms_insert_theme import (
+    apply_status_pill_style,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 
 class RoomRowComponent(GeneratorRowComponent):
@@ -69,7 +76,8 @@ class RoomRowComponent(GeneratorRowComponent):
             on_remove (Callable[['RoomRowComponent'], None]): Parametro relativo a su rimozione (`on_remove`).
             on_fetch_web (Optional[Callable[['RoomRowComponent'], None]]): Parametro relativo a su recupero web (`on_fetch_web`).
         """
-        row_widget = QGroupBox("Room")
+        row_widget = QGroupBox("Camera")
+        row_widget.setObjectName("genRoomCard")
         super().__init__(row_widget)
         self._mode = mode
         self._on_change = on_change
@@ -84,36 +92,59 @@ class RoomRowComponent(GeneratorRowComponent):
         self._daily_spinboxes: dict[str, QDoubleSpinBox] = {}
         self._connected_change_cb: Optional[Callable[[], None]] = on_change
 
-        row_layout = QFormLayout()
-        row_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        row_layout.setFormAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
+        card_vbox = QVBoxLayout(row_widget)
+        card_vbox.setContentsMargins(10, 12, 10, 10)
+        card_vbox.setSpacing(8)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(7)
 
         self.room_combo = QComboBox()
+        self.room_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.room_combo.setMinimumContentsLength(6)
+        self.room_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.qty_combo = QComboBox()
         self.qty_combo.setEditable(True)
+        self.qty_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.qty_combo.setMinimumContentsLength(3)
         self.qty_combo.addItems([str(i) for i in range(1, 51)])
         if self.qty_combo.lineEdit() is not None:
             self.qty_combo.lineEdit().setValidator(QIntValidator(1, 999, self.qty_combo))
         self.qty_combo.setCurrentText("1")
 
         self.adults_combo = QComboBox()
+        self.adults_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.adults_combo.setMinimumContentsLength(2)
         self.adults_combo.addItems([str(i) for i in range(0, 21)])
         self.adults_combo.setCurrentText("2")
 
         self.children_combo = QComboBox()
+        self.children_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.children_combo.setMinimumContentsLength(2)
         self.children_combo.addItems([str(i) for i in range(0, 11)])
         self.children_combo.setCurrentText("0")
 
         self.infants_combo = QComboBox()
+        self.infants_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.infants_combo.setMinimumContentsLength(2)
         self.infants_combo.addItems([str(i) for i in range(0, 11)])
         self.infants_combo.setCurrentText("0")
 
         self.rate_plan_combo = QComboBox()
+        self.rate_plan_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.rate_plan_combo.setMinimumContentsLength(6)
+        self.rate_plan_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.board_combo = QComboBox()
+        self.board_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.board_combo.setMinimumContentsLength(6)
+        self.board_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
         self.price_spin = QDoubleSpinBox()
         self.price_spin.setMaximum(100000)
+        self.price_spin.setSuffix(" €")
+        self.price_spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.price_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.price_spin.setValue(0.0)
 
@@ -124,6 +155,8 @@ class RoomRowComponent(GeneratorRowComponent):
         self.complimentary_check.toggled.connect(self._on_complimentary_toggled)
 
         self.rate_type_combo = QComboBox()
+        self.rate_type_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.rate_type_combo.setMinimumContentsLength(6)
         self.rate_type_combo.addItem(self.tr("Per Stay"), "PER_STAY")
         self.rate_type_combo.addItem(self.tr("Per Night"), "PER_NIGHT")
         target_idx = self.rate_type_combo.findData(mode.default_room_rate_code)
@@ -139,47 +172,75 @@ class RoomRowComponent(GeneratorRowComponent):
         self.check_in_edit.setCalendarPopup(True)
         self.check_in_edit.setDisplayFormat("dd/MM/yyyy")
         self.check_in_edit.setDate(default_cin)
-        self.check_in_edit.setMinimumHeight(28)
-        self.check_in_edit.setMaximumWidth(130)
         self.check_in_edit.setToolTip(self.tr("Check-in camera"))
 
         self.check_out_edit = QDateEdit()
         self.check_out_edit.setCalendarPopup(True)
         self.check_out_edit.setDisplayFormat("dd/MM/yyyy")
         self.check_out_edit.setDate(default_cout)
-        self.check_out_edit.setMinimumHeight(28)
-        self.check_out_edit.setMaximumWidth(130)
         self.check_out_edit.setToolTip(self.tr("Check-out camera"))
 
         self.check_in_edit.dateChanged.connect(self._on_room_cin_changed)
         self.check_out_edit.dateChanged.connect(self._on_room_cout_changed)
 
-        self.daily_rates_toggle_btn = QPushButton(self.tr("📅 Tariffe per notte ▼"))
+        self.line_total_lbl = QLabel("0.00 €")
+        self.line_total_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        apply_status_pill_style(self.line_total_lbl, "info")
+
+        grid.addWidget(make_field_block(self.tr("Tipologia Camera *"), self.room_combo), 0, 0, 1, 4)
+        grid.addWidget(make_field_block(self.tr("Quantità"), self.qty_combo), 0, 4, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Piano Tariffario"), self.rate_plan_combo), 1, 0, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Trattamento"), self.board_combo), 1, 3, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Adulti (10+)"), self.adults_combo), 2, 0, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Bambini (4-9)"), self.children_combo), 2, 2, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Neonati (0-3)"), self.infants_combo), 2, 4, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Check-in"), self.check_in_edit), 3, 0, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Check-out"), self.check_out_edit), 3, 3, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Prezzo (€)"), self.price_spin), 4, 0, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Calcolo Tariffa"), self.rate_type_combo), 4, 2, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Totale Camera"), self.line_total_lbl), 4, 4, 1, 2)
+        for col_i in range(6):
+            grid.setColumnStretch(col_i, 1)
+        card_vbox.addLayout(grid)
+
+        card_vbox.addWidget(self.complimentary_check)
+
+        # Divulgazione progressiva: Tariffe per notte + Note PMS Camera affiancati
+        toggles_row = QHBoxLayout()
+        toggles_row.setContentsMargins(0, 0, 0, 0)
+        toggles_row.setSpacing(6)
+
+        self.daily_rates_toggle_btn = QPushButton(self.tr("▸ Tariffe per notte"))
+        self.daily_rates_toggle_btn.setObjectName("disclosureToggle")
         self.daily_rates_toggle_btn.setCheckable(True)
         self.daily_rates_toggle_btn.setChecked(False)
-        self.daily_rates_toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; padding: 4px 8px; font-weight: 500; font-size: 11px; color: #334155; } "
-            "QPushButton:checked { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: bold; }"
-        )
+        self.daily_rates_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.daily_rates_toggle_btn.setToolTip(
             self.tr("Imposta o visualizza tariffe diverse giorno per giorno per ciascuna notte del soggiorno")
         )
         self.daily_rates_toggle_btn.clicked.connect(self._toggle_daily_rates_panel)
+        toggles_row.addWidget(self.daily_rates_toggle_btn, 1)
 
-        self.daily_rates_container = QWidget()
-        self.daily_rates_container.setStyleSheet(
-            "QWidget { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; }"
-        )
+        self.notes_toggle_btn = QPushButton(self.tr("▸ Note PMS Camera"))
+        self.notes_toggle_btn.setObjectName("disclosureToggle")
+        self.notes_toggle_btn.setCheckable(True)
+        self.notes_toggle_btn.setChecked(False)
+        self.notes_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.notes_toggle_btn.clicked.connect(self._toggle_notes_visibility)
+        toggles_row.addWidget(self.notes_toggle_btn, 1)
+        card_vbox.addLayout(toggles_row)
+
+        self.daily_rates_container = QFrame()
+        self.daily_rates_container.setObjectName("pmsSubCard")
         daily_outer = QVBoxLayout(self.daily_rates_container)
-        daily_outer.setContentsMargins(8, 6, 8, 6)
+        daily_outer.setContentsMargins(10, 8, 10, 8)
         daily_outer.setSpacing(6)
 
         self._daily_form_host = QWidget()
-        self._daily_form_host.setStyleSheet("QWidget { border: none; background: transparent; }")
+        self._daily_form_host.setObjectName("genTransparentBox")
         self._daily_form_layout = QFormLayout(self._daily_form_host)
         self._daily_form_layout.setContentsMargins(0, 0, 0, 0)
-        self._daily_form_layout.setSpacing(4)
+        self._daily_form_layout.setSpacing(5)
         daily_outer.addWidget(self._daily_form_host)
 
         daily_footer = QHBoxLayout()
@@ -187,97 +248,66 @@ class RoomRowComponent(GeneratorRowComponent):
         daily_footer.setSpacing(6)
         self.daily_rates_sum_lbl = QLabel("")
         self.daily_rates_sum_lbl.setStyleSheet(
-            "border: none; background: transparent; font-size: 11px; font-weight: 600; color: #0369a1;"
+            "font-size: 11.5px; font-weight: 700; color: #1E40AF;"
         )
         daily_footer.addWidget(self.daily_rates_sum_lbl, 1)
 
         self.daily_rates_uniform_btn = QPushButton(self.tr("Rendi uniforme"))
+        self.daily_rates_uniform_btn.setObjectName("ghostAction")
+        self.daily_rates_uniform_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.daily_rates_uniform_btn.setToolTip(
             self.tr("Torna a una singola tariffa uniforme per tutte le notti")
-        )
-        self.daily_rates_uniform_btn.setStyleSheet(
-            "QPushButton { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; "
-            "padding: 2px 8px; font-size: 11px; color: #475569; } "
-            "QPushButton:hover { background-color: #e2e8f0; color: #0f172a; }"
         )
         self.daily_rates_uniform_btn.clicked.connect(lambda: self.clear_daily_prices(emit_change=True))
         daily_footer.addWidget(self.daily_rates_uniform_btn)
         daily_outer.addLayout(daily_footer)
         self.daily_rates_container.setVisible(False)
+        card_vbox.addWidget(self.daily_rates_container)
 
-        self.line_total_lbl = QLabel("0.00 €")
-        self.line_total_lbl.setStyleSheet("font-weight: bold; color: #0056b3; font-size: 11pt;")
+        self.notes_container = QFrame()
+        self.notes_container.setObjectName("pmsSubCard")
+        notes_form = QFormLayout(self.notes_container)
+        notes_form.setContentsMargins(10, 8, 10, 8)
+        notes_form.setSpacing(6)
+        self.stay_note_edit = QLineEdit()
+        self.stay_note_edit.setPlaceholderText(self.tr("Es. Letto matrimoniale, culla, late check-in"))
+        self.cleaning_note_edit = QLineEdit()
+        self.cleaning_note_edit.setPlaceholderText(self.tr("Es. Biancheria anallergica, cambio extra"))
+        self.meal_note_edit = QLineEdit()
+        self.meal_note_edit.setPlaceholderText(self.tr("Es. Celiachia, colazione anticipata"))
+        notes_form.addRow(self.tr("Soggiorno:"), self.stay_note_edit)
+        notes_form.addRow(self.tr("Pulizia:"), self.cleaning_note_edit)
+        notes_form.addRow(self.tr("Pasti:"), self.meal_note_edit)
+        self.notes_container.setVisible(False)
+        card_vbox.addWidget(self.notes_container)
+
+        # Azioni riga camera
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 2, 0, 0)
+        actions_row.setSpacing(8)
 
         self.fetch_web_btn = QPushButton(self.tr("Recupera dal Web"))
-        self.fetch_web_btn.setIcon(QIcon(resource_path("assets/icons/refresh.svg")))
+        self.fetch_web_btn.setObjectName("secondaryAction")
+        self.fetch_web_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
+        self.fetch_web_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fetch_web_btn.setToolTip(
             self.tr("Recupera tariffe live e disponibilità dal booking engine online per questa camera")
         )
         self.fetch_web_btn.clicked.connect(lambda: self._on_fetch_web(self) if self._on_fetch_web else None)
         self.fetch_web_btn.setVisible(mode.supports_web_retrieval)
-        self.fetch_web_btn.setMinimumHeight(32)
-        self.fetch_web_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self.custom_dates_widget = self.widget
 
-        self.remove_btn = QPushButton(self.tr("Remove Room"))
-        self.remove_btn.setIcon(QIcon(resource_path("assets/icons/trash.svg")))
+        self.remove_btn = QPushButton(self.tr("Rimuovi Camera"))
+        self.remove_btn.setObjectName("dangerGhostAction")
+        self.remove_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/trash.svg"), "#991B1B", 14))
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_btn.clicked.connect(lambda: self._on_remove(self))
-        self.remove_btn.setMinimumHeight(28)
-        self.remove_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        row_layout.addRow(self.tr("Type:"), self.room_combo)
-        row_layout.addRow(self.tr("Rate Plan:"), self.rate_plan_combo)
-        row_layout.addRow(self.tr("Qty:"), self.qty_combo)
-        row_layout.addRow(self.tr("Adults (10+):"), self.adults_combo)
-        row_layout.addRow(self.tr("Children (4-9):"), self.children_combo)
-        row_layout.addRow(self.tr("Infants (0-3):"), self.infants_combo)
-        row_layout.addRow(self.tr("Board:"), self.board_combo)
-        row_layout.addRow(self.tr("Price:"), self.price_spin)
-        row_layout.addRow("", self.complimentary_check)
-        row_layout.addRow(self.tr("Rate:"), self.rate_type_combo)
-        row_layout.addRow(self.tr("Check-in:"), self.check_in_edit)
-        row_layout.addRow(self.tr("Check-out:"), self.check_out_edit)
-        row_layout.addRow(self.daily_rates_toggle_btn)
-        row_layout.addRow(self.daily_rates_container)
-        row_layout.addRow(self.tr("Total:"), self.line_total_lbl)
-        self.notes_toggle_btn = QPushButton(self.tr("📝 Note PMS Camera ▼"))
-        self.notes_toggle_btn.setCheckable(True)
-        self.notes_toggle_btn.setChecked(False)
-        self.notes_toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; padding: 4px 8px; font-weight: 500; font-size: 11px; color: #334155; } "
-            "QPushButton:checked { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: bold; }"
-        )
-        self.notes_toggle_btn.clicked.connect(self._toggle_notes_visibility)
-
-        self.notes_container = QWidget()
-        notes_form = QFormLayout(self.notes_container)
-        notes_form.setContentsMargins(4, 4, 4, 4)
-        notes_form.setSpacing(6)
-        self.stay_note_edit = QLineEdit()
-        self.stay_note_edit.setPlaceholderText(self.tr("Nota Soggiorno (es. Letto matrimoniale, culla, late check-in)"))
-        self.cleaning_note_edit = QLineEdit()
-        self.cleaning_note_edit.setPlaceholderText(self.tr("Nota pulizia (es. Biancheria anallergica, cambio extra)"))
-        self.meal_note_edit = QLineEdit()
-        self.meal_note_edit.setPlaceholderText(self.tr("Nota pasti (es. Celiachia, colazione anticipata)"))
-        for _note_ed in (self.stay_note_edit, self.cleaning_note_edit, self.meal_note_edit):
-            _note_ed.setMinimumHeight(28)
-            _note_ed.setStyleSheet(
-                "QLineEdit { font-size: 12px; padding: 3px 6px; border: 1px solid #cbd5e1; "
-                "border-radius: 4px; background: #ffffff; } "
-                "QLineEdit:focus { border-color: #0284c7; }"
-            )
-        notes_form.addRow(self.tr("Soggiorno:"), self.stay_note_edit)
-        notes_form.addRow(self.tr("Pulizia:"), self.cleaning_note_edit)
-        notes_form.addRow(self.tr("Pasti:"), self.meal_note_edit)
-        self.notes_container.setVisible(False)
-
-        row_layout.addRow(self.notes_toggle_btn)
-        row_layout.addRow(self.notes_container)
-        row_layout.addRow(self.fetch_web_btn)
-        row_layout.addRow(self.remove_btn)
-        row_widget.setLayout(row_layout)
+        actions_row.addWidget(self.fetch_web_btn)
+        actions_row.addStretch()
+        actions_row.addWidget(self.remove_btn)
+        card_vbox.addLayout(actions_row)
 
     def _toggle_notes_visibility(self, checked: bool) -> None:
         """Esegue l'operazione di commutazione note visibility (`_toggle_notes_visibility`) di `RoomRowComponent`.
@@ -295,9 +325,9 @@ class RoomRowComponent(GeneratorRowComponent):
             or self.cleaning_note_edit.text().strip()
             or self.meal_note_edit.text().strip()
         )
-        arrow = "▲" if self.notes_container.isVisible() else "▼"
+        arrow = "▾" if self.notes_container.isVisible() else "▸"
         status = f" ({self.tr('compilate')})" if has_content else ""
-        self.notes_toggle_btn.setText(f"📝 {self.tr('Note PMS Camera')}{status} {arrow}")
+        self.notes_toggle_btn.setText(f"{arrow} {self.tr('Note PMS Camera')}{status}")
 
     def _set_notes_expanded(self, expanded: bool) -> None:
         """Imposta e aggiorna note expanded (`_set_notes_expanded`) di `RoomRowComponent`.
@@ -468,7 +498,7 @@ class RoomRowComponent(GeneratorRowComponent):
 
     def _update_daily_rates_button_text(self) -> None:
         """Aggiorna etichetta e badge del pulsante espandibile 'Tariffe per notte' (`_update_daily_rates_button_text`)."""
-        arrow = "▲" if self.daily_rates_container.isVisible() else "▼"
+        arrow = "▾" if self.daily_rates_container.isVisible() else "▸"
         if self._daily_prices_enabled and self._daily_prices_map:
             n = len(self._daily_prices_map)
             status = (
@@ -476,9 +506,9 @@ class RoomRowComponent(GeneratorRowComponent):
                 if self.has_variable_daily_prices
                 else self.tr("{n} notti").format(n=n)
             )
-            self.daily_rates_toggle_btn.setText(f"📅 {self.tr('Tariffe per notte')} ({status}) {arrow}")
+            self.daily_rates_toggle_btn.setText(f"{arrow} {self.tr('Tariffe per notte')} ({status})")
         else:
-            self.daily_rates_toggle_btn.setText(f"📅 {self.tr('Tariffe per notte')} {arrow}")
+            self.daily_rates_toggle_btn.setText(f"{arrow} {self.tr('Tariffe per notte')}")
 
     def _toggle_daily_rates_panel(self, checked: bool) -> None:
         """Mostra o nasconde il pannello 'Tariffe per notte', attivandolo alla prima apertura (`_toggle_daily_rates_panel`).
@@ -629,11 +659,11 @@ class RoomRowComponent(GeneratorRowComponent):
         """
         if self.is_complimentary:
             self.line_total_lbl.setText(self.tr("Omaggio (FOC)"))
-            self.line_total_lbl.setStyleSheet("font-weight: bold; color: #166534; font-size: 11pt;")
+            apply_status_pill_style(self.line_total_lbl, "success")
             return
         tot = self.calculate_line_total()
         self.line_total_lbl.setText(f"{tot:,.2f} €")
-        self.line_total_lbl.setStyleSheet("font-weight: bold; color: #0056b3; font-size: 11pt;")
+        apply_status_pill_style(self.line_total_lbl, "info")
 
     def _on_room_cin_changed(self, d: QDate) -> None:
         """Gestisce l'evento o il callback relativo a camera cin modificato (`_on_room_cin_changed`) di `RoomRowComponent`.

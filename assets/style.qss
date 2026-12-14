@@ -230,9 +230,9 @@ QTabBar::tab:selected {
 }
 
 
-/* Group Boxes */
+/* Group Boxes (legacy fallback; GeneratorTab gestisce la larghezza responsiva dal proprio tema) */
 #inner_left_widget QGroupBox {
-    max-width: 370px;
+    max-width: 16777215px;
 }
 
 

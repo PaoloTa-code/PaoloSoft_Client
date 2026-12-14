@@ -191,7 +191,7 @@ class GeneratorPmsMixin:
                 if indicator_status == "Cancellata":
                     self.insert_pms_btn.setText(self.tr("Opzione PMS Cancellata"))
                 else:
-                    self.insert_pms_btn.setText(self.tr("Inserisci in PMS come Opzione (Già opzionata ✓)"))
+                    self.insert_pms_btn.setText(self.tr("Opzione PMS (Già inserita)"))
                 self.insert_pms_btn.setToolTip(
                     self.tr("Opzione già inserita in TeamSystem PMS il {timestamp} (Stato: {status})").format(
                         timestamp=ts_str,
@@ -213,7 +213,7 @@ class GeneratorPmsMixin:
         else:
             if inserted_at is not None:
                 ts_str = inserted_at.strftime("%d/%m/%Y %H:%M")
-                self.insert_pms_btn.setText(self.tr("Inserisci in PMS (Già inserita ✓)"))
+                self.insert_pms_btn.setText(self.tr("Inserisci in PMS (Già inserita)"))
                 self.insert_pms_btn.setToolTip(
                     self.tr("Prenotazione già inserita in TeamSystem PMS il {timestamp}").format(
                         timestamp=ts_str
@@ -278,6 +278,11 @@ class GeneratorPmsMixin:
             return
 
         self._loaded_quote_meta = doc_dict
+        if hasattr(self, "billing_card") and self.billing_card.has_any_data():
+            local_meta = self.billing_card.export_pms_metadata(getattr(self, "loaded_pms_metadata", None))
+            if local_meta and not doc_dict.get("pms_metadata"):
+                doc_dict = dict(doc_dict)
+                doc_dict["pms_metadata"] = local_meta
         api_groups = list(doc_dict.get("group_series") or [])
         if hasattr(self, "group_series_panel"):
             self.group_series_panel.sync_pms_metadata_from_api_groups(api_groups)
@@ -363,6 +368,9 @@ class GeneratorPmsMixin:
                 refreshed = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
                 if refreshed:
                     self._loaded_quote_meta = refreshed
+                    if hasattr(self, "billing_card") and isinstance(refreshed.get("pms_metadata"), dict):
+                        self.loaded_pms_metadata = dict(refreshed["pms_metadata"])
+                        self.billing_card.load_pms_metadata(self.loaded_pms_metadata)
                     if hasattr(self, "group_series_panel"):
                         self.group_series_panel.sync_pms_metadata_from_api_groups(
                             refreshed.get("group_series") or []
@@ -424,6 +432,11 @@ class GeneratorPmsMixin:
             return
 
         self._loaded_quote_meta = doc_dict
+        if hasattr(self, "billing_card") and self.billing_card.has_any_data():
+            local_meta = self.billing_card.export_pms_metadata(getattr(self, "loaded_pms_metadata", None))
+            if local_meta and not doc_dict.get("pms_metadata"):
+                doc_dict = dict(doc_dict)
+                doc_dict["pms_metadata"] = local_meta
         live_payment = ""
         if hasattr(self, "payment_link_worker_status_lbl"):
             live_payment = self.payment_link_worker_status_lbl.text().strip()
@@ -463,7 +476,17 @@ class GeneratorPmsMixin:
             parent=self,
         )
         if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:
-            self._loaded_quote_meta = None
+            try:
+                refreshed = get_shared_api_client().core.get_quote(int(self.loaded_document_id))
+                if refreshed:
+                    self._loaded_quote_meta = refreshed
+                    if hasattr(self, "billing_card") and isinstance(refreshed.get("pms_metadata"), dict):
+                        self.loaded_pms_metadata = dict(refreshed["pms_metadata"])
+                        self.billing_card.load_pms_metadata(self.loaded_pms_metadata)
+                else:
+                    self._loaded_quote_meta = None
+            except Exception:
+                self._loaded_quote_meta = None
             self._cached_pms_opt_key = None
             self._cached_pms_opt_rec = None
             self._update_pms_button_visibility()

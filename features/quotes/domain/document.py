@@ -3,7 +3,7 @@ from core.exceptions import DocumentInvariantError
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from features.quotes.domain.enums import DocumentKind
 from features.quotes.domain.money import to_decimal
 from features.quotes.domain.value_objects import (
@@ -49,6 +49,7 @@ class Document:
         rooms (list[RoomLineItem]): Parametro relativo a camere (`rooms`).
         meetings (list[MeetingRoomLineItem]): Parametro relativo a sale meeting (`meetings`).
         supplements (list[SupplementLineItem]): Parametro relativo a supplementi (`supplements`).
+        pms_metadata (Optional[dict[str, Any]]): Metadati PMS e fatturazione associati al documento (azienda, agenzia, ospite separato, fatturazione, PA, tag).
     """
     id: Optional[int]
     kind: DocumentKind
@@ -80,6 +81,7 @@ class Document:
     payment_link_reference: Optional[str] = None
     dispatch_channel: Optional[str] = None
     custom_preview_html: Optional[str] = None
+    pms_metadata: Optional[dict[str, Any]] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
