@@ -253,6 +253,8 @@ class GeneratorPersistenceMixin:
         self.disc_type.currentIndexChanged.connect(self.on_user_field_changed)
         self.disc_amount.valueChanged.connect(self.on_user_field_changed)
         self.disc_reason.textChanged.connect(self.on_user_text_changed)
+        if hasattr(self, "include_city_tax_check"):
+            self.include_city_tax_check.toggled.connect(self._on_include_city_tax_toggled)
         self.exp_group.toggled.connect(self._on_validity_group_toggled)
         self.exp_date.dateChanged.connect(self._on_exp_date_or_time_changed)
         self.exp_time.timeChanged.connect(self._on_exp_date_or_time_changed)
@@ -266,6 +268,26 @@ class GeneratorPersistenceMixin:
         self.payment_link_url_edit.textChanged.connect(self._on_payment_link_data_changed)
         if hasattr(self, "billing_card"):
             self.billing_card.connect_signals(self._on_billing_changed)
+
+    def _on_include_city_tax_toggled(self, _checked: bool) -> None:
+        """Gestisce il cambio stato della casella di inclusione Tassa di Soggiorno nel totale (`_on_include_city_tax_toggled`).
+
+        Args:
+            _checked (bool): Nuovo stato della casella di inclusione tassa di soggiorno.
+        """
+        if getattr(self, "is_loading", False):
+            return
+        self.mark_dirty()
+        self.last_backend_totals = None
+        self.update_preview()
+        if (
+            hasattr(self, "payment_link_check")
+            and self.payment_link_check.isChecked()
+            and hasattr(self, "payment_link_target_combo")
+            and self.payment_link_target_combo.currentData() == "total"
+            and hasattr(self, "_update_payment_link_amount_from_target")
+        ):
+            self._update_payment_link_amount_from_target()
 
     def _on_section_row_toggled(self, sec_comp: SectionRowComponent, is_checked: bool) -> None:
         """Gestisce spunta e deselezione di una sezione clausola aggiornando anteprima e ripristino originale (`_on_section_row_toggled`).
@@ -1693,6 +1715,18 @@ class GeneratorPersistenceMixin:
             if hasattr(self, "billing_card"):
                 self.billing_card.load_pms_metadata(loaded_pms_meta)
 
+            loaded_ct_policy = (
+                dict(raw_doc_dict.get("city_tax_policy") or {})
+                if isinstance(raw_doc_dict, dict) and isinstance(raw_doc_dict.get("city_tax_policy"), dict)
+                else None
+            )
+            self.loaded_city_tax_policy = loaded_ct_policy
+            self.last_backend_totals = None
+            if hasattr(self, "include_city_tax_check"):
+                self.include_city_tax_check.setChecked(
+                    bool(getattr(doc, "include_city_tax_in_total", False))
+                )
+
             is_conf = doc.document_type == "C"
             self.doc_type_combo.setCurrentIndex(1 if is_conf else 0)
             target_idx = 2 if getattr(doc, "is_group_series", False) else (1 if doc.is_group else 0)
@@ -1777,6 +1811,8 @@ class GeneratorPersistenceMixin:
         self.loaded_custom_sections = []
         self.loaded_rate_plan_snapshot = None
         self.loaded_pms_metadata = {}
+        self.loaded_city_tax_policy = None
+        self.last_backend_totals = None
         self._web_view_dirty = False
         self._active_scraping_room = None
         if hasattr(self, "set_linked_incoming_email"):
@@ -1888,6 +1924,8 @@ class GeneratorPersistenceMixin:
             self.disc_type.setCurrentIndex(0)
             self.disc_amount.setValue(0.0)
             self.disc_reason.clear()
+            if hasattr(self, "include_city_tax_check"):
+                self.include_city_tax_check.setChecked(False)
             self._update_multi_option_visibility()
             self._update_series_mode_visibility()
             self._update_payment_link_visibility()
@@ -1923,6 +1961,11 @@ class GeneratorPersistenceMixin:
             self.disc_type.currentIndexChanged,
             self.disc_amount.valueChanged,
             self.disc_reason.textChanged,
+            *(
+                (self.include_city_tax_check.toggled,)
+                if hasattr(self, "include_city_tax_check")
+                else ()
+            ),
             self.exp_group.toggled,
             self.exp_date.dateChanged,
             self.exp_time.timeChanged,

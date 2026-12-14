@@ -174,8 +174,11 @@ class DocumentContextBuilder:
             is_comp = bool(getattr(room, "is_complimentary", False))
             line_tot = 0.0 if is_comp else room.calculate_total(ref_stay)
             room_disc_amount = round_currency(document.discount.calculate_savings(line_tot))
-            proposal_room_grand_total = round_currency(max(0.0, line_tot - room_disc_amount))
+            prop_city_tax = document.calculate_proposal_city_tax(room)
+            prop_included_tax = prop_city_tax if document.include_city_tax_in_total else 0.0
+            proposal_room_grand_total = round_currency(max(0.0, line_tot - room_disc_amount) + prop_included_tax)
             prop_sub_full, prop_disc_full, prop_grand_full = document.calculate_proposal_breakdown(room)
+            prop_gross_before_disc = round_currency(prop_sub_full + prop_included_tax)
 
             eff_stay = room.get_effective_stay(ref_stay)
             has_var_daily = bool(getattr(room, "has_variable_daily_prices", False)) and not is_comp
@@ -293,10 +296,12 @@ class DocumentContextBuilder:
                 "proposal_grand_total": proposal_room_grand_total,
                 "proposal_discount": room_disc_amount,
                 "proposal_full_subtotal": prop_sub_full,
+                "proposal_gross_before_discount": prop_gross_before_disc,
+                "proposal_city_tax_amount": prop_city_tax,
                 "proposal_full_discount": prop_disc_full,
                 "proposal_with_extras_total": prop_grand_full,
                 "proposal_has_strikethrough": bool(
-                    prop_disc_full > 0 and prop_sub_full > prop_grand_full
+                    prop_disc_full > 0 and prop_gross_before_disc > prop_grand_full
                 ),
             }
 
@@ -398,6 +403,7 @@ class DocumentContextBuilder:
                         "discount_type": grp.discount.kind.value,
                         "discount_amount": grp.discount_savings,
                         "discount_reason": grp.discount.reason or "",
+                        "city_tax_amount": grp.calculate_city_tax(document.city_tax_policy),
                         "group_total": grp.group_total,
                         "notes": (grp.notes or "").strip(),
                         "pms_reservation_code": grp.pms_reservation_code or "",
@@ -561,6 +567,89 @@ class DocumentContextBuilder:
             None,
         )
 
+        include_city_tax = bool(getattr(document, "include_city_tax_in_total", False))
+        ct_policy = document.city_tax_policy
+        ct_amount = float(document.city_tax_amount)
+        ct_included_amount = float(document.included_city_tax_amount)
+        ct_person_nights = int(document.city_tax_person_nights)
+        use_comma_dec = document.language != Language.EN
+
+        def _fmt_eur_localized(val: float) -> str:
+            """Formatta un importo in euro secondo il separatore decimale della lingua attiva (`_fmt_eur_localized`).
+
+            Args:
+                val (float): Importo numerico da formattare.
+
+            Returns:
+                str: Stringa con due decimali localizzati.
+            """
+            txt = f"{float(val):.2f}"
+            return txt.replace(".", ",") if use_comma_dec else txt
+
+        ct_rate_str = _fmt_eur_localized(ct_policy.rate_per_person_night)
+        ct_amount_str = _fmt_eur_localized(ct_included_amount if not is_multi_option else ct_amount)
+        city_tax_included_statement = ""
+        has_any_rooms = bool(document.all_rooms)
+        if include_city_tax and has_any_rooms and ct_policy.rate_per_person_night > 0.0:
+            rule_bits: list[str] = []
+            if ct_policy.exempt_under_age > 0 and not ct_policy.apply_to_children:
+                ex_tpl = str(
+                    labels.get("city_tax_exemption_under_age")
+                    or (
+                        "esenti minori entro il {age}° anno d'età"
+                        if is_it
+                        else "exempt under {age} years old"
+                    )
+                )
+                rule_bits.append(ex_tpl.format(age=ct_policy.exempt_under_age))
+            if ct_policy.max_nights > 0:
+                cap_tpl = str(
+                    labels.get("city_tax_cap_max_nights")
+                    or (
+                        "max {max_nights} notti consecutive"
+                        if is_it
+                        else "max {max_nights} consecutive nights"
+                    )
+                )
+                rule_bits.append(cap_tpl.format(max_nights=ct_policy.max_nights))
+            rules_suffix = f" ({', '.join(rule_bits)})" if rule_bits else ""
+            if is_multi_option:
+                notice_tpl = str(
+                    labels.get("city_tax_included_multi_option_notice")
+                    or (
+                        "Tassa di Soggiorno di € {rate} a persona, a notte inclusa nel totale di ciascuna proposta"
+                        if is_it
+                        else "City Tax of € {rate} per person, per night included in each proposal total"
+                    )
+                )
+                city_tax_included_statement = notice_tpl.format(rate=ct_rate_str) + rules_suffix + "."
+            else:
+                notice_tpl = str(
+                    labels.get("city_tax_included_notice")
+                    or (
+                        "Tassa di Soggiorno di € {rate} a persona, a notte inclusa nel totale (€ {amount})"
+                        if is_it
+                        else "City Tax of € {rate} per person, per night included in the total (€ {amount})"
+                    )
+                )
+                city_tax_included_statement = (
+                    notice_tpl.format(rate=ct_rate_str, amount=ct_amount_str) + rules_suffix + "."
+                )
+            city_tax_ctx = {
+                "section_id": (city_tax_ctx.get("section_id") if isinstance(city_tax_ctx, dict) else 0) or 0,
+                "snapshot_title": str(labels.get("city_tax_label") or ("Tassa di Soggiorno" if is_it else "City Tax")),
+                "snapshot_content": city_tax_included_statement,
+                "display_order": (city_tax_ctx.get("display_order") if isinstance(city_tax_ctx, dict) else 999) or 999,
+                "internal_name": "Tassa Soggiorno",
+                "is_included": True,
+            }
+
+        all_sections_rendered = [
+            _render_sec_dict(s)
+            for s in sorted_sections
+            if not (include_city_tax and city_tax_included_statement and s.internal_name == "Tassa Soggiorno")
+        ]
+
         if is_group_series:
             title_key = "quote_group_series" if is_quote else "confirmation_group_series"
         elif document.is_group:
@@ -693,20 +782,31 @@ class DocumentContextBuilder:
             "document_supplements": supplements_ctx,
             "sections": other_sections_ctx,
             "document_sections": other_sections_ctx,
-            "all_sections": [_render_sec_dict(s) for s in sorted_sections],
+            "all_sections": all_sections_rendered,
             "snapshot_city_tax": city_tax_ctx,
             "city_tax_section": city_tax_ctx,
+            "include_city_tax_in_total": include_city_tax,
+            "city_tax_amount": ct_amount,
+            "included_city_tax_amount": ct_included_amount,
+            "city_tax_person_nights": ct_person_nights,
+            "city_tax_rate_per_person_night": ct_policy.rate_per_person_night,
+            "city_tax_rate_str": ct_rate_str,
+            "city_tax_max_nights": ct_policy.max_nights,
+            "city_tax_exempt_under_age": ct_policy.exempt_under_age,
+            "city_tax_included_statement": city_tax_included_statement,
             "meetings": meetings_ctx,
             "meetings_subtotal": document.meetings_subtotal,
             "rooms_subtotal": document.rooms_subtotal,
             "supplements_subtotal": document.supplements_subtotal,
             "subtotal": document.subtotal,
+            "accommodation_total": document.accommodation_total,
+            "gross_total_before_discount": document.gross_total_before_discount,
             "discount_name": document.discount.reason,
             "discount_reason": document.discount.reason,
             "discount_amount": discount_savings,
             "discount_savings": discount_savings,
             "has_strikethrough_total": bool(
-                discount_savings > 0 and document.subtotal > document.grand_total
+                discount_savings > 0 and document.gross_total_before_discount > document.grand_total
             ),
             "grand_total": document.grand_total,
             "caparra_amount": document.caparra_amount if is_conf else 0.0,

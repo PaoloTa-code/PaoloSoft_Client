@@ -233,7 +233,11 @@ def test_generator_billing_inline_validation_pms_search_and_propagation_to_pms_d
         bc.billing_city_edit.setText("Milano")
         bc.billing_province_edit.setText("MI")
         bc.billing_country_edit.setText("IT")
-        bc.fiscal_advances_combo.setCurrentIndex(bc.fiscal_advances_combo.findData("INVOICE"))
+        # Regime acconti bloccato esclusivamente su Caparra Confirmatoria (NON_FISCAL)
+        assert bc.fiscal_advances_combo.isEnabled() is False
+        assert bc.fiscal_advances_combo.findData("INVOICE") == -1
+        assert bc.fiscal_advances_combo.findData("RECEIPT") == -1
+        assert bc.fiscal_advances_combo.currentData() == "NON_FISCAL"
         bc.billing_split_payment_cb.setChecked(True)
         bc.pa_fields_cb.setChecked(True)
         bc.pa_cig_edit.setText("Z998877665")
@@ -268,7 +272,8 @@ def test_generator_billing_inline_validation_pms_search_and_propagation_to_pms_d
         assert pms_req.billing_info.vat_number == "IT01234567890"
         assert pms_req.billing_info.sdi_code == "M5UXCR1"
         assert pms_req.billing_info.split_payment is True
-        assert pms_req.fiscal_type_for_advances == "INVOICE"
+        assert pms_req.billing_info.default_fiscal_type is None
+        assert pms_req.fiscal_type_for_advances == "NON_FISCAL"
         assert pms_req.pa_cig == "Z998877665"
         assert pms_req.booker_differs_from_guest is True
         assert pms_req.main_guest_first_name == "Luca"
@@ -293,7 +298,8 @@ def test_generator_billing_inline_validation_pms_search_and_propagation_to_pms_d
             assert dlg.billing_postal_edit.text() == "20121"
             assert dlg.billing_city_edit.text() == "Milano"
             assert dlg.billing_province_edit.text() == "MI"
-            assert dlg.fiscal_advances_combo.currentData() == "INVOICE"
+            assert dlg.fiscal_advances_combo.currentData() == "NON_FISCAL"
+            assert dlg.fiscal_advances_combo.isEnabled() is False
             assert dlg.billing_split_payment_cb.isChecked() is True
             assert dlg.pa_cig_edit.text() == "Z998877665"
             assert dlg.booker_differs_cb.isChecked() is True

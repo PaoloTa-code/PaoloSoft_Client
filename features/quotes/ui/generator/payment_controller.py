@@ -109,11 +109,21 @@ class GeneratorPaymentMixin:
         self._update_payment_link_amount_from_target()
 
     def _calculate_current_grand_total(self) -> float:
-        """Calcola il totale generale corrente del documento (`_calculate_current_grand_total`) di `GeneratorPaymentMixin`.
+        """Calcola il totale generale corrente del documento preferendo il valore calcolato dal backend (`_calculate_current_grand_total`).
 
         Returns:
-            float: Importo totale calcolato o `0.0` in caso di errore.
+            float: Importo totale calcolato (inclusa eventuale Tassa di Soggiorno se selezionata) o `0.0` in caso di errore.
         """
+        totals = getattr(self, "last_backend_totals", None)
+        if isinstance(totals, dict) and "grand_total" in totals and not totals.get("is_multi_option", False):
+            ui_incl = bool(
+                hasattr(self, "include_city_tax_check") and self.include_city_tax_check.isChecked()
+            )
+            if bool(totals.get("include_city_tax_in_total", False)) == ui_incl:
+                try:
+                    return float(totals["grand_total"] or 0.0)
+                except (TypeError, ValueError):
+                    pass
         try:
             doc = self.build_domain_document(None, for_preview=True)
             return getattr(doc, "grand_total", 0.0) or 0.0

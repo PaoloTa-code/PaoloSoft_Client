@@ -101,7 +101,10 @@ class GeneratorBillingCard(GeneratorSectionCard):
         super().__init__(
             "Dati di Fatturazione",
             accent_color="#1D4ED8",
-            subtitle="Salvati nel documento e riportati automaticamente in Inserimento PMS.",
+            subtitle=(
+                "Aggiorna solo l'anagrafica fiscale sul PMS — mai fatture o ricevute automatiche "
+                "(gli acconti restano solo Caparre Confirmatorie non fiscali)."
+            ),
             badge_widget=self.billing_status_pill,
             header_actions=[self.clear_billing_btn],
             collapsible=True,
@@ -129,13 +132,16 @@ class GeneratorBillingCard(GeneratorSectionCard):
         self.billing_target_combo.currentIndexChanged.connect(self._on_target_changed)
 
         self.fiscal_advances_combo = configure_responsive_combo(QComboBox())
-        self.fiscal_advances_combo.addItem("Predefinito PMS", "")
-        self.fiscal_advances_combo.addItem("Fattura (INVOICE)", "INVOICE")
-        self.fiscal_advances_combo.addItem("Ricevuta / Scontrino (RECEIPT)", "RECEIPT")
-        self.fiscal_advances_combo.addItem("Non Fiscale (NON_FISCAL)", "NON_FISCAL")
+        self.fiscal_advances_combo.addItem("Solo Caparra Confirmatoria (Non Fiscale)", "NON_FISCAL")
+        self.fiscal_advances_combo.setCurrentIndex(0)
+        self.fiscal_advances_combo.setEnabled(False)
+        self.fiscal_advances_combo.setToolTip(
+            "Tutela fiscale attiva: i dati di fatturazione aggiornano solo l'anagrafica cliente sul PMS. "
+            "Nessun documento fiscale (fattura/ricevuta) viene emesso in autonomia."
+        )
 
         row0.addWidget(make_field_block("Intestatario Fattura", self.billing_target_combo), 0, 0)
-        row0.addWidget(make_field_block("Documento Fiscale Acconti", self.fiscal_advances_combo), 0, 1)
+        row0.addWidget(make_field_block("Regime Acconti / Caparre", self.fiscal_advances_combo), 0, 1)
         row0.setColumnStretch(0, 1)
         row0.setColumnStretch(1, 1)
         body.addLayout(row0)
@@ -699,7 +705,6 @@ class GeneratorBillingCard(GeneratorSectionCard):
             or bool(self.agency_iata_edit.text().strip())
             or bool(self.secondary_agency_name_edit.text().strip())
             or bool(self.secondary_company_name_edit.text().strip())
-            or bool(str(self.fiscal_advances_combo.currentData() or "").strip())
             or self.booker_differs_cb.isChecked()
             or (
                 self.pa_fields_cb.isChecked()
@@ -783,7 +788,6 @@ class GeneratorBillingCard(GeneratorSectionCard):
         if not self.has_billing_data():
             return None
         target = str(self.billing_target_combo.currentData() or "COMPANY").strip().upper()
-        adv_type = str(self.fiscal_advances_combo.currentData() or "").strip().upper() or None
         return PmsBillingInfo(
             target=target,
             name=self.billing_name_edit.text().strip(),
@@ -800,7 +804,7 @@ class GeneratorBillingCard(GeneratorSectionCard):
             country_iso=(self.billing_country_edit.text().strip().upper() or "IT"),
             split_payment=bool(self.billing_split_payment_cb.isChecked()),
             physical_person=bool(self.billing_physical_person_cb.isChecked()),
-            default_fiscal_type=adv_type,
+            default_fiscal_type=None,
             iata_code=self.agency_iata_edit.text().strip() if target == "AGENCY" else "",
         )
 
@@ -859,13 +863,13 @@ class GeneratorBillingCard(GeneratorSectionCard):
         if iata_code and (agency_name or self._selected_agency_id):
             out["agency_iata_code"] = iata_code
 
-        adv_type = str(self.fiscal_advances_combo.currentData() or "").strip().upper()
-        if adv_type:
-            out["fiscal_type_for_advances"] = adv_type
-
         billing_obj = self.build_billing_info()
         if billing_obj is not None:
             out["billing_info"] = billing_obj.to_dict()
+
+        # Tutela fiscale inderogabile: mai INVOICE/RECEIPT automatico; solo Caparra Confirmatoria (NON_FISCAL).
+        if billing_obj is not None or company_name or agency_name or self._selected_company_id or self._selected_agency_id:
+            out["fiscal_type_for_advances"] = "NON_FISCAL"
 
         if self.pa_fields_cb.isChecked():
             for key, ed in (
@@ -938,14 +942,8 @@ class GeneratorBillingCard(GeneratorSectionCard):
             if idx_t >= 0:
                 self.billing_target_combo.setCurrentIndex(idx_t)
 
-            fta = str(
-                meta.get("fiscal_type_for_advances")
-                or (billing_obj.default_fiscal_type if billing_obj else "")
-                or ""
-            ).strip().upper()
-            idx_fta = self.fiscal_advances_combo.findData(fta)
-            if idx_fta >= 0:
-                self.fiscal_advances_combo.setCurrentIndex(idx_fta)
+            # Regime acconti sempre bloccato su NON_FISCAL (solo Caparra Confirmatoria)
+            self.fiscal_advances_combo.setCurrentIndex(0)
 
             primary_name = ""
             if billing_obj is not None and billing_obj.name:

@@ -264,7 +264,9 @@ def test_remote_mapper_hydrates_pms_metadata_on_quote_and_confirmation_conversio
     assert req.booker_differs_from_guest is True
     assert req.pms_main_guest_full_name == "Bianchi Luca"
     assert req.billing_info is not None and req.billing_info.sdi_code == "M5UXCR1"
-    assert req.fiscal_type_for_advances == "INVOICE"
+    assert req.billing_info.default_fiscal_type is None
+    # Tutela fiscale inderogabile: anche se il preventivo storico aveva INVOICE, viene normalizzato a NON_FISCAL
+    assert req.fiscal_type_for_advances == "NON_FISCAL"
     assert req.market_segment_id == "seg-corp"
     assert req.tags_ids == ("tag-vip",)
     assert req.voucher == "VCH-OPT-1"
@@ -378,8 +380,12 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         dlg.pa_cup_edit.setText("C112233445")
         dlg.pa_order_edit.setText("ORD-UI-7")
         dlg.pa_id_doc_edit.setText("IDD-UI-8")
-        idx_fta = dlg.fiscal_advances_combo.findData("INVOICE")
-        dlg.fiscal_advances_combo.setCurrentIndex(idx_fta)
+        # Regime acconti bloccato esclusivamente su Caparra Confirmatoria (NON_FISCAL)
+        assert dlg.fiscal_advances_combo.isEnabled() is False
+        assert dlg.fiscal_advances_combo.count() == 1
+        assert dlg.fiscal_advances_combo.findData("INVOICE") == -1
+        assert dlg.fiscal_advances_combo.findData("RECEIPT") == -1
+        assert dlg.fiscal_advances_combo.currentData() == "NON_FISCAL"
 
         # 6. Avvio inserimento riuscito con tutela fiscale intatta ed espansione automatica log
         dlg.start_insertion()
@@ -398,7 +404,8 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         assert sent.billing_info.sdi_code == "M5UXCR1"
         assert sent.billing_info.pec_email == "acme@pec.it"
         assert sent.billing_info.split_payment is True
-        assert sent.fiscal_type_for_advances == "INVOICE"
+        assert sent.billing_info.default_fiscal_type is None
+        assert sent.fiscal_type_for_advances == "NON_FISCAL"
         assert sent.tags_ids == ("tag-vip",)
         assert sent.pa_cig == "Z554433221"
         assert sent.pa_cup == "C112233445"

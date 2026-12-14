@@ -547,6 +547,31 @@ class _CoreSdkModule(_BaseSdkModule):
         res = self._http.request("GET", f"/api/v1/quotes/by-hash/{hash_id}")
         return dict(res.get("document") or {}) if isinstance(res, dict) else {}
 
+    def preview_quote(
+        self,
+        document: dict[str, Any],
+        *,
+        use_saved_city_tax_policy: bool = False,
+    ) -> dict[str, Any]:
+        """Calcola totali e Tassa di Soggiorno sul backend e restituisce l'anteprima HTML renderizzata (`preview_quote`).
+
+        Args:
+            document (dict[str, Any]): Payload JSON completo del documento da calcolare e renderizzare.
+            use_saved_city_tax_policy (bool): Se `True`, usa lo snapshot `city_tax_policy` nel payload anziché le impostazioni comunali correnti.
+
+        Returns:
+            dict[str, Any]: Risposta JSON contenente `ok`, `html` e `totals`.
+        """
+        res = self._http.request(
+            "POST",
+            "/api/v1/quotes/preview",
+            json={
+                "document": document,
+                "use_saved_city_tax_policy": bool(use_saved_city_tax_policy),
+            },
+        )
+        return dict(res) if isinstance(res, dict) else {}
+
     def save_quote(
         self,
         document: dict[str, Any],

@@ -6,6 +6,10 @@ from api_sdk.remote_catalogs import CatalogHttpCache
 from features.quotes.domain.document import Document
 from features.quotes.domain.enums import DocumentKind, DiscountType
 from features.quotes.domain.value_objects import (
+    CityTaxPolicy,
+    DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE,
+    DEFAULT_CITY_TAX_MAX_NIGHTS,
+    DEFAULT_CITY_TAX_RATE,
     GuestName,
     StayPeriod,
     PartyComposition,
@@ -59,6 +63,37 @@ class GeneratorDocumentMapperMixin:
         self.mark_dirty()
         self._update_room_titles()
         self.update_preview()
+
+    def _resolve_active_city_tax_policy(self) -> CityTaxPolicy:
+        """Restituisce la policy Tassa di Soggiorno attiva (snapshot salvato oppure regolamento di sistema) (`_resolve_active_city_tax_policy`).
+
+        Returns:
+            CityTaxPolicy: Regole correnti di calcolo dell'imposta di soggiorno.
+        """
+        loaded_policy = getattr(self, "loaded_city_tax_policy", None)
+        if self.loaded_document_id is not None and isinstance(loaded_policy, dict) and loaded_policy:
+            return CityTaxPolicy.from_dict(loaded_policy)
+
+        settings = CatalogHttpCache.get_system_settings()
+        if settings is None:
+            return CityTaxPolicy()
+
+        raw_rate = getattr(settings, "city_tax_rate_per_person_night", None)
+        raw_max_n = getattr(settings, "city_tax_max_nights", None)
+        raw_age = getattr(settings, "city_tax_exempt_under_age", None)
+        return CityTaxPolicy(
+            rate_per_person_night=(
+                max(0.0, float(raw_rate)) if raw_rate is not None else DEFAULT_CITY_TAX_RATE
+            ),
+            max_nights=(
+                max(0, int(raw_max_n)) if raw_max_n is not None else DEFAULT_CITY_TAX_MAX_NIGHTS
+            ),
+            exempt_under_age=(
+                max(0, int(raw_age)) if raw_age is not None else DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE
+            ),
+            apply_to_children=bool(getattr(settings, "city_tax_apply_to_children", False)),
+            apply_to_infants=bool(getattr(settings, "city_tax_apply_to_infants", False)),
+        )
 
     def build_domain_document(self, session, for_preview: bool = True) -> Document:
         """Costruisce e restituisce dominio documento (`build_domain_document`) di `GeneratorDocumentMapperMixin`.
@@ -283,6 +318,10 @@ class GeneratorDocumentMapperMixin:
                 else None
             ),
             guest_notes=self.guest_notes_edit.toPlainText().strip(),
+            include_city_tax_in_total=bool(
+                hasattr(self, "include_city_tax_check") and self.include_city_tax_check.isChecked()
+            ),
+            city_tax_policy=self._resolve_active_city_tax_policy(),
             pms_metadata=(
                 self.billing_card.export_pms_metadata(getattr(self, "loaded_pms_metadata", None))
                 if hasattr(self, "billing_card")

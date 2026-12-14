@@ -461,6 +461,12 @@ def build_loaded_model_shim_from_api_dict(doc_dict: dict[str, Any]) -> tuple[Sim
         group_series=group_series_shim,
         is_multi_option=bool(doc_dict.get("is_multi_option", False)),
         custom_preview_html=doc_dict.get("custom_preview_html"),
+        include_city_tax_in_total=bool(doc_dict.get("include_city_tax_in_total", False)),
+        city_tax_policy=(
+            dict(doc_dict.get("city_tax_policy") or {})
+            if isinstance(doc_dict.get("city_tax_policy"), dict)
+            else None
+        ),
         pms_metadata=(
             dict(doc_dict.get("pms_metadata") or {})
             if isinstance(doc_dict.get("pms_metadata"), dict)

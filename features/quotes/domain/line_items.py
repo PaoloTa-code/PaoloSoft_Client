@@ -9,6 +9,7 @@ from typing import Any, Optional
 from features.quotes.domain.enums import PricingLogic, RateType
 from features.quotes.domain.money import to_decimal
 from features.quotes.domain.value_objects import (
+    CityTaxPolicy,
     Discount,
     StayPeriod,
     PartyComposition,
@@ -470,6 +471,40 @@ class RoomLineItem(BillableLineItem):
             float: Valore numerico o monetario calcolato.
         """
         return self.calculate_total(stay)
+
+    def calculate_city_tax_person_nights(
+        self, stay: StayPeriod, policy: CityTaxPolicy
+    ) -> int:
+        """Calcola il numero di persone-notte tassabili per questa riga camera (`calculate_city_tax_person_nights`).
+
+        Args:
+            stay (StayPeriod): Periodo soggiorno del documento di riferimento.
+            policy (CityTaxPolicy): Regole comunali della Tassa di Soggiorno.
+
+        Returns:
+            int: Prodotto `quantity * ospiti_imponibili * notti_imponibili`.
+        """
+        eff_stay = self.get_effective_stay(stay)
+        tax_nights = policy.taxable_nights(eff_stay.nights)
+        tax_guests = policy.taxable_guests(self.occupancy)
+        return max(0, int(self.quantity)) * tax_guests * tax_nights
+
+    def calculate_city_tax(
+        self, stay: StayPeriod, policy: CityTaxPolicy
+    ) -> float:
+        """Calcola l'importo esatto della Tassa di Soggiorno per questa riga camera (`calculate_city_tax`).
+
+        Args:
+            stay (StayPeriod): Periodo soggiorno del documento di riferimento.
+            policy (CityTaxPolicy): Regole comunali della Tassa di Soggiorno.
+
+        Returns:
+            float: Importo Tassa di Soggiorno in Euro arrotondato al centesimo.
+        """
+        person_nights = self.calculate_city_tax_person_nights(stay, policy)
+        if person_nights <= 0 or policy.rate_per_person_night <= 0.0:
+            return 0.0
+        return round_currency(to_decimal(policy.rate_per_person_night) * Decimal(person_nights))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1302,3 +1337,33 @@ class GroupSeriesItem:
             bool: `True` se presente timestamp o codice prenotazione PMS.
         """
         return bool(self.pms_inserted_at is not None or (self.pms_reservation_code or "").strip())
+
+    def calculate_city_tax_person_nights(self, policy: CityTaxPolicy) -> int:
+        """Calcola il totale di persone-notte imponibili per tutte le camere del gruppo (`calculate_city_tax_person_nights`).
+
+        Args:
+            policy (CityTaxPolicy): Regole comunali della Tassa di Soggiorno.
+
+        Returns:
+            int: Somma di persone-notte tassabili del gruppo.
+        """
+        return sum(
+            room.calculate_city_tax_person_nights(self.stay_period, policy)
+            for room in self.rooms
+        )
+
+    def calculate_city_tax(self, policy: CityTaxPolicy) -> float:
+        """Calcola l'importo totale della Tassa di Soggiorno del gruppo (`calculate_city_tax`).
+
+        Args:
+            policy (CityTaxPolicy): Regole comunali della Tassa di Soggiorno.
+
+        Returns:
+            float: Importo Tassa di Soggiorno del gruppo arrotondato ai centesimi.
+        """
+        return round_currency(
+            sum(
+                (to_decimal(room.calculate_city_tax(self.stay_period, policy)) for room in self.rooms),
+                Decimal("0"),
+            )
+        )

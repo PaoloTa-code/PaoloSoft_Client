@@ -3,7 +3,7 @@ from core.exceptions import DocumentInvariantError
 from dataclasses import dataclass
 from datetime import date, time
 import hashlib
-from typing import Optional
+from typing import Any, Optional
 from core.localization import Language, LocalizedText
 from features.quotes.domain.enums import DiscountType, DocumentKind
 from features.quotes.domain.money import round_currency
@@ -233,6 +233,136 @@ class OfferValidity:
     """
     expiration_date: date
     expiration_time: time
+
+
+DEFAULT_CITY_TAX_RATE: float = 1.50
+DEFAULT_CITY_TAX_MAX_NIGHTS: int = 10
+DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE: int = 14
+
+
+@dataclass(frozen=True, slots=True)
+class CityTaxPolicy:
+    """Regole comunali per il calcolo della Tassa di Soggiorno (`CityTaxPolicy`).
+
+    I valori predefiniti rispecchiano il Regolamento dell'Imposta di Soggiorno del Comune di Portici
+    (Deliberazione C.C. n. 6/2024): € 1,50 a persona a notte, fino a un massimo di 10 pernottamenti
+    consecutivi, con esenzione per i minori entro il 14° anno d'età.
+
+    Attributes:
+        rate_per_person_night (float): Tariffa unitaria in Euro per persona imponibile a notte.
+        max_nights (int): Numero massimo di notti consecutive tassabili (`0` = nessun limite).
+        exempt_under_age (int): Soglia d'età di esenzione minori (`0` = nessuna esenzione dichiarata).
+        apply_to_children (bool): Se `True`, include i bambini (`PartyComposition.children`) nel calcolo.
+        apply_to_infants (bool): Se `True`, include gli infanti (`PartyComposition.infants`) nel calcolo.
+    """
+
+    rate_per_person_night: float = DEFAULT_CITY_TAX_RATE
+    max_nights: int = DEFAULT_CITY_TAX_MAX_NIGHTS
+    exempt_under_age: int = DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE
+    apply_to_children: bool = False
+    apply_to_infants: bool = False
+
+    def __post_init__(self) -> None:
+        """Valida e normalizza i parametri regolamentari della Tassa di Soggiorno (`__post_init__`).
+
+        Raises:
+            DocumentInvariantError: Se tariffa, tetto notti o soglia d'età risultano negativi.
+        """
+        rate = float(self.rate_per_person_night if self.rate_per_person_night is not None else DEFAULT_CITY_TAX_RATE)
+        max_n = int(self.max_nights if self.max_nights is not None else DEFAULT_CITY_TAX_MAX_NIGHTS)
+        exempt_a = int(self.exempt_under_age if self.exempt_under_age is not None else DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE)
+        if rate < 0.0:
+            raise DocumentInvariantError("City tax rate cannot be negative.")
+        if max_n < 0:
+            raise DocumentInvariantError("City tax max nights cannot be negative.")
+        if exempt_a < 0:
+            raise DocumentInvariantError("City tax exempt age cannot be negative.")
+        object.__setattr__(self, "rate_per_person_night", round_currency(rate))
+        object.__setattr__(self, "max_nights", max_n)
+        object.__setattr__(self, "exempt_under_age", exempt_a)
+        object.__setattr__(self, "apply_to_children", bool(self.apply_to_children))
+        object.__setattr__(self, "apply_to_infants", bool(self.apply_to_infants))
+
+    def taxable_nights(self, stay_nights: int) -> int:
+        """Restituisce il numero di notti tassabili applicando l'eventuale tetto massimo comunale (`taxable_nights`).
+
+        Args:
+            stay_nights (int): Durata effettiva del soggiorno in notti.
+
+        Returns:
+            int: Notti imponibili (`>= 0`).
+        """
+        n = max(0, int(stay_nights or 0))
+        if n <= 0:
+            return 0
+        if self.max_nights > 0:
+            return min(n, self.max_nights)
+        return n
+
+    def taxable_guests(self, party: PartyComposition) -> int:
+        """Restituisce il numero di ospiti imponibili secondo le regole di esenzione (`taxable_guests`).
+
+        Args:
+            party (PartyComposition): Composizione ospiti (adulti, bambini, infanti).
+
+        Returns:
+            int: Numero ospiti soggetti a Tassa di Soggiorno (`>= 0`).
+        """
+        total = max(0, int(party.adults or 0))
+        if self.apply_to_children:
+            total += max(0, int(party.children or 0))
+        if self.apply_to_infants:
+            total += max(0, int(party.infants or 0))
+        return total
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializza le regole della Tassa di Soggiorno in dizionario JSON (`to_dict`).
+
+        Returns:
+            dict[str, Any]: Mappa dei parametri regolamentari.
+        """
+        return {
+            "rate_per_person_night": round_currency(self.rate_per_person_night),
+            "max_nights": int(self.max_nights),
+            "exempt_under_age": int(self.exempt_under_age),
+            "apply_to_children": bool(self.apply_to_children),
+            "apply_to_infants": bool(self.apply_to_infants),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "CityTaxPolicy":
+        """Ricostruisce un `CityTaxPolicy` da dizionario JSON con fallback ai default Portici (`from_dict`).
+
+        Args:
+            raw (Any): Dizionario sorgente oppure `None`.
+
+        Returns:
+            CityTaxPolicy: Istanza validata delle regole comunali.
+        """
+        if not isinstance(raw, dict):
+            return cls()
+        rate = raw.get("rate_per_person_night")
+        if rate is None:
+            rate = raw.get("city_tax_rate_per_person_night")
+        max_n = raw.get("max_nights")
+        if max_n is None:
+            max_n = raw.get("city_tax_max_nights")
+        exempt_a = raw.get("exempt_under_age")
+        if exempt_a is None:
+            exempt_a = raw.get("city_tax_exempt_under_age")
+        apply_ch = raw.get("apply_to_children")
+        if apply_ch is None:
+            apply_ch = raw.get("city_tax_apply_to_children")
+        apply_inf = raw.get("apply_to_infants")
+        if apply_inf is None:
+            apply_inf = raw.get("city_tax_apply_to_infants")
+        return cls(
+            rate_per_person_night=DEFAULT_CITY_TAX_RATE if rate is None else float(rate),
+            max_nights=DEFAULT_CITY_TAX_MAX_NIGHTS if max_n is None else int(max_n),
+            exempt_under_age=DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE if exempt_a is None else int(exempt_a),
+            apply_to_children=False if apply_ch is None else bool(apply_ch),
+            apply_to_infants=False if apply_inf is None else bool(apply_inf),
+        )
 
 
 @dataclass(frozen=True, slots=True)

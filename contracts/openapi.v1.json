@@ -2855,6 +2855,50 @@
         }
       }
     },
+    "/api/v1/quotes/preview": {
+      "post": {
+        "tags": [
+          "Quotes"
+        ],
+        "summary": "Preview Quote",
+        "description": "Endpoint HTTP `POST /api/v1/quotes/preview` per calcolare totali e Tassa di Soggiorno 100% lato backend e renderizzare l'anteprima HTML (`preview_quote`).\n\nApplica in modo autorevole le regole Tassa di Soggiorno configurate in `SystemSettings` (default\nComune di Portici: € 1,50/persona/notte, max 10 notti consecutive, esenti minori entro il 14° anno),\nsalvo che `use_saved_city_tax_policy=True` preservi uno snapshot storico già salvato sul documento.\n\nArgs:\n    req (QuotePreviewRequestSchema): Payload documento da calcolare e renderizzare.\n\nReturns:\n    dict[str, Any]: Dizionario contenente `ok`, `html` e `totals` (tutti i totali calcolati dal backend).",
+        "operationId": "preview_quote_api_v1_quotes_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotePreviewRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Preview Quote Api V1 Quotes Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quotes/{doc_id}/status": {
       "patch": {
         "tags": [
@@ -20007,6 +20051,14 @@
             "type": "string",
             "title": "Pms Room Code",
             "default": ""
+          },
+          "daily_prices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Daily Prices"
           }
         },
         "type": "object",
@@ -20679,6 +20731,26 @@
         "type": "object",
         "title": "QuoteDuplicateRequestSchema",
         "description": "Schema Pydantic `QuoteDuplicateRequestSchema` per duplicazione documento (dell'architettura Microservizi FastAPI).\n\nAttributes:\n    target_kind (Optional[str]): Eventuale tipologia target (`'Q'` o `'C'`); se omessa mantiene l'originale."
+      },
+      "QuotePreviewRequestSchema": {
+        "properties": {
+          "document": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Document"
+          },
+          "use_saved_city_tax_policy": {
+            "type": "boolean",
+            "title": "Use Saved City Tax Policy",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "document"
+        ],
+        "title": "QuotePreviewRequestSchema",
+        "description": "Schema Pydantic `QuotePreviewRequestSchema` per il calcolo autorevole lato backend e rendering anteprima HTML (`QuotePreviewRequestSchema`).\n\nAttributes:\n    document (dict[str, Any]): Payload JSON del documento da calcolare e renderizzare.\n    use_saved_city_tax_policy (bool): Se `True` e presente `city_tax_policy` nel payload, usa lo snapshot salvato\n        anziché sovrascriverlo con le impostazioni comunali correnti."
       },
       "QuoteSavePayloadSchema": {
         "properties": {
@@ -21716,6 +21788,14 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Metadata"
+          },
+          "daily_prices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Daily Prices"
           }
         },
         "type": "object",

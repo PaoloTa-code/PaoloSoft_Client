@@ -681,6 +681,7 @@ def inspect_sections_in_html(raw_html: str) -> dict[str, Any]:
     result: dict[str, Any] = {
         "has_template_structure": False,
         "has_city_tax": False,
+        "city_tax_is_included": False,
         "city_tax_section_id": None,
         "city_tax_content": "",
         "sections_by_id": {},
@@ -700,6 +701,9 @@ def inspect_sections_in_html(raw_html: str) -> dict[str, Any]:
     ct_nodes = root.xpath("//div[contains(concat(' ', normalize-space(@class), ' '), ' city-tax ')]")
     if ct_nodes:
         result["has_city_tax"] = True
+        result["city_tax_is_included"] = (
+            (ct_nodes[0].get("data-city-tax-included") or "").strip().lower() == "true"
+        )
         raw_ct_sid = (ct_nodes[0].get("data-section-id") or "").strip()
         if raw_ct_sid.isdigit() and int(raw_ct_sid) > 0:
             result["city_tax_section_id"] = int(raw_ct_sid)
@@ -958,7 +962,14 @@ def apply_html_overrides_to_document(
 
     ct_nodes = root.xpath("//div[contains(concat(' ', normalize-space(@class), ' '), ' city-tax ')]")
     city_tax_sec = next((s for s in doc.sections if s.internal_name == "Tassa Soggiorno"), None)
-    if ct_nodes:
+    ct_node_is_included = bool(
+        ct_nodes and (ct_nodes[0].get("data-city-tax-included") or "").strip().lower() == "true"
+    )
+    if bool(getattr(doc, "include_city_tax_in_total", False)) or ct_node_is_included:
+        # Quando la Tassa di Soggiorno è inclusa nel totale, il blocco .city-tax è gestito
+        # dal backend e non deve sovrascrivere lo snapshot della clausola legacy "esclusa".
+        pass
+    elif ct_nodes:
         ct_el = ct_nodes[0].xpath(
             ".//*[contains(concat(' ', normalize-space(@class), ' '), ' city-tax-text ')]"
         )

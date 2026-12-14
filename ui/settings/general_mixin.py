@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QGroupBox,
     QSpinBox,
+    QDoubleSpinBox,
 )
 from typing import Any
 
@@ -30,6 +31,10 @@ from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
 from core.paths import resource_path
 from .common import _get_supported_languages, _notify_generator_refresh
 from .registry import SettingsPageRegistry
+
+_DEFAULT_CITY_TAX_RATE = 1.50
+_DEFAULT_CITY_TAX_MAX_NIGHTS = 10
+_DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE = 14
 
 
 class SettingsGeneralMixin:
@@ -226,6 +231,89 @@ class SettingsGeneralMixin:
         defaults_layout.addLayout(val_rule_form)
         layout.addWidget(defaults_group)
 
+        # 3b. Card: Tassa di Soggiorno (Regolamento Comunale)
+        city_tax_group = QGroupBox(self.tr("Tassa di Soggiorno (Regolamento Comunale)"))
+        city_tax_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
+        city_tax_layout = QVBoxLayout(city_tax_group)
+        city_tax_layout.setSpacing(8)
+
+        city_tax_desc = QLabel(
+            self.tr(
+                "Regole applicate automaticamente quando si attiva l'opzione 'Includi Tassa di Soggiorno nel totale'. "
+                "Predefinito Comune di Portici (Del. C.C. n. 6/2024): € 1,50 a persona a notte, "
+                "massimo 10 pernottamenti consecutivi, esenti i minori entro il 14° anno d'età."
+            )
+        )
+        city_tax_desc.setWordWrap(True)
+        city_tax_desc.setStyleSheet("font-size: 11px; color: #475569; font-weight: normal;")
+        city_tax_layout.addWidget(city_tax_desc)
+
+        city_tax_form = QFormLayout()
+        city_tax_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        city_tax_form.setHorizontalSpacing(16)
+        city_tax_form.setVerticalSpacing(8)
+
+        self.city_tax_rate_spin = QDoubleSpinBox()
+        self.city_tax_rate_spin.setRange(0.0, 50.0)
+        self.city_tax_rate_spin.setDecimals(2)
+        self.city_tax_rate_spin.setSingleStep(0.50)
+        self.city_tax_rate_spin.setValue(_DEFAULT_CITY_TAX_RATE)
+        self.city_tax_rate_spin.setSuffix(self.tr(" € / pers. / notte"))
+        self.city_tax_rate_spin.setFixedWidth(185)
+        self.city_tax_rate_spin.setAccessibleName(self.tr("Tariffa Tassa di Soggiorno"))
+        self.city_tax_rate_spin.setToolTip(
+            self.tr("Importo unitario dell'imposta di soggiorno per singolo ospite imponibile e per notte.")
+        )
+
+        self.city_tax_max_nights_spin = QSpinBox()
+        self.city_tax_max_nights_spin.setRange(0, 365)
+        self.city_tax_max_nights_spin.setValue(_DEFAULT_CITY_TAX_MAX_NIGHTS)
+        self.city_tax_max_nights_spin.setSpecialValueText(self.tr("Nessun limite (0)"))
+        self.city_tax_max_nights_spin.setSuffix(self.tr(" notti"))
+        self.city_tax_max_nights_spin.setFixedWidth(185)
+        self.city_tax_max_nights_spin.setAccessibleName(self.tr("Numero Massimo Notti Tassabili"))
+        self.city_tax_max_nights_spin.setToolTip(
+            self.tr("Numero massimo di notti consecutive soggette a imposta di soggiorno (0 = nessun tetto).")
+        )
+
+        self.city_tax_exempt_age_spin = QSpinBox()
+        self.city_tax_exempt_age_spin.setRange(0, 99)
+        self.city_tax_exempt_age_spin.setValue(_DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE)
+        self.city_tax_exempt_age_spin.setSpecialValueText(self.tr("Nessuna esenzione (0)"))
+        self.city_tax_exempt_age_spin.setSuffix(self.tr(" anni"))
+        self.city_tax_exempt_age_spin.setFixedWidth(185)
+        self.city_tax_exempt_age_spin.setAccessibleName(self.tr("Età Esenzione Minori"))
+        self.city_tax_exempt_age_spin.setToolTip(
+            self.tr("Età entro cui i minori sono esenti dall'imposta (mostrata nella dicitura sui documenti).")
+        )
+
+        exempt_checks_row = QHBoxLayout()
+        exempt_checks_row.setContentsMargins(0, 0, 0, 0)
+        exempt_checks_row.setSpacing(18)
+
+        self.city_tax_children_check = QCheckBox(self.tr("Applica anche ai Bambini"))
+        self.city_tax_children_check.setChecked(False)
+        self.city_tax_children_check.setToolTip(
+            self.tr("Se disattivo (default Comune di Portici), i bambini non vengono conteggiati nel calcolo.")
+        )
+
+        self.city_tax_infants_check = QCheckBox(self.tr("Applica anche agli Infanti"))
+        self.city_tax_infants_check.setChecked(False)
+        self.city_tax_infants_check.setToolTip(
+            self.tr("Se disattivo (default), gli infanti sono esenti dal calcolo della tassa di soggiorno.")
+        )
+
+        exempt_checks_row.addWidget(self.city_tax_children_check)
+        exempt_checks_row.addWidget(self.city_tax_infants_check)
+        exempt_checks_row.addStretch()
+
+        city_tax_form.addRow(self.tr("Tariffa Giornaliera:"), self.city_tax_rate_spin)
+        city_tax_form.addRow(self.tr("Limite Notti Consecutive:"), self.city_tax_max_nights_spin)
+        city_tax_form.addRow(self.tr("Esenzione Minori entro:"), self.city_tax_exempt_age_spin)
+        city_tax_form.addRow(self.tr("Ospiti Imponibili Aggiuntivi:"), exempt_checks_row)
+        city_tax_layout.addLayout(city_tax_form)
+        layout.addWidget(city_tax_group)
+
         # 4. Card: Testi Introduttivi Preventivi & Conferme (Multilingua)
         intro_group = QGroupBox(self.tr("Testi Introduttivi Documento (Multilingua)"))
         intro_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
@@ -345,6 +433,25 @@ class SettingsGeneralMixin:
                 wa_auto = True
             self.whatsapp_auto_send_check.setChecked(bool(wa_auto))
 
+            raw_rate = getattr(settings, "city_tax_rate_per_person_night", None)
+            self.city_tax_rate_spin.setValue(
+                float(raw_rate) if raw_rate is not None else _DEFAULT_CITY_TAX_RATE
+            )
+            raw_max_n = getattr(settings, "city_tax_max_nights", None)
+            self.city_tax_max_nights_spin.setValue(
+                int(raw_max_n) if raw_max_n is not None else _DEFAULT_CITY_TAX_MAX_NIGHTS
+            )
+            raw_age = getattr(settings, "city_tax_exempt_under_age", None)
+            self.city_tax_exempt_age_spin.setValue(
+                int(raw_age) if raw_age is not None else _DEFAULT_CITY_TAX_EXEMPT_UNDER_AGE
+            )
+            self.city_tax_children_check.setChecked(
+                bool(getattr(settings, "city_tax_apply_to_children", False))
+            )
+            self.city_tax_infants_check.setChecked(
+                bool(getattr(settings, "city_tax_apply_to_infants", False))
+            )
+
     def load_settings(self):
         """Carica le impostazioni generali dal Server tramite cache HTTP (`load_settings`)."""
         CatalogHttpCache.load_all(force_refresh=True)
@@ -374,6 +481,16 @@ class SettingsGeneralMixin:
         if hasattr(self, "whatsapp_auto_send_check"):
             settings.whatsapp_auto_send_enter = self.whatsapp_auto_send_check.isChecked()
         settings.max_supplement_quantity = self.max_supp_qty_spin.value()
+        if hasattr(self, "city_tax_rate_spin"):
+            settings.city_tax_rate_per_person_night = round(float(self.city_tax_rate_spin.value()), 2)
+        if hasattr(self, "city_tax_max_nights_spin"):
+            settings.city_tax_max_nights = int(self.city_tax_max_nights_spin.value())
+        if hasattr(self, "city_tax_exempt_age_spin"):
+            settings.city_tax_exempt_under_age = int(self.city_tax_exempt_age_spin.value())
+        if hasattr(self, "city_tax_children_check"):
+            settings.city_tax_apply_to_children = bool(self.city_tax_children_check.isChecked())
+        if hasattr(self, "city_tax_infants_check"):
+            settings.city_tax_apply_to_infants = bool(self.city_tax_infants_check.isChecked())
 
         for code, q_edit in self.intro_inputs.items():
             settings.set_localized("intro_text", code, q_edit.toPlainText())
@@ -402,6 +519,11 @@ class SettingsGeneralMixin:
             "default_confirmation_ending_id",
             "default_confirmation_ending_group_id",
             "validity_days_before_checkin",
+            "city_tax_rate_per_person_night",
+            "city_tax_max_nights",
+            "city_tax_exempt_under_age",
+            "city_tax_apply_to_children",
+            "city_tax_apply_to_infants",
         )
         payload: dict[str, Any] = {
             k: getattr(settings, k, None) for k in patch_fields if k in settings.raw or hasattr(settings, k)

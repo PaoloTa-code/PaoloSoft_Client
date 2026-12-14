@@ -16,6 +16,7 @@ from features.quotes.domain.line_items import (
     SectionLineItem,
 )
 from features.quotes.domain.value_objects import (
+    CityTaxPolicy,
     Discount,
     EndingSnapshot,
     GuestName,
@@ -360,6 +361,8 @@ def document_to_api_payload(doc: Document) -> dict[str, Any]:
         "payment_link_reference": doc.payment_link_reference,
         "dispatch_channel": doc.dispatch_channel,
         "custom_preview_html": doc.custom_preview_html,
+        "include_city_tax_in_total": bool(getattr(doc, "include_city_tax_in_total", False)),
+        "city_tax_policy": doc.city_tax_policy.to_dict(),
         **(
             {"pms_metadata": dict(doc.pms_metadata)}
             if isinstance(getattr(doc, "pms_metadata", None), dict)
@@ -619,6 +622,8 @@ def api_payload_to_document(payload: dict[str, Any]) -> Document:
             if "pms_metadata" in payload and isinstance(payload.get("pms_metadata"), dict)
             else None
         ),
+        include_city_tax_in_total=bool(payload.get("include_city_tax_in_total", False)),
+        city_tax_policy=CityTaxPolicy.from_dict(payload.get("city_tax_policy")),
     )
 
 
@@ -649,6 +654,20 @@ def _apply_persisted_pms_metadata_to_request(req: Any, persisted_meta: dict[str,
     mg_ln = str(persisted_meta.get("main_guest_last_name") or "").strip() or None
     if booker_diff and not (mg_id or (mg_fn and mg_ln)):
         booker_diff = False
+    if billing_obj is not None and str(billing_obj.default_fiscal_type or "").strip().upper() in ("INVOICE", "RECEIPT"):
+        billing_obj = dataclass_replace(billing_obj, default_fiscal_type=None)
+
+    raw_fta = str(persisted_meta.get("fiscal_type_for_advances") or "").strip().upper()
+    has_party_or_billing = bool(
+        billing_obj is not None
+        or str(persisted_meta.get("company_id") or "").strip()
+        or str(persisted_meta.get("company_name") or "").strip()
+        or str(persisted_meta.get("agency_id") or "").strip()
+        or str(persisted_meta.get("agency_name") or "").strip()
+    )
+    # Tutela fiscale inderogabile: gli acconti/caparre automatici sono sempre e solo NON_FISCAL.
+    safe_fta = "NON_FISCAL" if (raw_fta or has_party_or_billing) else None
+
     return dataclass_replace(
         req,
         company_id=str(persisted_meta.get("company_id") or "").strip() or req.company_id,
@@ -663,7 +682,7 @@ def _apply_persisted_pms_metadata_to_request(req: Any, persisted_meta: dict[str,
         main_guest_email=(str(persisted_meta.get("main_guest_email") or "").strip() or None) if booker_diff else None,
         main_guest_phone=(str(persisted_meta.get("main_guest_phone") or "").strip() or None) if booker_diff else None,
         billing_info=billing_obj,
-        fiscal_type_for_advances=str(persisted_meta.get("fiscal_type_for_advances") or "").strip() or None,
+        fiscal_type_for_advances=safe_fta,
         market_segment_id=str(persisted_meta.get("market_segment_id") or "").strip() or req.market_segment_id,
         tags_ids=tags_tuple,
         voucher=str(persisted_meta.get("voucher") or "").strip() or None,
@@ -846,6 +865,8 @@ def build_thin_client_pms_reservation_request_for_series_group(
         source_quote_hash=saved_doc.source_quote_hash,
         caparra_amount=0.0,
         guest_notes="\n".join(notes_parts),
+        include_city_tax_in_total=bool(saved_doc.include_city_tax_in_total),
+        city_tax_policy=saved_doc.city_tax_policy,
     )
 
     sys_settings = settings if settings is not None else CatalogHttpCache.get_system_settings()

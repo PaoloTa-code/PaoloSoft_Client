@@ -856,7 +856,7 @@ class PmsBillingInfo:
     country_iso: str = "IT"
     split_payment: bool = False
     physical_person: bool = False
-    default_fiscal_type: Optional[str] = "INVOICE"
+    default_fiscal_type: Optional[str] = None
     iata_code: str = ""
 
     def __post_init__(self) -> None:

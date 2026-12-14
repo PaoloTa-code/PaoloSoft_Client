@@ -870,8 +870,8 @@ class PmsInsertDialog(QDialog):
             self.tr("Dati di Fatturazione"),
             accent_color="#1D4ED8",
             subtitle=self.tr(
-                "Compila direttamente i dati fiscali da registrare sull'anagrafica TeamSystem "
-                "(l'invio si attiva automaticamente digitando un campo)."
+                "Salva solo l'anagrafica fiscale cliente su TeamSystem — nessun documento fiscale "
+                "viene emesso in autonomia (solo Caparre Confirmatorie non fiscali)."
             ),
             badge_widget=self.billing_status_pill,
             header_actions=[self.clear_billing_btn],
@@ -918,19 +918,22 @@ class PmsInsertDialog(QDialog):
 
         self.fiscal_advances_combo = QComboBox()
         install_wheel_guard(self.fiscal_advances_combo, self._wheel_guard)
-        self.fiscal_advances_combo.addItem(self.tr("Predefinito PMS"), "")
-        self.fiscal_advances_combo.addItem(self.tr("Fattura (INVOICE)"), "INVOICE")
-        self.fiscal_advances_combo.addItem(self.tr("Ricevuta / Scontrino (RECEIPT)"), "RECEIPT")
-        self.fiscal_advances_combo.addItem(self.tr("Non Fiscale (NON_FISCAL)"), "NON_FISCAL")
-        init_fta = str(getattr(self.request, "fiscal_type_for_advances", None) or "").strip().upper()
-        if init_fta:
-            idx_fta = self.fiscal_advances_combo.findData(init_fta)
-            if idx_fta >= 0:
-                self.fiscal_advances_combo.setCurrentIndex(idx_fta)
+        self.fiscal_advances_combo.addItem(
+            self.tr("Solo Caparra Confirmatoria (Non Fiscale)"),
+            "NON_FISCAL",
+        )
+        self.fiscal_advances_combo.setCurrentIndex(0)
+        self.fiscal_advances_combo.setEnabled(False)
+        self.fiscal_advances_combo.setToolTip(
+            self.tr(
+                "Tutela fiscale attiva: inserire i dati di fatturazione aggiorna solo l'anagrafica "
+                "sul PMS. Non vengono mai emesse fatture o ricevute fiscali in autonomia."
+            )
+        )
         self.fiscal_advances_combo.currentIndexChanged.connect(lambda _i: self._on_party_or_billing_changed())
 
         row0.addWidget(make_field_block(self.tr("Intestatario Fattura"), self.billing_target_combo), 0, 0)
-        row0.addWidget(make_field_block(self.tr("Documento Fiscale Acconti"), self.fiscal_advances_combo), 0, 1)
+        row0.addWidget(make_field_block(self.tr("Regime Acconti / Caparre"), self.fiscal_advances_combo), 0, 1)
         row0.setColumnStretch(0, 1)
         row0.setColumnStretch(1, 1)
         bf_vbox.addLayout(row0)
@@ -2142,6 +2145,27 @@ class PmsInsertDialog(QDialog):
         room_totals, _meeting_totals = self._compute_effective_resource_totals(has_pos_charges)
         return room_totals
 
+    def _compute_expected_pms_doc_total_and_city_tax(self) -> tuple[Optional[float], float]:
+        """Calcola il totale atteso sul conto PMS al netto dell'eventuale Tassa di Soggiorno inclusa nel documento (`_compute_expected_pms_doc_total_and_city_tax`).
+
+        Su TeamSystem Hospitality la Tassa di Soggiorno è calcolata automaticamente dal PMS in base
+        ai soggiorni e alle anagrafiche: le tariffe camera inviate restano sempre al netto della tassa.
+
+        Returns:
+            tuple[Optional[float], float]: Coppia `(expected_pms_doc_total, included_city_tax_amount)`.
+        """
+        city_tax = 0.0
+        if self.source_doc is not None and bool(getattr(self.source_doc, "include_city_tax_in_total", False)):
+            city_tax = round(float(getattr(self.source_doc, "included_city_tax_amount", 0.0) or 0.0), 2)
+        if self.doc_grand_total is None:
+            return None, city_tax
+        expected_pms = (
+            round(float(self.doc_grand_total) - city_tax, 2)
+            if city_tax > 0.0
+            else round(float(self.doc_grand_total), 2)
+        )
+        return expected_pms, city_tax
+
     def _update_pos_reconciliation_banner(self) -> None:
         """Aggiorna il banner contabile `Camere + Sale Meeting + Addebiti POS = Totale Conto PMS` (`_update_pos_reconciliation_banner`)."""
         selected = self.get_selected_bill_charges()
@@ -2150,13 +2174,19 @@ class PmsInsertDialog(QDialog):
         meetings_sum = sum(meeting_totals)
         pos_sum = sum(c.total_eur for c in selected)
         pms_total = rooms_sum + meetings_sum + pos_sum
+        expected_pms_doc_total, included_city_tax = self._compute_expected_pms_doc_total_and_city_tax()
 
         if hasattr(self, "pos_reconcile_lbl"):
-            doc_part = (
-                f"  |  {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
-                if self.doc_grand_total is not None
-                else ""
-            )
+            if self.doc_grand_total is not None and included_city_tax > 0.0:
+                doc_part = (
+                    f"  |  {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f} "
+                    f"({self.tr('Netto PMS atteso al netto di € {ct:.2f} Tassa di Soggiorno').format(ct=included_city_tax)}: "
+                    f"€ {expected_pms_doc_total:.2f})"
+                )
+            elif self.doc_grand_total is not None:
+                doc_part = f"  |  {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
+            else:
+                doc_part = ""
             if getattr(self.request, "meetings", ()):
                 parts: list[str] = []
                 if self.request.rooms or rooms_sum > 0:
@@ -2468,25 +2498,43 @@ class PmsInsertDialog(QDialog):
             f"<tr><td style='color:#0F2942; font-weight:700; font-size:13.5px;'>{html.escape(self.tr('Totale Conto PMS'))}</td>"
             f"<td align='right' style='color:#0F2942; font-weight:700; font-size:14px;'>€ {pms_total:.2f}</td></tr>"
         )
+        expected_pms_doc_total, included_city_tax = self._compute_expected_pms_doc_total_and_city_tax()
         if self.doc_grand_total is not None:
-            rows_html.append(
-                f"<tr><td style='color:#475569; font-size:11.5px; padding-top:2px;'>{html.escape(self.tr('Totale Documento sorgente'))}</td>"
-                f"<td align='right' style='color:#475569; font-size:11.5px; padding-top:2px;'>€ {self.doc_grand_total:.2f}</td></tr>"
-            )
+            if included_city_tax > 0.0:
+                rows_html.append(
+                    f"<tr><td style='color:#475569; font-size:11.5px; padding-top:4px;'>"
+                    f"{html.escape(self.tr('Totale Documento (incl. Tassa Soggiorno)'))}</td>"
+                    f"<td align='right' style='color:#475569; font-size:11.5px; padding-top:4px;'>€ {self.doc_grand_total:.2f}</td></tr>"
+                )
+                rows_html.append(
+                    f"<tr><td style='color:#0F766E; font-size:11.5px; font-style:italic; padding-top:2px;'>"
+                    f"{html.escape(self.tr('di cui Tassa di Soggiorno (calcolata dal PMS)'))}</td>"
+                    f"<td align='right' style='color:#0F766E; font-size:11.5px; font-style:italic; padding-top:2px;'>-€ {included_city_tax:.2f}</td></tr>"
+                )
+                rows_html.append(
+                    f"<tr><td style='color:#1E293B; font-size:11.5px; font-weight:600; padding-top:2px;'>"
+                    f"{html.escape(self.tr('Netto Soggiorno atteso sul PMS'))}</td>"
+                    f"<td align='right' style='color:#1E293B; font-size:11.5px; font-weight:600; padding-top:2px;'>€ {expected_pms_doc_total:.2f}</td></tr>"
+                )
+            else:
+                rows_html.append(
+                    f"<tr><td style='color:#475569; font-size:11.5px; padding-top:2px;'>{html.escape(self.tr('Totale Documento sorgente'))}</td>"
+                    f"<td align='right' style='color:#475569; font-size:11.5px; padding-top:2px;'>€ {self.doc_grand_total:.2f}</td></tr>"
+                )
 
         self.folio_breakdown_lbl.setText(
             "<table width='100%' cellspacing='0' cellpadding='0'>" + "".join(rows_html) + "</table>"
         )
 
         if hasattr(self, "folio_balance_badge"):
-            if self.doc_grand_total is None:
+            if expected_pms_doc_total is None:
                 self.folio_balance_badge.setText(f"€ {pms_total:.2f}")
                 apply_status_pill_style(self.folio_balance_badge, "info", compact=True)
-            elif abs(pms_total - self.doc_grand_total) <= 0.02:
+            elif abs(pms_total - expected_pms_doc_total) <= 0.02:
                 self.folio_balance_badge.setText(self.tr("Quadratura OK"))
                 apply_status_pill_style(self.folio_balance_badge, "success", compact=True)
             else:
-                diff = pms_total - self.doc_grand_total
+                diff = pms_total - expected_pms_doc_total
                 self.folio_balance_badge.setText(self.tr("Delta {d:+.2f} €").format(d=diff))
                 apply_status_pill_style(self.folio_balance_badge, "warning", compact=True)
 
@@ -2610,12 +2658,13 @@ class PmsInsertDialog(QDialog):
         fg_lay.addWidget(self.fiscal_mode_info_lbl)
 
         self.auto_emit_deposit_cb = QCheckBox(
-            self.tr("Emetti documento automaticamente (conferma fiscale)")
+            self.tr("Emetti automaticamente Caparra Confirmatoria (Non Fiscale)")
         )
         self.auto_emit_deposit_cb.setToolTip(
             self.tr(
-                "Disattivato di default per tutela fiscale: attiva solo se confermi "
-                "l'emissione automatica immediata del documento di caparra sul PMS."
+                "Disattivato di default (Modalità Assistita): attiva solo se vuoi registrare "
+                "direttamente una Caparra Confirmatoria (Non Fiscale). Nessun documento fiscale "
+                "(fattura o ricevuta) viene mai emesso in autonomia."
             )
         )
         self.auto_emit_deposit_cb.setChecked(
@@ -2705,12 +2754,18 @@ class PmsInsertDialog(QDialog):
                     st.polish(self.fiscal_guard_frame)
             if is_auto:
                 self.fiscal_mode_info_lbl.setText(
-                    self.tr("Attenzione: verrà richiesta una conferma esplicita prima dell'emissione fiscale automatica.")
+                    self.tr(
+                        "Emissione diretta attiva: verrà registrata esclusivamente una Caparra Confirmatoria "
+                        "(Non Fiscale — mai fatture o ricevute fiscali) previa conferma esplicita."
+                    )
                 )
                 self.fiscal_mode_info_lbl.setStyleSheet("color: #92400E; font-size: 11.5px; font-weight: 600;")
             else:
                 self.fiscal_mode_info_lbl.setText(
-                    self.tr("Tutela fiscale attiva: prepara il deposito sul PMS in bozza senza emettere documenti.")
+                    self.tr(
+                        "Tutela fiscale attiva: prepara la Caparra Confirmatoria (Non Fiscale) in modalità "
+                        "assistita senza emettere fatture o ricevute."
+                    )
                 )
                 self.fiscal_mode_info_lbl.setStyleSheet("color: #475569; font-size: 11.5px;")
 
@@ -4716,7 +4771,7 @@ class PmsInsertDialog(QDialog):
                     country_iso=(self.billing_country_edit.text().strip().upper()[:2] or "IT"),
                     split_payment=self.billing_split_payment_cb.isChecked(),
                     physical_person=self.billing_physical_person_cb.isChecked(),
-                    default_fiscal_type="INVOICE",
+                    default_fiscal_type=None,
                     iata_code=agency_iata_val or "" if b_target == "AGENCY" else "",
                 )
             except ValueError as bill_exc:
@@ -4731,7 +4786,8 @@ class PmsInsertDialog(QDialog):
                 elif b_target == "AGENCY" and not agency_name_val and candidate_billing.name:
                     agency_name_val = candidate_billing.name
 
-        fiscal_adv_val = str(self.fiscal_advances_combo.currentData() or "").strip().upper() or None
+        # Tutela fiscale inderogabile: gli acconti/caparre automatici sono sempre e solo NON_FISCAL.
+        fiscal_adv_val = "NON_FISCAL"
         tags_ids_val = tuple(self._get_selected_tag_ids())
         pa_enabled = self.pa_fields_cb.isChecked()
         pa_cig_val = (self.pa_cig_edit.text().strip() or None) if pa_enabled else None

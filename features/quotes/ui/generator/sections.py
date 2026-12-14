@@ -619,6 +619,48 @@ def build_discount_and_expiration_groups(tab) -> tuple[GeneratorSectionCard, Che
     disc_grid.setColumnStretch(1, 1)
     tab.disc_group.body_layout.addLayout(disc_grid)
 
+    # Sub-card Tassa di Soggiorno (calcolata lato Server e riportata nell'anteprima)
+    tab.city_tax_panel = QFrame()
+    tab.city_tax_panel.setObjectName("pmsSubCard")
+    ct_lay = QVBoxLayout(tab.city_tax_panel)
+    ct_lay.setContentsMargins(10, 8, 10, 8)
+    ct_lay.setSpacing(4)
+
+    ct_top = QHBoxLayout()
+    ct_top.setContentsMargins(0, 0, 0, 0)
+    ct_top.setSpacing(8)
+
+    tab.include_city_tax_check = QCheckBox(
+        tab.tr("Includi Tassa di Soggiorno nel totale complessivo")
+    )
+    tab.include_city_tax_check.setChecked(False)
+    tab.include_city_tax_check.setStyleSheet("font-weight: 700; color: #0F2942;")
+    tab.include_city_tax_check.setAccessibleName(
+        tab.tr("Includi Tassa di Soggiorno nel totale complessivo")
+    )
+    tab.include_city_tax_check.setToolTip(
+        tab.tr(
+            "Se attivo, il Server calcola la Tassa di Soggiorno secondo il regolamento comunale "
+            "configurato in Impostazioni Generali, la somma al totale complessivo e ne riporta "
+            "chiaramente la dicitura nell'anteprima e nei documenti esportati."
+        )
+    )
+    ct_top.addWidget(tab.include_city_tax_check, 1)
+
+    tab.city_tax_amount_badge = QLabel(tab.tr("Esclusa"))
+    apply_status_pill_style(tab.city_tax_amount_badge, "neutral", compact=True)
+    ct_top.addWidget(tab.city_tax_amount_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+    ct_lay.addLayout(ct_top)
+
+    tab.city_tax_summary_lbl = QLabel(
+        tab.tr("Esclusa dal totale · Regola predefinita: € 1,50 / pers. / notte (max 10 notti, esenti < 14 anni)")
+    )
+    tab.city_tax_summary_lbl.setWordWrap(True)
+    tab.city_tax_summary_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+    ct_lay.addWidget(tab.city_tax_summary_lbl)
+
+    tab.disc_group.body_layout.addWidget(tab.city_tax_panel)
+
     exp_group = CheckableSectionCard(
         tab.tr("Validità Offerta / Scadenza"),
         accent_color="#D97706",

@@ -23,6 +23,8 @@ class GeneratorState:
         loaded_sec_snapshots (dict[int, dict[str, Any]]): Parametro relativo a caricato secondi / sezione snapshot (`loaded_sec_snapshots`).
         loaded_custom_sections (list[dict[str, Any]]): Parametro relativo a caricato personalizzato sezioni documento (`loaded_custom_sections`).
         loaded_pms_metadata (dict[str, Any]): Eventuali metadati PMS/fatturazione caricati dal documento per preservare campi extra.
+        loaded_city_tax_policy (Optional[dict[str, Any]]): Snapshot immutabile della policy Tassa di Soggiorno di un documento salvato.
+        last_backend_totals (Optional[dict[str, Any]]): Ultimo riepilogo totali calcolato autorevolmente dal backend (`/api/v1/quotes/preview`).
     """
 
     loaded_document_id: Optional[int] = None
@@ -41,6 +43,8 @@ class GeneratorState:
     loaded_custom_sections: list[dict[str, Any]] = field(default_factory=list)
     loaded_rate_plan_snapshot: Optional[dict[str, Any]] = None
     loaded_pms_metadata: dict[str, Any] = field(default_factory=dict)
+    loaded_city_tax_policy: Optional[dict[str, Any]] = None
+    last_backend_totals: Optional[dict[str, Any]] = None
 
     is_dirty: bool = False
     is_loading: bool = True

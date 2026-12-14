@@ -11,12 +11,13 @@ logger = logging.getLogger(__name__)
 from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
+from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.paths import resource_path
 from core.service_ports import get_document_service_client
 from features.quotes.domain.enums import DocumentKind
 from features.quotes.domain.value_objects import Language, OfferValidity
-from features.quotes.remote_mapper import RemoteConfigurationRepository
+from features.quotes.remote_mapper import RemoteConfigurationRepository, document_to_api_payload
 from features.quotes.rendering import DocumentContextBuilder, DocumentRenderingService
 from features.quotes.ui.generator.html_override_parser import (
     compute_section_is_modified,
@@ -629,6 +630,10 @@ class GeneratorPreviewMixin:
             internal = sec_comp.internal_name or (getattr(tpl_sec, "internal_name", "") if tpl_sec else "")
 
             if internal == "Tassa Soggiorno":
+                if info.get("city_tax_is_included") or (
+                    hasattr(self, "include_city_tax_check") and self.include_city_tax_check.isChecked()
+                ):
+                    continue
                 if info["has_city_tax"]:
                     ct_content = info["city_tax_content"]
                     is_mod = compute_section_is_modified(
@@ -777,19 +782,79 @@ class GeneratorPreviewMixin:
         self._force_regenerate_preview()
 
     def _force_regenerate_preview(self) -> None:
-        """Rigenera l'anteprima HTML tramite il microservizio `document` del Server (`_force_regenerate_preview`)."""
+        """Rigenera l'anteprima HTML e i totali autorevoli tramite il backend `POST /api/v1/quotes/preview` (`_force_regenerate_preview`).
+
+        In caso di test offline senza server HTTP attivo, esegue il fallback sul rendering
+        del microservizio documentale locale preservando l'aggiornamento di pillola totale e badge tassa.
+        """
         try:
             CatalogHttpCache.load_all()
             doc = self.build_domain_document(None, for_preview=True)
-            if hasattr(self, "_update_header_summary"):
-                eff_tot = (
-                    min(doc.proposal_grand_totals)
-                    if (getattr(doc, "is_multi_option", False) and doc.rooms and doc.proposal_grand_totals)
-                    else float(getattr(doc, "grand_total", 0.0) or 0.0)
+
+            html_out: Optional[str] = None
+            totals: dict[str, Any] = {}
+            use_saved_policy = bool(
+                self.loaded_document_id is not None
+                and isinstance(getattr(self, "loaded_city_tax_policy", None), dict)
+                and self.loaded_city_tax_policy
+            )
+            try:
+                api_payload = document_to_api_payload(doc)
+                resp = get_shared_api_client().core.preview_quote(
+                    api_payload,
+                    use_saved_city_tax_policy=use_saved_policy,
                 )
-                self._update_header_summary(grand_total=eff_tot)
-            ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
-            html_out = get_document_service_client().render_html(ctx, template_name="live_preview.html")
+                if isinstance(resp, dict) and resp.get("ok") and isinstance(resp.get("html"), str):
+                    html_out = resp["html"]
+                    if isinstance(resp.get("totals"), dict):
+                        totals = dict(resp["totals"])
+            except Exception as backend_exc:
+                logger.debug("Backend /api/v1/quotes/preview non disponibile, uso fallback locale: %s", backend_exc)
+
+            if html_out is None:
+                ctx = DocumentContextBuilder(RemoteConfigurationRepository()).build(doc)
+                html_out = get_document_service_client().render_html(ctx, template_name="live_preview.html")
+                totals = {
+                    "subtotal": float(getattr(doc, "subtotal", 0.0) or 0.0),
+                    "discount_savings": float(getattr(doc, "discount_savings", 0.0) or 0.0),
+                    "accommodation_total": float(getattr(doc, "accommodation_total", 0.0) or 0.0),
+                    "include_city_tax_in_total": bool(getattr(doc, "include_city_tax_in_total", False)),
+                    "city_tax_person_nights": int(getattr(doc, "city_tax_person_nights", 0) or 0),
+                    "city_tax_amount": float(getattr(doc, "city_tax_amount", 0.0) or 0.0),
+                    "included_city_tax_amount": float(getattr(doc, "included_city_tax_amount", 0.0) or 0.0),
+                    "grand_total": float(getattr(doc, "grand_total", 0.0) or 0.0),
+                    "gross_total_before_discount": float(getattr(doc, "gross_total_before_discount", 0.0) or 0.0),
+                    "city_tax_policy": doc.city_tax_policy.to_dict(),
+                    "city_tax_included_statement": str(ctx.get("city_tax_included_statement") or ""),
+                    "is_multi_option": bool(getattr(doc, "is_multi_option", False)),
+                    "proposal_totals": [
+                        {
+                            "index": idx,
+                            "proposal_with_extras_total": float(p.get("proposal_with_extras_total", 0.0) or 0.0),
+                            "city_tax_amount": float(p.get("city_tax_amount", 0.0) or 0.0),
+                            "included_city_tax_amount": float(p.get("included_city_tax_amount", 0.0) or 0.0),
+                        }
+                        for idx, p in enumerate(ctx.get("proposals") or [])
+                    ],
+                }
+
+            self.last_backend_totals = totals
+            is_multi = bool(totals.get("is_multi_option", getattr(doc, "is_multi_option", False)))
+            if is_multi and totals.get("proposal_totals"):
+                eff_tot = min(
+                    float(p.get("proposal_with_extras_total", 0.0) or 0.0)
+                    for p in totals["proposal_totals"]
+                )
+            elif is_multi and doc.rooms and doc.proposal_grand_totals:
+                eff_tot = min(doc.proposal_grand_totals)
+            else:
+                eff_tot = float(totals.get("grand_total", getattr(doc, "grand_total", 0.0)) or 0.0)
+
+            if hasattr(self, "_update_header_summary"):
+                self._update_header_summary(grand_total=eff_tot, is_multi_option=is_multi)
+            if hasattr(self, "_update_city_tax_summary_ui"):
+                self._update_city_tax_summary_ui(totals)
+
             self._current_preview_html = html_out
             self.right_panel.setHtml(html_out)
             self.right_panel._last_auto_html = html_out

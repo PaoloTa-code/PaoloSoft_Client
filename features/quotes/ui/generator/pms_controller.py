@@ -360,7 +360,7 @@ class GeneratorPmsMixin:
             already_inserted_at=grp_item.pms_inserted_at,
             already_inserted_notes=grp_item.pms_insertion_notes,
             source_doc=single_group_doc,
-            doc_grand_total=grp_item.group_total,
+            doc_grand_total=single_group_doc.grand_total,
             parent=self,
         )
         if dlg.exec() == PmsInsertDialog.DialogCode.Accepted:

@@ -7,6 +7,7 @@ from typing import Any, Optional
 from features.quotes.domain.enums import DocumentKind
 from features.quotes.domain.money import to_decimal
 from features.quotes.domain.value_objects import (
+    CityTaxPolicy,
     Language,
     GuestName,
     StayPeriod,
@@ -82,6 +83,8 @@ class Document:
     dispatch_channel: Optional[str] = None
     custom_preview_html: Optional[str] = None
     pms_metadata: Optional[dict[str, Any]] = None
+    include_city_tax_in_total: bool = False
+    city_tax_policy: CityTaxPolicy = field(default_factory=CityTaxPolicy)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -227,14 +230,39 @@ class Document:
         """
         return [round_currency(room.calculate_total(self.stay_period)) for room in self.rooms]
 
+    def calculate_proposal_city_tax_person_nights(self, room: RoomLineItem) -> int:
+        """Calcola le persone-notte imponibili per la singola proposta multi-opzione (`calculate_proposal_city_tax_person_nights`).
+
+        Args:
+            room (RoomLineItem): Riga camera della proposta.
+
+        Returns:
+            int: Conteggio persone-notte tassabili per la proposta.
+        """
+        return room.calculate_city_tax_person_nights(self.stay_period, self.city_tax_policy)
+
+    def calculate_proposal_city_tax(self, room: RoomLineItem) -> float:
+        """Calcola l'importo della Tassa di Soggiorno per una singola proposta multi-opzione (`calculate_proposal_city_tax`).
+
+        Args:
+            room (RoomLineItem): Riga camera della proposta.
+
+        Returns:
+            float: Importo Tassa di Soggiorno arrotondato ai centesimi.
+        """
+        return room.calculate_city_tax(self.stay_period, self.city_tax_policy)
+
     def calculate_proposal_breakdown(self, room: RoomLineItem) -> tuple[float, float, float]:
         """Calcola proposta breakdown (`calculate_proposal_breakdown`) di `Document`.
+
+        Quando `include_city_tax_in_total` è attivo, somma la Tassa di Soggiorno calcolata
+        per la proposta al totale netto dopo sconto (la tassa comunale non viene mai scontata).
 
         Args:
             room (RoomLineItem): Parametro relativo a camera (`room`).
 
         Returns:
-            tuple[float, float, float]: Collezione degli elementi estratti o elaborati.
+            tuple[float, float, float]: Tupla `(subtotale_soggiorno, sconto, totale_finale_proposta)`.
         """
         eff_stay = room.get_effective_stay(self.stay_period)
         eff_party = PartyComposition(
@@ -255,7 +283,13 @@ class Document:
         prop_sub_dec = r_total + s_total + m_total
         prop_sub = round_currency(prop_sub_dec)
         savings = round_currency(self.discount.calculate_savings(prop_sub))
-        prop_grand = round_currency(max(Decimal("0"), to_decimal(prop_sub) - to_decimal(savings)))
+        prop_accommodation = max(Decimal("0"), to_decimal(prop_sub) - to_decimal(savings))
+        prop_tax = (
+            to_decimal(self.calculate_proposal_city_tax(room))
+            if self.include_city_tax_in_total
+            else Decimal("0")
+        )
+        prop_grand = round_currency(prop_accommodation + prop_tax)
         return prop_sub, savings, prop_grand
 
     @property
@@ -396,16 +430,87 @@ class Document:
         )
 
     @property
-    def grand_total(self) -> float:
-        """Esegue l'operazione di grand totale (`grand_total`) di `Document`.
+    def city_tax_person_nights(self) -> int:
+        """Calcola le persone-notte complessive soggette a Tassa di Soggiorno (`city_tax_person_nights`).
 
         Returns:
-            float: Valore numerico o monetario calcolato.
+            int: Conteggio persone-notte tassabili (`0` per preventivi multi-opzione o sole sale meeting).
+        """
+        if self.is_multi_option:
+            return 0
+        if self.is_group_series and self.group_series:
+            return sum(grp.calculate_city_tax_person_nights(self.city_tax_policy) for grp in self.group_series)
+        if not self.rooms:
+            return 0
+        return sum(
+            room.calculate_city_tax_person_nights(self.stay_period, self.city_tax_policy)
+            for room in self.rooms
+        )
+
+    @property
+    def city_tax_amount(self) -> float:
+        """Calcola l'importo complessivo della Tassa di Soggiorno secondo le regole comunali (`city_tax_amount`).
+
+        Returns:
+            float: Importo Tassa di Soggiorno in Euro arrotondato ai centesimi.
+        """
+        if self.is_multi_option:
+            return 0.0
+        person_nights = self.city_tax_person_nights
+        if person_nights <= 0 or self.city_tax_policy.rate_per_person_night <= 0.0:
+            return 0.0
+        return round_currency(
+            to_decimal(self.city_tax_policy.rate_per_person_night) * Decimal(person_nights)
+        )
+
+    @property
+    def included_city_tax_amount(self) -> float:
+        """Restituisce l'importo della Tassa di Soggiorno effettivamente incluso nel `grand_total` (`included_city_tax_amount`).
+
+        Returns:
+            float: `city_tax_amount` se `include_city_tax_in_total` è `True`, altrimenti `0.0`.
+        """
+        if not self.include_city_tax_in_total:
+            return 0.0
+        return self.city_tax_amount
+
+    @property
+    def accommodation_total(self) -> float:
+        """Calcola il totale soggiorno/servizi al netto degli sconti ed esclusa la Tassa di Soggiorno (`accommodation_total`).
+
+        Returns:
+            float: Importo netto soggiorno + sale meeting + supplementi dopo sconto.
         """
         if self.is_multi_option:
             return 0.0
         savings = self.discount.calculate_savings(self.subtotal)
         return round_currency(max(Decimal("0"), to_decimal(self.subtotal) - to_decimal(savings)))
+
+    @property
+    def gross_total_before_discount(self) -> float:
+        """Calcola il totale lordo prima dello sconto (coerente con `grand_total` per la visualizzazione barrata) (`gross_total_before_discount`).
+
+        Returns:
+            float: `subtotal + included_city_tax_amount` arrotondato ai centesimi.
+        """
+        if self.is_multi_option:
+            return 0.0
+        return round_currency(
+            to_decimal(self.subtotal) + to_decimal(self.included_city_tax_amount)
+        )
+
+    @property
+    def grand_total(self) -> float:
+        """Calcola il totale complessivo finale del documento (`grand_total`).
+
+        Returns:
+            float: Totale complessivo in Euro arrotondato ai centesimi.
+        """
+        if self.is_multi_option:
+            return 0.0
+        return round_currency(
+            to_decimal(self.accommodation_total) + to_decimal(self.included_city_tax_amount)
+        )
 
     @property
     def balance_due(self) -> float:

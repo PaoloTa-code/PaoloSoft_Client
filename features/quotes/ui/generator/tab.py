@@ -1,7 +1,7 @@
 """Modulo `features/quotes/ui/generator/tab.py` dedicato a scheda UI (del modulo Preventivi e Conferme)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 import weakref
 
 from PyQt6.QtCore import Qt, QTimer, QEvent, QObject
@@ -245,6 +245,8 @@ class GeneratorTab(
     loaded_custom_sections = _state_prop("loaded_custom_sections")
     loaded_rate_plan_snapshot = _state_prop("loaded_rate_plan_snapshot")
     loaded_pms_metadata = _state_prop("loaded_pms_metadata")
+    loaded_city_tax_policy = _state_prop("loaded_city_tax_policy")
+    last_backend_totals = _state_prop("last_backend_totals")
     _current_preview_html = _state_prop("current_preview_html")
     is_dirty = _state_prop("is_dirty")
     is_loading = _state_prop("is_loading")
@@ -456,6 +458,10 @@ class GeneratorTab(
         self._lbl_disc_type.setText(self.tr("Tipo Sconto"))
         self._lbl_disc_amount.setText(self.tr("Valore"))
         self._lbl_disc_reason.setText(self.tr("Motivazione"))
+        if hasattr(self, "include_city_tax_check"):
+            self.include_city_tax_check.setText(
+                self.tr("Includi Tassa di Soggiorno nel totale complessivo")
+            )
 
         self.exp_group.setTitle(self.tr("Validità Offerta / Scadenza"))
         self.supp_group.setTitle(self.tr("Supplementi e Addebiti POS"))
@@ -549,11 +555,82 @@ class GeneratorTab(
         self.mark_dirty()
         self._update_header_summary()
 
-    def _update_header_summary(self, grand_total: Optional[float] = None) -> None:
+    def _update_city_tax_summary_ui(self, totals: Optional[dict[str, Any]] = None) -> None:
+        """Aggiorna il badge e la didascalia della Tassa di Soggiorno a partire dai totali del backend (`_update_city_tax_summary_ui`).
+
+        Args:
+            totals (Optional[dict[str, Any]]): Dizionario totali restituito da `POST /api/v1/quotes/preview`
+                oppure dal fallback locale di dominio.
+        """
+        if not hasattr(self, "city_tax_summary_lbl") or not hasattr(self, "city_tax_amount_badge"):
+            return
+
+        data = totals if isinstance(totals, dict) else (getattr(self, "last_backend_totals", None) or {})
+        included = bool(
+            data.get(
+                "include_city_tax_in_total",
+                hasattr(self, "include_city_tax_check") and self.include_city_tax_check.isChecked(),
+            )
+        )
+        policy = data.get("city_tax_policy") if isinstance(data.get("city_tax_policy"), dict) else {}
+        rate = float(policy.get("rate_per_person_night", 1.50) or 0.0)
+        max_n = int(policy.get("max_nights", 10) or 0)
+        exempt_age = int(policy.get("exempt_under_age", 14) or 0)
+        ct_amt = float(data.get("city_tax_amount", 0.0) or 0.0)
+        pn = int(data.get("city_tax_person_nights", 0) or 0)
+        is_multi = bool(data.get("is_multi_option", False))
+
+        rate_txt = f"{rate:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        amt_txt = f"{ct_amt:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+        rule_parts = [f"€ {rate_txt} / pers. / notte"]
+        if exempt_age > 0:
+            rule_parts.append(self.tr("esenti < {age} anni").format(age=exempt_age))
+        if max_n > 0:
+            rule_parts.append(self.tr("max {n} notti").format(n=max_n))
+        rule_str = ", ".join(rule_parts)
+
+        if included:
+            if is_multi:
+                self.city_tax_amount_badge.setText(self.tr("Inclusa"))
+                apply_status_pill_style(self.city_tax_amount_badge, "success", compact=True)
+                self.city_tax_summary_lbl.setText(
+                    self.tr("Inclusa nel totale di ciascuna proposta ({rule})").format(rule=rule_str)
+                )
+            else:
+                self.city_tax_amount_badge.setText(f"+€ {amt_txt}")
+                apply_status_pill_style(self.city_tax_amount_badge, "success", compact=True)
+                pn_part = self.tr(" · {pn} pers.-notti").format(pn=pn) if pn > 0 else ""
+                self.city_tax_summary_lbl.setText(
+                    self.tr("Inclusa nel totale: € {amt} ({rule}{pn})").format(
+                        amt=amt_txt, rule=rule_str, pn=pn_part
+                    )
+                )
+            self.city_tax_summary_lbl.setStyleSheet("font-size: 11.5px; color: #166534; font-weight: 600;")
+        else:
+            self.city_tax_amount_badge.setText(self.tr("Esclusa"))
+            apply_status_pill_style(self.city_tax_amount_badge, "neutral", compact=True)
+            est_part = (
+                self.tr(" · Stimata a parte: € {amt}").format(amt=amt_txt)
+                if (ct_amt > 0.0 and not is_multi)
+                else ""
+            )
+            self.city_tax_summary_lbl.setText(
+                self.tr("Esclusa dal totale · Regola: {rule}{est}").format(rule=rule_str, est=est_part)
+            )
+            self.city_tax_summary_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+
+    def _update_header_summary(
+        self,
+        grand_total: Optional[float] = None,
+        *,
+        is_multi_option: Optional[bool] = None,
+    ) -> None:
         """Aggiorna la barra Hospitality Navy superiore con tipo, riferimento, ospite, stato e totale live (`_update_header_summary`).
 
         Args:
-            grand_total (Optional[float]): Eventuale totale già calcolato dal rendering anteprima.
+            grand_total (Optional[float]): Eventuale totale già calcolato dal backend o dal rendering anteprima.
+            is_multi_option (Optional[bool]): Indica se il documento è in modalità proposte alternative.
         """
         if not hasattr(self, "header_mode_badge"):
             return
@@ -594,6 +671,7 @@ class GeneratorTab(
             self.header_dirty_badge.setText(self.tr("Salvato"))
             apply_status_pill_style(self.header_dirty_badge, "success", compact=True)
 
+        eff_multi = is_multi_option
         if grand_total is None:
             try:
                 doc = self.build_domain_document(None, for_preview=True)
@@ -601,12 +679,20 @@ class GeneratorTab(
                 if getattr(doc, "is_multi_option", False) and doc.rooms:
                     totals = doc.proposal_grand_totals
                     grand_total = min(totals) if totals else 0.0
-                    self.header_total_pill.setText(f"Da: {grand_total:,.2f} €")
-                    return
+                    eff_multi = True
+                else:
+                    eff_multi = False
             except Exception:
                 grand_total = None
         if grand_total is not None:
-            self.header_total_pill.setText(f"Totale: {grand_total:,.2f} €")
+            prefix = "Da:" if eff_multi else "Totale:"
+            self.header_total_pill.setText(f"{prefix} {grand_total:,.2f} €")
+            ct_incl = bool(hasattr(self, "include_city_tax_check") and self.include_city_tax_check.isChecked())
+            self.header_total_pill.setToolTip(
+                self.tr("Totale complessivo (Tassa di Soggiorno inclusa)")
+                if ct_incl
+                else self.tr("Totale complessivo (Tassa di Soggiorno esclusa)")
+            )
 
         # Feedback inline discreto per i campi obbligatori ospite quando il documento è già in modifica
         if self.is_dirty:

@@ -132,7 +132,12 @@
     "col_total": "Totale",
     "wa_quote_series_header": "*PREVENTIVO SERIE DI GRUPPI* 🏨",
     "wa_conf_series_header": "*CONFERMA SERIE DI GRUPPI* ✅",
-    "wa_series_grand_total": "GRAND TOTALE SERIE"
+    "wa_series_grand_total": "GRAND TOTALE SERIE",
+    "city_tax_label": "Tassa di Soggiorno",
+    "city_tax_included_notice": "Tassa di Soggiorno di € {rate} a persona, a notte inclusa nel totale (€ {amount})",
+    "city_tax_included_multi_option_notice": "Tassa di Soggiorno di € {rate} a persona, a notte inclusa nel totale di ciascuna proposta",
+    "city_tax_exemption_under_age": "esenti minori entro il {age}° anno d'età",
+    "city_tax_cap_max_nights": "max {max_nights} notti consecutive"
   },
   "EN": {
     "quote": "Quote for your Stay",
@@ -267,7 +272,12 @@
     "col_total": "Total",
     "wa_quote_series_header": "*GROUP SERIES QUOTATION* 🏨",
     "wa_conf_series_header": "*GROUP SERIES CONFIRMATION* ✅",
-    "wa_series_grand_total": "SERIES GRAND TOTAL"
+    "wa_series_grand_total": "SERIES GRAND TOTAL",
+    "city_tax_label": "City Tax",
+    "city_tax_included_notice": "City Tax of € {rate} per person, per night included in the total (€ {amount})",
+    "city_tax_included_multi_option_notice": "City Tax of € {rate} per person, per night included in each proposal total",
+    "city_tax_exemption_under_age": "exempt under {age} years old",
+    "city_tax_cap_max_nights": "max {max_nights} consecutive nights"
   },
   "DE": {
     "quote": "Aufenthaltsangebot",
@@ -402,7 +412,12 @@
     "col_total": "Summe",
     "wa_quote_series_header": "*GRUPPENSERIE ANGEBOT* 🏨",
     "wa_conf_series_header": "*GRUPPENSERIE BESTÄTIGUNG* ✅",
-    "wa_series_grand_total": "GESAMTSUMME SERIE"
+    "wa_series_grand_total": "GESAMTSUMME SERIE",
+    "city_tax_label": "Kurtaxe",
+    "city_tax_included_notice": "Kurtaxe von € {rate} pro Person und Nacht im Gesamtpreis inbegriffen (€ {amount})",
+    "city_tax_included_multi_option_notice": "Kurtaxe von € {rate} pro Person und Nacht im Gesamtpreis jedes Angebots inbegriffen",
+    "city_tax_exemption_under_age": "Kinder bis {age} Jahre befreit",
+    "city_tax_cap_max_nights": "max. {max_nights} aufeinanderfolgende Nächte"
   },
   "FR": {
     "quote": "Devis de Séjour",
@@ -537,7 +552,12 @@
     "col_total": "Total",
     "wa_quote_series_header": "*DEVIS SÉRIE DE GROUPES* 🏨",
     "wa_conf_series_header": "*CONFIRMATION SÉRIE DE GROUPES* ✅",
-    "wa_series_grand_total": "TOTAL GÉNÉRAL SÉRIE"
+    "wa_series_grand_total": "TOTAL GÉNÉRAL SÉRIE",
+    "city_tax_label": "Taxe de séjour",
+    "city_tax_included_notice": "Taxe de séjour de € {rate} par personne et par nuit incluse dans le total (€ {amount})",
+    "city_tax_included_multi_option_notice": "Taxe de séjour de € {rate} par personne et par nuit incluse dans le total de chaque proposition",
+    "city_tax_exemption_under_age": "exonération pour les moins de {age} ans",
+    "city_tax_cap_max_nights": "max {max_nights} nuits consécutives"
   },
   "ES": {
     "quote": "Presupuesto de Estancia",
@@ -672,6 +692,11 @@
     "col_total": "Total",
     "wa_quote_series_header": "*PRESUPUESTO SERIE DE GRUPOS* 🏨",
     "wa_conf_series_header": "*CONFIRMACIÓN SERIE DE GRUPOS* ✅",
-    "wa_series_grand_total": "TOTAL GENERAL SERIE"
+    "wa_series_grand_total": "TOTAL GENERAL SERIE",
+    "city_tax_label": "Tasa turística",
+    "city_tax_included_notice": "Tasa turística de € {rate} por persona y noche incluida en el total (€ {amount})",
+    "city_tax_included_multi_option_notice": "Tasa turística de € {rate} por persona y noche incluida en el total de cada propuesta",
+    "city_tax_exemption_under_age": "exentos menores de {age} años",
+    "city_tax_cap_max_nights": "máx. {max_nights} noches consecutivas"
   }
 }
