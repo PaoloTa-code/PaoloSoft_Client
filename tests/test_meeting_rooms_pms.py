@@ -352,14 +352,14 @@ def test_pms_insert_dialog_meeting_only_options_availability_and_fiscal_safety(m
     assert dlg.room_notes_toggle_btn.isHidden() is True
     assert len(dlg._meeting_row_widgets) == 1
 
-    # Refresh risorse orarie live popola sale, layout e segmenti mercato
+    # Refresh risorse orarie live popola sale e layout (Segmento/Mercato rimosso dalla UI)
     dlg.refresh_pms_time_resources()
     row_w = dlg._meeting_row_widgets[0]
     assert row_w["resource_combo"].count() == 3  # Auto + Francisca + Julia
     assert row_w["layout_combo"].count() == 3  # Auto + Platea + Ferro
-    assert dlg.market_segment_combo.isHidden() is False
+    assert not hasattr(dlg, "market_segment_combo")
 
-    # Seleziona Sala Julia, Layout Platea, Segmento Corporate, Azienda e verifica disponibilità
+    # Seleziona Sala Julia, Layout Platea, Azienda e verifica disponibilità
     row_w["resource_combo"].setCurrentIndex(2)  # Sala Julia Sala
     row_w["layout_combo"].setCurrentIndex(1)  # lay-platea
     row_w["end_date_edit"].setDate(QDate(2026, 11, 12))
@@ -367,7 +367,6 @@ def test_pms_insert_dialog_meeting_only_options_availability_and_fiscal_safety(m
     row_w["end_time_edit"].setTime(QTime(17, 30))
     row_w["meal"].setText("Coffee break 11:00")
     dlg.company_name_edit.setText("Acme S.r.l.")
-    dlg.market_segment_combo.setCurrentIndex(1)  # seg-corp
     dlg.allow_meeting_overbooking_cb.setChecked(True)
 
     dlg.check_meetings_availability()
@@ -391,7 +390,6 @@ def test_pms_insert_dialog_meeting_only_options_availability_and_fiscal_safety(m
     assert sent.check_out == date(2026, 11, 12)
     assert sent.auto_confirm_deposit is False  # Tutela fiscale inderogabile
     assert sent.company_name == "Acme S.r.l."
-    assert sent.market_segment_id == "seg-corp"
     assert sent.allow_meeting_overbooking is True
     assert sent.attach_to_existing_reservation is True
     assert sent.existing_pms_code == "2026/777"

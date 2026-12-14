@@ -1,12 +1,14 @@
-"""Test Client UI, remote_mapper e HTTP SDK per Anagrafiche Avanzate, Fatturazione, Prenotante != Ospite, Tag, Segmenti, Voucher e PA (`tests/test_pms_advanced_parties_and_billing_ui.py`).
+"""Test Client UI, remote_mapper e HTTP SDK per Anagrafiche Avanzate, Fatturazione diretta in preview, Prenotante != Ospite, Tag e PA (`tests/test_pms_advanced_parties_and_billing_ui.py`).
 
 Verifica su **prenotazioni camere alberghiere ordinarie** (oltre a miste/opzioni):
 - Idratazione `pms_metadata` in `build_thin_client_pms_reservation_request` (sia dal documento sia da `source_quote` in conversione Opzione -> Conferma).
-- Sezione collassabile unificata in `PmsInsertDialog` (chiusa di default se vuota, auto-espansa se precompilata).
-- Caricamento live `refresh_pms_reservation_metadata()` (Segmenti di Mercato + Tag multi-selezione).
+- Dati di Fatturazione direttamente visibili nella preview di `PmsInsertDialog` senza accordion nascosto,
+  rimozione UI di Voucher e Segmento di Mercato, divulgazione progressiva per PA e registro operativo.
+- Caricamento live `refresh_pms_reservation_metadata()` (Tag multi-selezione).
 - Ricerca live anagrafiche `search_pms_customer_for_role("COMPANY")` con collegamento ID e precompilazione automatica dati di fatturazione,
   e scollegamento ID su modifica manuale del nome.
-- Validazione campi obbligatori (ospite separato, codice SDI invalido) e assemblaggio completo `PmsReservationRequest` in `start_insertion()` preservando la Modalità Assistita (`auto_confirm_deposit=False`).
+- Validazione inline live + controllo pre-invio (ospite separato, codice SDI invalido) e assemblaggio completo
+  `PmsReservationRequest` in `start_insertion()` preservando la Modalità Assistita (`auto_confirm_deposit=False`).
 - Client HTTP `PmsServiceClient.get_reservation_metadata()`, `search_customers()`, `insert_reservation()`.
 """
 from __future__ import annotations
@@ -277,7 +279,7 @@ def test_remote_mapper_hydrates_pms_metadata_on_quote_and_confirmation_conversio
 def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verifica UI completa in `PmsInsertDialog` su prenotazione solo camere: collapse, metadata, ricerca live, validazione e invio."""
+    """Verifica UI gestionale completa in `PmsInsertDialog`: fatturazione diretta in preview, rimozione Voucher/Segmento, ricerca live, validazione inline e invio."""
     _ensure_qapp()
     svc = _StubAdvancedPmsService()
     req = _make_regular_room_request()
@@ -291,22 +293,34 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
 
     dlg = PmsInsertDialog(req, pms_service=svc)
     try:
-        # 1. Sezione presente anche senza sale meeting e collassata di default quando vuota
-        assert hasattr(dlg, "advanced_parties_toggle_btn")
-        assert dlg.advanced_parties_toggle_btn.isChecked() is False
-        assert dlg.advanced_parties_container.isVisibleTo(dlg) is False
+        # 1. Dati di fatturazione direttamente visibili nella preview (nessun accordion nascosto),
+        #    Voucher e Segmento/Mercato rimossi dalla UI, PA e registro tecnico collassati a riposo.
+        assert not hasattr(dlg, "advanced_parties_toggle_btn")
+        assert not hasattr(dlg, "voucher_edit")
+        assert not hasattr(dlg, "market_segment_combo")
+        assert dlg.billing_fields_container.isHidden() is False
+        assert dlg.enable_billing_cb.isChecked() is False
+        assert dlg.fiscal_extras_toggle_btn.isChecked() is False
+        assert dlg.fiscal_extras_container.isHidden() is True
+        assert dlg.log_toggle_btn.isChecked() is False
+        assert dlg.step_log.isHidden() is True
+        assert bool(dlg.billing_vat_edit.accessibleName())
+        assert bool(dlg.billing_sdi_edit.accessibleName())
 
-        # 2. Carica metadati PMS live (segmenti mercato + tag multi-selezione)
+        # Digitazione diretta in un campo fiscale attiva automaticamente l'invio fatturazione
+        dlg.billing_vat_edit.setText("IT09998887776")
+        dlg.billing_vat_edit.textEdited.emit("IT09998887776")
+        assert dlg.enable_billing_cb.isChecked() is True
+        assert "IT09998887776" in dlg.summary_lbl.text()
+        dlg._clear_billing_fields()
+        assert dlg.enable_billing_cb.isChecked() is False
+
+        # 2. Carica metadati PMS live (Tag multi-selezione)
         dlg.refresh_pms_reservation_metadata()
         assert svc.metadata_calls >= 1
-        assert dlg.market_segment_combo.findData("seg-corp") >= 0
         assert dlg.tags_list_widget.count() == 2
 
-        # Espandi sezione
-        dlg.advanced_parties_toggle_btn.setChecked(True)
-        assert dlg.advanced_parties_container.isVisibleTo(dlg) is True
-
-        # 3. Ricerca live Azienda -> auto-collega ID e precompila tutti i dati di fatturazione!
+        # 3. Ricerca live Azienda -> auto-collega ID e precompila tutti i dati di fatturazione
         dlg.company_name_edit.setText("Acme")
         dlg.search_pms_customer_for_role("COMPANY")
         assert dlg._selected_company_id == "cust-acme-1"
@@ -318,6 +332,8 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         assert dlg.billing_city_edit.text() == "Milano"
         assert dlg.billing_province_edit.text() == "MI"
         assert dlg.billing_split_payment_cb.isChecked() is True
+        assert dlg.fiscal_extras_toggle_btn.isChecked() is True
+        assert "Acme S.r.l." in dlg.summary_lbl.text()
 
         # Modifica manuale del nome azienda scollega l'ID PMS (segnale textEdited)
         dlg.company_name_edit.textEdited.emit("Acme Modificata")
@@ -327,32 +343,36 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         dlg.search_pms_customer_for_role("COMPANY")
         assert dlg._selected_company_id == "cust-acme-1"
 
-        # 4. Validazione ospite separato senza nome -> blocca invio con warning
+        # 4. Validazione ospite separato senza nome -> feedback inline + blocca invio con warning
         dlg.booker_differs_cb.setChecked(True)
+        assert dlg.main_guest_validation_lbl.isHidden() is False
         dlg.start_insertion()
         assert len(svc.captured) == 0
         assert any("Ospite principale" in w for w in warnings_shown)
 
-        # Compila ospite principale separato
+        # Compila ospite principale separato -> feedback inline risolto
         dlg.main_guest_first_name_edit.setText("Luca")
         dlg.main_guest_last_name_edit.setText("Bianchi")
         dlg.main_guest_email_edit.setText("luca@example.it")
+        assert dlg.main_guest_validation_lbl.isHidden() is True
 
-        # 5. Validazione codice SDI invalido -> blocca invio con warning
+        # 5. Validazione codice SDI invalido -> feedback inline + stato error + blocca invio
         warnings_shown.clear()
         dlg.billing_sdi_edit.setText("12")
+        assert dlg.billing_sdi_edit.property("validationState") == "error"
+        assert dlg.billing_validation_lbl.isHidden() is False
+        assert "SDI" in dlg.preflight_status_lbl.text()
         dlg.start_insertion()
         assert len(svc.captured) == 0
         assert any("SDI" in w for w in warnings_shown)
 
-        # Ripristina SDI valido + imposta Agenzia/IATA, Segmento, Tag, Voucher, PA e Acconti
+        # Ripristina SDI valido + imposta Agenzia/IATA, Tag, PA e Acconti
         dlg.billing_sdi_edit.setText("M5UXCR1")
+        assert dlg.billing_sdi_edit.property("validationState") == "valid"
+        assert dlg.billing_validation_lbl.isHidden() is True
         dlg.agency_name_edit.setText("Viaggi Italia TO")
         dlg.agency_iata_edit.setText("87654321")
-        idx_seg = dlg.market_segment_combo.findData("seg-corp")
-        dlg.market_segment_combo.setCurrentIndex(idx_seg)
         dlg.tags_list_widget.item(0).setCheckState(Qt.CheckState.Checked)
-        dlg.voucher_edit.setText("VCH-UI-99")
         dlg.pa_fields_cb.setChecked(True)
         dlg.pa_cig_edit.setText("Z554433221")
         dlg.pa_cup_edit.setText("C112233445")
@@ -361,8 +381,9 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         idx_fta = dlg.fiscal_advances_combo.findData("INVOICE")
         dlg.fiscal_advances_combo.setCurrentIndex(idx_fta)
 
-        # 6. Avvio inserimento riuscito con tutela fiscale intatta
+        # 6. Avvio inserimento riuscito con tutela fiscale intatta ed espansione automatica log
         dlg.start_insertion()
+        assert dlg.log_toggle_btn.isChecked() is True
         assert len(svc.captured) == 1
         sent = svc.captured[0]
         assert sent.auto_confirm_deposit is False
@@ -378,9 +399,7 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         assert sent.billing_info.pec_email == "acme@pec.it"
         assert sent.billing_info.split_payment is True
         assert sent.fiscal_type_for_advances == "INVOICE"
-        assert sent.market_segment_id == "seg-corp"
         assert sent.tags_ids == ("tag-vip",)
-        assert sent.voucher == "VCH-UI-99"
         assert sent.pa_cig == "Z554433221"
         assert sent.pa_cup == "C112233445"
         assert sent.pa_order == "ORD-UI-7"
@@ -389,21 +408,34 @@ def test_pms_insert_dialog_regular_room_parties_billing_search_and_submission(
         dlg.close()
 
 
-def test_pms_insert_dialog_auto_expands_when_prepopulated() -> None:
-    """Verifica che la sezione avanzata si apra automaticamente quando la richiesta ha dati precompilati."""
+def test_pms_insert_dialog_auto_expands_pa_and_shows_prepopulated_billing() -> None:
+    """Verifica che i dati precompilati (azienda, fatturazione, PA, tag) siano subito visibili e le opzioni PA auto-espanse."""
     _ensure_qapp()
     svc = _StubAdvancedPmsService()
     req = _make_regular_room_request(
         company_name="Precompilata S.r.l.",
-        voucher="VCH-PRE",
+        billing_info=PmsBillingInfo(
+            target="COMPANY",
+            name="Precompilata S.r.l.",
+            vat_number="IT01234567890",
+            sdi_code="M5UXCR1",
+        ),
+        pa_cig="Z998877665",
         tags_ids=("tag-vip",),
     )
     dlg = PmsInsertDialog(req, pms_service=svc)
     try:
-        assert dlg.advanced_parties_toggle_btn.isChecked() is True
-        assert dlg.advanced_parties_container.isVisibleTo(dlg) is True
+        assert not hasattr(dlg, "voucher_edit")
+        assert not hasattr(dlg, "market_segment_combo")
         assert dlg.company_name_edit.text() == "Precompilata S.r.l."
-        assert dlg.voucher_edit.text() == "VCH-PRE"
+        assert dlg.enable_billing_cb.isChecked() is True
+        assert dlg.billing_fields_container.isHidden() is False
+        assert dlg.billing_vat_edit.text() == "IT01234567890"
+        assert dlg.fiscal_extras_toggle_btn.isChecked() is True
+        assert dlg.fiscal_extras_container.isHidden() is False
+        assert dlg.pa_fields_cb.isChecked() is True
+        assert dlg.pa_cig_edit.text() == "Z998877665"
+        assert "Precompilata S.r.l." in dlg.summary_lbl.text()
     finally:
         dlg.close()
 

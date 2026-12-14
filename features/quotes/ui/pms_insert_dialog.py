@@ -1,13 +1,25 @@
-"""Modulo `features/quotes/ui/pms_insert_dialog.py` dedicato a PMS TeamSystem inserimento finestra di dialogo (del modulo Preventivi e Conferme)."""
+"""Finestra modale `PmsInsertDialog` per l'inserimento guidato di prenotazioni in TeamSystem PMS (`features/quotes/ui/pms_insert_dialog.py`).
+
+Progettata secondo i principi di UI/UX design di un moderno gestionale alberghiero (scheda Check-in /
+Prenotazione) in coerenza con la Home e il modulo Check-in di PaoloSoft:
+- Intestazione Hospitality Navy con stato prenotazione, riferimenti e periodo soggiorno/evento.
+- Workspace responsivo a 2 colonne (`QSplitter`): scheda operativa a sinistra e folio riepilogo live,
+  caparra confirmatoria (con tutela fiscale inderogabile) e controllo avanzamento a destra.
+- Dati di fatturazione direttamente visibili e compilabili nella schermata principale (preview), con
+  attivazione automatica su digitazione, validazione inline immediata (SDI/ospite/caparra/date) e
+  divulgazione progressiva per i campi opzionali PA, note per camera, opzioni tecniche e registro live.
+- Rimozione dei campi non richiesti Voucher e Segmento di Mercato dall'interfaccia operatore.
+"""
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Optional
 
 from PyQt6.QtCore import QDate, QTime, Qt, QTimer
-from PyQt6.QtGui import QCloseEvent, QIcon
+from PyQt6.QtGui import QCloseEvent, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -16,7 +28,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFrame,
-    QGroupBox,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -30,6 +42,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -41,6 +54,7 @@ from PyQt6.QtWidgets import (
 from core.paths import resource_path
 from core.progress_utils import compute_clamped_step_progress
 from core.property_profile import get_property_profile
+from core.service_ports import get_pms_service_client
 from core.ui_ports import create_background_task, stop_background_task
 from features.quotes.domain.pms import (
     DEFAULT_PMS_PAYMENT_METHODS,
@@ -52,33 +66,54 @@ from features.quotes.domain.pms import (
     PmsReservationRequest,
     apply_option_release_statement_to_note,
     compute_net_resource_prices,
-    compute_net_room_prices,
     map_circuit_to_teamsystem,
+)
+from features.quotes.ui.pms_insert_theme import (
+    WheelGuardFilter,
+    apply_field_validation_state,
+    apply_status_pill_style,
+    build_pms_dialog_stylesheet,
+    install_wheel_guard,
+    make_field_block,
+    make_section_card,
 )
 from services.contracts.pms import (
     compute_manual_daily_prices_payload,
     normalize_pms_time_range,
 )
-from core.service_ports import get_pms_service_client
 
 TOTAL_PMS_STEPS = 10
+_SDI_REGEX = re.compile(r"^[A-Za-z0-9]{6,7}$")
+
+
+def _configure_non_default_button(btn: QPushButton) -> QPushButton:
+    """Disattiva `autoDefault` e `default` su un `QPushButton` in dialogo per prevenire invii accidentali con Invio (`_configure_non_default_button`).
+
+    Args:
+        btn (QPushButton): Pulsante da configurare.
+
+    Returns:
+        QPushButton: Lo stesso pulsante con cursore mano e flag `autoDefault=False`.
+    """
+    btn.setAutoDefault(False)
+    btn.setDefault(False)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    return btn
 
 
 class PmsInsertDialog(QDialog):
-    """Finestra di dialogo modale PyQt6 `PmsInsertDialog` per la gestione di PMS TeamSystem inserimento finestra di dialogo (del modulo Preventivi e Conferme).
+    """Finestra modale gestionale PyQt6 per verifica, completamento e invio della prenotazione in TeamSystem PMS (`PmsInsertDialog`).
 
     Attributes:
-        _run_async (bool): Parametro relativo a esecuzione asincrono (`_run_async`).
-        request: Oggetto richiesta (DTO di dominio o `fastapi.Request` HTTP).
-        pms_service: Parametro relativo a PMS TeamSystem servizio (`pms_service`).
-        initial_headless: Parametro relativo a iniziale headless (`initial_headless`).
-        already_inserted_at: Data o timestamp di riferimento per already inserito at (`already_inserted_at`).
-        already_inserted_notes: Parametro relativo a already inserito note (`already_inserted_notes`).
-        last_result (Optional[PmsInsertionResult]): Parametro relativo a ultimo risultato (`last_result`).
-        _worker (Optional[Any]): Parametro relativo a thread worker (`_worker`).
-        _elapsed_seconds (int): Parametro relativo a elapsed secondi (`_elapsed_seconds`).
-        _room_note_edits (list[dict[str, QLineEdit]]): Parametro relativo a camera nota edits (`_room_note_edits`).
-        _elapsed_timer: Parametro relativo a elapsed timer (`_elapsed_timer`).
+        _run_async (bool): Se `True`, esegue chiamate di rete e inserimento PMS su thread worker in background.
+        request (PmsReservationRequest): Richiesta iniziale preparata dal Document Generator o dalla Dashboard.
+        pms_service (Any): Servizio PMS HTTP (`PmsServiceClient`) o stub di test.
+        initial_headless (bool): Stato iniziale della modalità headless per l'eventuale fallback browser.
+        already_inserted_at (Optional[datetime]): Eventuale timestamp di un inserimento PMS precedente.
+        already_inserted_notes (Optional[str]): Eventuali note del precedente inserimento PMS.
+        source_doc (Optional[Any]): Entità di dominio `Document` opzionale per quadratura contabile e omaggi.
+        doc_grand_total (Optional[float]): Totale complessivo del documento sorgente per confronto quadratura.
+        last_result (Optional[PmsInsertionResult]): Ultimo esito restituito dall'inserimento PMS.
     """
 
     _run_async: bool = True
@@ -92,19 +127,19 @@ class PmsInsertDialog(QDialog):
         already_inserted_notes: Optional[str] = None,
         source_doc: Optional[Any] = None,
         doc_grand_total: Optional[float] = None,
-        parent=None,
+        parent: Optional[QWidget] = None,
     ) -> None:
-        """Inizializza una nuova istanza di `PmsInsertDialog` configurando lo stato interno e le dipendenze.
+        """Inizializza la finestra gestionale di inserimento PMS configurando stato, tema WCAG e layout responsivo (`__init__`).
 
         Args:
-            request (PmsReservationRequest): Oggetto richiesta (DTO di dominio o `fastapi.Request` HTTP).
-            pms_service (Optional[Any]): Servizio PMS locale o `PmsServiceClient` HTTP.
-            initial_headless (bool): Parametro relativo a iniziale headless (`initial_headless`).
-            already_inserted_at (Optional[datetime]): Data o timestamp di riferimento per already inserito at (`already_inserted_at`).
-            already_inserted_notes (Optional[str]): Parametro relativo a already inserito note (`already_inserted_notes`).
-            source_doc (Optional[Any]): Entità di dominio `Document` sorgente opzionale per ricalcolo quadratura e omaggi.
-            doc_grand_total (Optional[float]): Totale complessivo del documento da confrontare nel banner di quadratura.
-            parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
+            request (PmsReservationRequest): Richiesta prenotazione TeamSystem PMS.
+            pms_service (Optional[Any]): Client HTTP PMS o servizio iniettato nei test.
+            initial_headless (bool): Se `True`, avvia il fallback browser in modalità headless.
+            already_inserted_at (Optional[datetime]): Timestamp eventuale inserimento precedente.
+            already_inserted_notes (Optional[str]): Note eventuale inserimento precedente.
+            source_doc (Optional[Any]): Documento sorgente di dominio opzionale.
+            doc_grand_total (Optional[float]): Totale del documento da confrontare nella quadratura folio.
+            parent (Optional[QWidget]): Widget genitore PyQt6.
         """
         super().__init__(parent)
         self.request = request
@@ -133,48 +168,105 @@ class PmsInsertDialog(QDialog):
         self._meeting_row_widgets: list[dict[str, Any]] = []
         self._pms_time_rooms: list[dict[str, Any]] = []
         self._pms_layouts: list[dict[str, Any]] = []
-        self._pms_market_segments: list[dict[str, Any]] = []
         self._pms_tags: list[dict[str, Any]] = []
         self._selected_company_id: str = str(getattr(request, "company_id", None) or "").strip()
         self._selected_agency_id: str = str(getattr(request, "agency_id", None) or "").strip()
         self._selected_main_guest_id: str = str(getattr(request, "main_guest_id", None) or "").strip()
         self._pos_charge_rows: list[dict[str, Any]] = []
         self._option_release_note_template: str = self._load_option_release_note_template()
+        self._wheel_guard = WheelGuardFilter(self)
+        self._ui_ready: bool = False
 
-        doc_type_label = (
-            self.tr("Opzione")
-            if self.request.is_optioned
-            else (
-                self.tr("Conversione Opzione in Conferma")
-                if self.request.convert_existing_option
-                else self.tr("Conferma")
-            )
+        self.setObjectName("PmsInsertDialog")
+        self.setModal(True)
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
         )
-        if getattr(self.request, "is_group", False):
-            doc_type_label = f"{doc_type_label} ({self.tr('Gruppo')})"
-        elif getattr(self.request, "is_meeting_only", False):
-            doc_type_label = f"{doc_type_label} ({self.tr('Sale Meeting')})"
+
+        doc_type_label = self._resolve_doc_type_label()
         self.setWindowTitle(
-            self.tr("Inserimento {doc_type} in TeamSystem PMS - #{ref}").format(
+            self.tr("Scheda Inserimento PMS ({doc_type}) — #{ref}").format(
                 doc_type=doc_type_label,
                 ref=self.request.document_hash,
             )
         )
-        self.setMinimumSize(680, 480)
-        target_w, target_h = 920, 740
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            avail = screen.availableGeometry()
-            target_w = min(target_w, max(680, avail.width() - 60))
-            target_h = min(target_h, max(480, avail.height() - 60))
-        self.resize(target_w, target_h)
-        self.setModal(True)
+        self.setStyleSheet(build_pms_dialog_stylesheet())
 
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._on_tick_elapsed)
 
         self._build_ui()
+        self._apply_responsive_window_geometry(parent)
+        self._ui_ready = True
+
+        self._submit_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        self._submit_shortcut.activated.connect(self._on_submit_shortcut)
+        self._submit_shortcut_enter = QShortcut(QKeySequence("Ctrl+Enter"), self)
+        self._submit_shortcut_enter.activated.connect(self._on_submit_shortcut)
+
+        self._refresh_live_summary()
+        self._run_live_validation()
+
+    def _resolve_doc_type_label(self) -> str:
+        """Restituisce l'etichetta sintetica del tipo operazione per titolo e badge header (`_resolve_doc_type_label`).
+
+        Returns:
+            str: Etichetta localizzata (es. `'Conferma'`, `'Opzione'`, `'Conversione Opzione'`).
+        """
+        label = (
+            self.tr("Opzione")
+            if self.request.is_optioned
+            else (
+                self.tr("Conversione Opzione")
+                if self.request.convert_existing_option
+                else self.tr("Conferma")
+            )
+        )
+        if getattr(self.request, "is_group", False):
+            label = f"{label} · {self.tr('Gruppo')}"
+        elif getattr(self.request, "is_meeting_only", False):
+            label = f"{label} · {self.tr('Sale Meeting')}"
+        return label
+
+    def _apply_responsive_window_geometry(self, parent: Optional[QWidget] = None) -> None:
+        """Dimensiona e centra la finestra in base allo schermo attivo con proporzioni 63% / 37% (`_apply_responsive_window_geometry`).
+
+        Args:
+            parent (Optional[QWidget]): Eventuale finestra genitore da cui rilevare il monitor.
+        """
+        screen = None
+        if parent is not None:
+            try:
+                screen = parent.screen()
+            except Exception:
+                screen = None
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
+
+        if screen is not None:
+            avail = screen.availableGeometry()
+            max_w = max(860, avail.width() - 36)
+            max_h = max(560, avail.height() - 48)
+            target_w = min(1360, max(int(avail.width() * 0.86), min(1180, max_w)), max_w)
+            target_h = min(880, max(int(avail.height() * 0.88), min(760, max_h)), max_h)
+            self.setMinimumSize(min(920, max_w), min(580, max_h))
+            self.resize(target_w, target_h)
+            x = avail.x() + max(0, (avail.width() - target_w) // 2)
+            y = avail.y() + max(0, (avail.height() - target_h) // 2)
+            self.move(x, y)
+        else:
+            target_w = 1280
+            self.setMinimumSize(920, 580)
+            self.resize(target_w, 840)
+
+        if hasattr(self, "main_splitter"):
+            left_w = max(560, int(target_w * 0.63))
+            right_w = max(340, target_w - left_w - 28)
+            self.main_splitter.setSizes([left_w, right_w])
 
     @staticmethod
     def _load_option_release_note_template() -> str:
@@ -191,20 +283,84 @@ class PmsInsertDialog(QDialog):
         except Exception:
             return ""
 
+    def _on_submit_shortcut(self) -> None:
+        """Gestisce la scorciatoia `Ctrl+Invio` per avviare l'inserimento quando consentito (`_on_submit_shortcut`)."""
+        if hasattr(self, "start_btn") and self.start_btn.isVisible() and self.start_btn.isEnabled() and not self.is_running():
+            self.start_insertion()
+
     def _build_ui(self) -> None:
-        """Costruisce e restituisce interfaccia utente (UI) (`_build_ui`) di `PmsInsertDialog`."""
+        """Costruisce l'intera gerarchia visiva gestionale a 2 colonne di `PmsInsertDialog` (`_build_ui`)."""
         root = QVBoxLayout(self)
-        root.setSpacing(6)
-        root.setContentsMargins(14, 10, 14, 10)
-        self._build_header_row(root)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self._build_header_bar(root)
         self._build_status_banners(root)
-        self._build_summary_group(root)
-        self._build_meetings_group(root)
-        self._build_pos_charges_group(root)
-        self._build_notes_group(root)
-        self._build_parties_and_billing_group(root)
-        self._build_options_group(root)
-        self._build_progress_and_actions(root)
+
+        # Workspace centrale a 2 colonne (Scheda Operativa | Folio Riepilogo & Controllo)
+        workspace_host = QWidget()
+        workspace_host.setObjectName("pmsTransparentBox")
+        workspace_lay = QVBoxLayout(workspace_host)
+        workspace_lay.setContentsMargins(14, 10, 14, 10)
+        workspace_lay.setSpacing(0)
+
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setObjectName("pmsWorkspaceSplitter")
+        self.main_splitter.setChildrenCollapsible(False)
+
+        # Colonna sinistra: Scheda operativa (Anagrafiche, Fatturazione, Alloggi/Sale, POS, Note)
+        self.left_scroll = QScrollArea()
+        self.left_scroll.setObjectName("pmsColumnScroll")
+        self.left_scroll.setWidgetResizable(True)
+        self.left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        left_content = QWidget()
+        left_content.setObjectName("pmsColumnContent")
+        left_vbox = QVBoxLayout(left_content)
+        left_vbox.setContentsMargins(0, 0, 8, 8)
+        left_vbox.setSpacing(10)
+
+        self._build_parties_card(left_vbox)
+        self._build_billing_card(left_vbox)
+        self._build_rooms_card(left_vbox)
+        self._build_meetings_card(left_vbox)
+        self._build_pos_charges_card(left_vbox)
+        self._build_notes_and_tags_card(left_vbox)
+        left_vbox.addStretch(1)
+
+        self.left_scroll.setWidget(left_content)
+        self.main_splitter.addWidget(self.left_scroll)
+
+        # Colonna destra: Anteprima Folio Live, Caparra & Tutela Fiscale, Opzioni, Avanzamento
+        self.right_scroll = QScrollArea()
+        self.right_scroll.setObjectName("pmsColumnScroll")
+        self.right_scroll.setWidgetResizable(True)
+        self.right_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        right_content = QWidget()
+        right_content.setObjectName("pmsColumnContent")
+        right_vbox = QVBoxLayout(right_content)
+        right_vbox.setContentsMargins(8, 0, 2, 8)
+        right_vbox.setSpacing(10)
+
+        self._build_summary_folio_card(right_vbox)
+        self._build_deposit_card(right_vbox)
+        self._build_options_card(right_vbox)
+        self._build_progress_card(right_vbox)
+        right_vbox.addStretch(1)
+
+        self.right_scroll.setWidget(right_content)
+        self.main_splitter.addWidget(self.right_scroll)
+
+        self.main_splitter.setStretchFactor(0, 3)
+        self.main_splitter.setStretchFactor(1, 2)
+        workspace_lay.addWidget(self.main_splitter, 1)
+        root.addWidget(workspace_host, 1)
+
+        self._build_footer_bar(root)
+
         if self.request.is_optioned:
             self._on_option_settings_changed()
         elif self._run_async:
@@ -214,26 +370,111 @@ class PmsInsertDialog(QDialog):
         if self._run_async and getattr(self.request, "meetings", ()):
             self._load_pms_time_resources_async(force_refresh=False)
 
-    def _build_header_row(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce intestazione riga (`_build_header_row`) di `PmsInsertDialog`.
+    # ------------------------------------------------------------------
+    # Header Bar & Contextual Banners
+    # ------------------------------------------------------------------
+
+    def _build_header_bar(self, root: QVBoxLayout) -> None:
+        """Costruisce la barra superiore Hospitality Navy con identità ospite, soggiorno e stato (`_build_header_bar`).
 
         Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
+            root (QVBoxLayout): Layout radice del dialogo.
         """
-        top_header_row = QHBoxLayout()
-        header_title_lbl = QLabel(
-            f"<b>TeamSystem PMS</b> — #{html.escape(self.request.document_hash)} "
-            f"({html.escape(self.request.pms_customer_full_name)})"
-        )
-        header_title_lbl.setStyleSheet("font-size: 13px; color: #1e293b;")
-        top_header_row.addWidget(header_title_lbl)
-        top_header_row.addStretch()
+        header = QFrame()
+        header.setObjectName("pmsHeaderBar")
+        h_lay = QHBoxLayout(header)
+        h_lay.setContentsMargins(18, 12, 18, 12)
+        h_lay.setSpacing(14)
 
-        status_caption_lbl = QLabel(self.tr("Stato Prenotazione:"))
-        status_caption_lbl.setStyleSheet("font-weight: bold; font-size: 12px; color: #475569;")
-        top_header_row.addWidget(status_caption_lbl)
+        left_col = QVBoxLayout()
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(4)
+
+        row_top = QHBoxLayout()
+        row_top.setContentsMargins(0, 0, 0, 0)
+        row_top.setSpacing(10)
+
+        self.header_type_badge = QLabel(self._resolve_doc_type_label().upper())
+        badge_tone = (
+            "warning"
+            if self.request.is_optioned
+            else ("purple" if getattr(self.request, "is_group", False) else "info")
+        )
+        apply_status_pill_style(self.header_type_badge, badge_tone, compact=True)
+        row_top.addWidget(self.header_type_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        guest_title = QLabel(
+            f"{self.request.pms_customer_full_name}"
+        )
+        guest_title.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 700;")
+        row_top.addWidget(guest_title, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        ref_pill = QLabel(f"#{self.request.document_hash}")
+        ref_pill.setStyleSheet(
+            "background-color: #1E3A5F; color: #E2E8F0; border: 1px solid #335C85; "
+            "border-radius: 8px; padding: 2px 9px; font-size: 11.5px; font-weight: 700;"
+        )
+        row_top.addWidget(ref_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        row_top.addStretch()
+        left_col.addLayout(row_top)
+
+        meta_parts: list[str] = []
+        if getattr(self.request, "is_meeting_only", False):
+            total_days = max(1, (self.request.check_out - self.request.check_in).days + 1)
+            if self.request.check_in == self.request.check_out:
+                meta_parts.append(
+                    self.tr("Evento: {d} (1 giorno)").format(d=self.request.check_in.strftime("%d/%m/%Y"))
+                )
+            else:
+                meta_parts.append(
+                    self.tr("Evento: {d1} → {d2} ({days} giorni)").format(
+                        d1=self.request.check_in.strftime("%d/%m/%Y"),
+                        d2=self.request.check_out.strftime("%d/%m/%Y"),
+                        days=total_days,
+                    )
+                )
+        else:
+            nights = max(1, (self.request.check_out - self.request.check_in).days)
+            meta_parts.append(
+                self.tr("Soggiorno: {d1} → {d2} ({n} notti)").format(
+                    d1=self.request.check_in.strftime("%d/%m/%Y"),
+                    d2=self.request.check_out.strftime("%d/%m/%Y"),
+                    n=nights,
+                )
+            )
+            total_rooms = sum(max(1, r.quantity) for r in self.request.rooms)
+            total_adults = sum(r.adults * max(1, r.quantity) for r in self.request.rooms)
+            total_children = sum(r.children * max(1, r.quantity) for r in self.request.rooms)
+            occ_str = f"{total_rooms} cam. · {total_adults} Ad."
+            if total_children > 0:
+                occ_str += f" · {total_children} Bamb."
+            meta_parts.append(occ_str)
+
+        if self.request.email:
+            meta_parts.append(self.request.email)
+        if self.request.phone:
+            meta_parts.append(self.request.phone)
+
+        meta_lbl = QLabel("  ·  ".join(meta_parts))
+        meta_lbl.setWordWrap(True)
+        meta_lbl.setStyleSheet("color: #CBD5E1; font-size: 12px; font-weight: 500;")
+        left_col.addWidget(meta_lbl)
+        h_lay.addLayout(left_col, 1)
+
+        # Stato prenotazione a destra
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(3)
+        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.status_caption_lbl = QLabel(self.tr("Stato Prenotazione PMS"))
+        self.status_caption_lbl.setStyleSheet("color: #CBD5E1; font-size: 11px; font-weight: 600;")
+        self.status_caption_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
 
         self.status_indicator_combo = QComboBox()
+        self.status_indicator_combo.setMinimumWidth(148)
+        self.status_indicator_combo.setAccessibleName(self.tr("Stato Prenotazione PMS"))
+        install_wheel_guard(self.status_indicator_combo, self._wheel_guard)
         for st_val in PMS_RESERVATION_STATUSES:
             self.status_indicator_combo.addItem(st_val, st_val)
         initial_status = "Opzionata" if self.request.is_optioned else "Confermata"
@@ -244,126 +485,932 @@ class PmsInsertDialog(QDialog):
             self.status_indicator_combo.setCurrentIndex(idx_st)
         self.status_indicator_combo.currentTextChanged.connect(self._on_status_indicator_changed)
         self._apply_status_indicator_style(initial_status)
-        self.status_caption_lbl = status_caption_lbl
-        top_header_row.addWidget(self.status_indicator_combo)
+        self.status_caption_lbl.setBuddy(self.status_indicator_combo)
+
+        right_col.addWidget(self.status_caption_lbl)
+        right_col.addWidget(self.status_indicator_combo)
         if self.request.is_optioned:
             self.status_caption_lbl.setVisible(False)
             self.status_indicator_combo.setVisible(False)
-        root.addLayout(top_header_row)
+        h_lay.addLayout(right_col)
+
+        root.addWidget(header)
 
     def _build_status_banners(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce stato banners (`_build_status_banners`) di `PmsInsertDialog`.
+        """Costruisce i banner contestuali per aggiornamento/conversione opzione o duplicato (`_build_status_banners`).
 
         Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
+            root (QVBoxLayout): Layout radice del dialogo.
         """
         has_existing_pms = bool(self.request.convert_existing_option and self.request.existing_pms_code)
+        if not has_existing_pms and self.already_inserted_at is None:
+            return
+
+        banners_wrap = QWidget()
+        banners_wrap.setObjectName("pmsTransparentBox")
+        b_lay = QVBoxLayout(banners_wrap)
+        b_lay.setContentsMargins(14, 10, 14, 0)
+        b_lay.setSpacing(8)
+
         if has_existing_pms:
             conv_frame = QFrame()
-            conv_frame.setStyleSheet(
-                "QFrame { background-color: #f0fdf4; border: 1px solid #16a34a; border-radius: 6px; padding: 6px; }"
-            )
+            conv_frame.setObjectName("pmsConvBanner")
             conv_layout = QVBoxLayout(conv_frame)
-            conv_layout.setContentsMargins(8, 4, 8, 4)
-            conv_layout.setSpacing(2)
+            conv_layout.setContentsMargins(12, 8, 12, 8)
+            conv_layout.setSpacing(3)
             if self.already_inserted_at is not None:
                 cb_text = self.tr(
                     "Aggiorna prenotazione PMS esistente (#{code}) — tariffe camere, stato, note e addebiti POS"
                 ).format(code=self.request.existing_pms_code)
                 sub_text = self.tr(
-                    "Rilevato inserimento PMS precedente su questo documento: le tariffe aggiornate delle camere, "
-                    "lo stato e gli addebiti verranno applicati alla prenotazione #{code}. "
-                    "Deseleziona solo se vuoi creare una prenotazione duplicata ex-novo."
+                    "Rilevato inserimento PMS precedente su questo documento: tariffe camere, stato e addebiti "
+                    "verranno applicati alla prenotazione #{code}. Deseleziona solo per creare una nuova prenotazione."
                 ).format(code=self.request.existing_pms_code)
             else:
                 cb_text = self.tr(
                     "Converti e aggiorna opzione PMS esistente (#{code}) in 'Confermata'"
                 ).format(code=self.request.existing_pms_code)
                 sub_text = self.tr(
-                    "Rilevata prenotazione opzionata creata dal preventivo di origine. "
-                    "L'operazione aggiornerà stato, tariffe camere, note e azzererà la scadenza opzione."
+                    "Rilevata prenotazione opzionata creata dal preventivo di origine: aggiornerà stato, "
+                    "tariffe camere, note e rimuoverà la scadenza opzione."
                 )
             self.convert_option_cb = QCheckBox(cb_text)
             self.convert_option_cb.setChecked(True)
-            self.convert_option_cb.setStyleSheet(
-                "color: #15803d; font-weight: bold; font-size: 12px; border: none; background: transparent;"
-            )
+            self.convert_option_cb.setStyleSheet("color: #166534; font-weight: 700; font-size: 13px;")
             conv_layout.addWidget(self.convert_option_cb)
 
             conv_sub_lbl = QLabel(sub_text)
             conv_sub_lbl.setWordWrap(True)
-            conv_sub_lbl.setStyleSheet("color: #166534; font-size: 11px; border: none; background: transparent;")
+            conv_sub_lbl.setStyleSheet("color: #166534; font-size: 12px;")
             conv_layout.addWidget(conv_sub_lbl)
-            root.addWidget(conv_frame)
+            b_lay.addWidget(conv_frame)
 
         if self.already_inserted_at is not None:
             warn_frame = QFrame()
-            warn_frame.setStyleSheet(
-                "QFrame { background-color: #fffbeb; border: 1px solid #f59e0b; border-radius: 6px; padding: 6px; }"
-            )
+            warn_frame.setObjectName("pmsWarnBanner")
             warn_layout = QVBoxLayout(warn_frame)
-            warn_layout.setContentsMargins(8, 4, 8, 4)
+            warn_layout.setContentsMargins(12, 8, 12, 8)
             ts_str = self.already_inserted_at.strftime("%d/%m/%Y %H:%M")
             extra_note = f" ({self.already_inserted_notes})" if self.already_inserted_notes else ""
             if has_existing_pms:
                 warn_msg = self.tr(
-                    "⚠️ Questo documento risulta già inserito nel PMS in data {timestamp}{notes}.\n"
-                    "Puoi aggiornare la prenotazione esistente (#{code}) lasciando attiva la spunta sopra, "
-                    "oppure deselezionarla per crearne una nuova."
+                    "Attenzione: documento già inserito nel PMS il {timestamp}{notes}. "
+                    "Lascia attiva la spunta sopra per aggiornare #{code}, oppure deselezionala per crearne una nuova."
                 ).format(timestamp=ts_str, notes=extra_note, code=self.request.existing_pms_code)
             else:
                 warn_msg = self.tr(
-                    "⚠️ Attenzione: questa Conferma risulta già inserita nel PMS in data {timestamp}{notes}.\n"
+                    "Attenzione: questa Conferma risulta già inserita nel PMS il {timestamp}{notes}. "
                     "Avviando nuovamente la procedura verrà creata una nuova prenotazione su TeamSystem."
                 ).format(timestamp=ts_str, notes=extra_note)
             self.duplicate_warn_lbl = QLabel(warn_msg)
             self.duplicate_warn_lbl.setWordWrap(True)
-            self.duplicate_warn_lbl.setStyleSheet(
-                "color: #b45309; font-weight: bold; font-size: 11px; border: none; background: transparent;"
-            )
+            self.duplicate_warn_lbl.setStyleSheet("color: #92400E; font-weight: 600; font-size: 12px;")
             warn_layout.addWidget(self.duplicate_warn_lbl)
-            root.addWidget(warn_frame)
+            b_lay.addWidget(warn_frame)
 
-    def _build_summary_group(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce riepilogo gruppo (`_build_summary_group`) di `PmsInsertDialog`.
+        root.addWidget(banners_wrap)
+
+    # ------------------------------------------------------------------
+    # Left Column — Card 1: Anagrafiche & Intestatario
+    # ------------------------------------------------------------------
+
+    def _build_parties_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Anagrafiche (Prenotante, Ospite separato, Azienda e Agenzia/TO) (`_build_parties_card`).
 
         Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
         """
-        summary_group = QGroupBox(self.tr("Riepilogo Dati da Inserire nel PMS"))
-        summary_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        sum_layout = QVBoxLayout(summary_group)
-        sum_layout.setContentsMargins(10, 6, 10, 6)
-        sum_layout.setSpacing(2)
-
-        nights = (self.request.check_out - self.request.check_in).days
-        contact_parts = []
-        if self.request.email:
-            contact_parts.append(f"✉️ {html.escape(self.request.email)}")
-        if self.request.phone:
-            contact_parts.append(f"📞 {html.escape(self.request.phone)}")
-        contacts_str = (
-            " &nbsp;&nbsp;|&nbsp;&nbsp; ".join(contact_parts)
-            if contact_parts
-            else html.escape(self.tr("Nessun contatto specificato"))
+        card, body = make_section_card(
+            self.tr("Anagrafiche e Soggetti Prenotazione"),
+            accent_color="#0F2942",
+            subtitle=self.tr("Prenotante, eventuale ospite effettivo distinto, Azienda o Agenzia / Tour Operator collegata."),
         )
 
-        rooms_html_lines = []
+        # Riga Prenotante (contesto chiaro) + Switch Ospite diverso
+        booker_strip = QFrame()
+        booker_strip.setObjectName("pmsSubCard")
+        bs_lay = QVBoxLayout(booker_strip)
+        bs_lay.setContentsMargins(12, 9, 12, 9)
+        bs_lay.setSpacing(6)
+
+        booker_row = QHBoxLayout()
+        booker_row.setSpacing(10)
+        contact_bits = [x for x in (self.request.email, self.request.phone) if x]
+        contact_suffix = f"  ·  {'  ·  '.join(contact_bits)}" if contact_bits else ""
+        booker_info = QLabel(
+            f"<b>{self.tr('Prenotante')}:</b> {html.escape(self.request.pms_customer_full_name)}"
+            f"<span style='color:#475569;'>{html.escape(contact_suffix)}</span>"
+        )
+        booker_info.setTextFormat(Qt.TextFormat.RichText)
+        booker_info.setWordWrap(True)
+        booker_info.setStyleSheet("color: #0F172A; font-size: 13px;")
+        booker_row.addWidget(booker_info, 1)
+        bs_lay.addLayout(booker_row)
+
+        init_diff_guest = bool(getattr(self.request, "booker_differs_from_guest", False))
+        self.booker_differs_cb = QCheckBox(
+            self.tr("Ospite principale diverso dal Prenotante ({booker})").format(
+                booker=self.request.pms_customer_full_name
+            )
+        )
+        self.booker_differs_cb.setChecked(init_diff_guest)
+        self.booker_differs_cb.setStyleSheet("font-weight: 600; color: #0F2942;")
+        self.booker_differs_cb.setToolTip(
+            self.tr(
+                "Su TeamSystem separa Prenotante (customerPersonId) e Ospite effettivo (mainGuestId), "
+                "utile quando prenota un'azienda, una segreteria o un familiare."
+            )
+        )
+        bs_lay.addWidget(self.booker_differs_cb)
+
+        # Pannello progressivo Ospite Principale
+        self.main_guest_row_widget = QWidget()
+        self.main_guest_row_widget.setObjectName("pmsTransparentBox")
+        mg_vbox = QVBoxLayout(self.main_guest_row_widget)
+        mg_vbox.setContentsMargins(0, 6, 0, 2)
+        mg_vbox.setSpacing(6)
+
+        mg_grid = QGridLayout()
+        mg_grid.setContentsMargins(0, 0, 0, 0)
+        mg_grid.setHorizontalSpacing(10)
+        mg_grid.setVerticalSpacing(6)
+
+        self.main_guest_first_name_edit = QLineEdit(str(getattr(self.request, "main_guest_first_name", None) or ""))
+        self.main_guest_first_name_edit.setPlaceholderText(self.tr("Es. Luca"))
+        self.main_guest_last_name_edit = QLineEdit(str(getattr(self.request, "main_guest_last_name", None) or ""))
+        self.main_guest_last_name_edit.setPlaceholderText(self.tr("Es. Bianchi"))
+        self.main_guest_email_edit = QLineEdit(str(getattr(self.request, "main_guest_email", None) or ""))
+        self.main_guest_email_edit.setPlaceholderText(self.tr("opzionale"))
+        self.main_guest_phone_edit = QLineEdit(str(getattr(self.request, "main_guest_phone", None) or ""))
+        self.main_guest_phone_edit.setPlaceholderText(self.tr("opzionale"))
+
+        self.search_main_guest_btn = _configure_non_default_button(QPushButton(self.tr("Cerca PMS")))
+        self.search_main_guest_btn.setObjectName("secondaryAction")
+        self.search_main_guest_btn.setToolTip(self.tr("Cerca persona fisica già registrata su TeamSystem PMS"))
+        self.search_main_guest_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("PERSON"))
+
+        self.main_guest_id_badge_lbl = QLabel()
+        apply_status_pill_style(self.main_guest_id_badge_lbl, "success", compact=True)
+
+        mg_grid.addWidget(
+            make_field_block(self.tr("Nome Ospite *"), self.main_guest_first_name_edit),
+            0,
+            0,
+        )
+        mg_grid.addWidget(
+            make_field_block(
+                self.tr("Cognome Ospite *"),
+                self.main_guest_last_name_edit,
+                trailing_widgets=[self.search_main_guest_btn, self.main_guest_id_badge_lbl],
+            ),
+            0,
+            1,
+        )
+        mg_grid.addWidget(
+            make_field_block(self.tr("Email Ospite"), self.main_guest_email_edit),
+            1,
+            0,
+        )
+        mg_grid.addWidget(
+            make_field_block(self.tr("Telefono Ospite"), self.main_guest_phone_edit),
+            1,
+            1,
+        )
+        mg_grid.setColumnStretch(0, 1)
+        mg_grid.setColumnStretch(1, 1)
+        mg_vbox.addLayout(mg_grid)
+
+        self.main_guest_validation_lbl = QLabel()
+        self.main_guest_validation_lbl.setWordWrap(True)
+        self.main_guest_validation_lbl.setStyleSheet("color: #991B1B; font-size: 11.5px; font-weight: 600;")
+        self.main_guest_validation_lbl.setVisible(False)
+        mg_vbox.addWidget(self.main_guest_validation_lbl)
+
+        def _clear_mg_id(_txt: str) -> None:
+            self._selected_main_guest_id = ""
+            self._update_party_link_badges()
+            self._refresh_live_summary()
+            self._run_live_validation()
+
+        self.main_guest_first_name_edit.textEdited.connect(_clear_mg_id)
+        self.main_guest_last_name_edit.textEdited.connect(_clear_mg_id)
+        self.main_guest_first_name_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+        self.main_guest_last_name_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+        self.main_guest_email_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+        self.main_guest_phone_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+
+        self.main_guest_row_widget.setVisible(init_diff_guest)
+        self.booker_differs_cb.toggled.connect(self._on_booker_differs_toggled)
+        bs_lay.addWidget(self.main_guest_row_widget)
+        body.addWidget(booker_strip)
+
+        # Griglia Azienda / Società e Agenzia / Tour Operator
+        parties_grid = QGridLayout()
+        parties_grid.setContentsMargins(0, 0, 0, 0)
+        parties_grid.setHorizontalSpacing(10)
+        parties_grid.setVerticalSpacing(10)
+
+        self.company_name_edit = QLineEdit(str(getattr(self.request, "company_name", None) or ""))
+        self.company_name_edit.setPlaceholderText(self.tr("Ragione sociale Azienda (es. Acme S.r.l.)"))
+        self.company_name_edit.returnPressed.connect(lambda: self.search_pms_customer_for_role("COMPANY"))
+
+        self.search_company_btn = _configure_non_default_button(QPushButton(self.tr("Cerca PMS")))
+        self.search_company_btn.setObjectName("secondaryAction")
+        self.search_company_btn.setToolTip(
+            self.tr("Cerca un'azienda su TeamSystem e precompila automaticamente i dati di fatturazione")
+        )
+        self.search_company_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("COMPANY"))
+
+        self.clear_company_btn = _configure_non_default_button(QPushButton("×"))
+        self.clear_company_btn.setObjectName("clearIconBtn")
+        self.clear_company_btn.setToolTip(self.tr("Scollega e svuota Azienda"))
+        self.clear_company_btn.setAccessibleName(self.tr("Scollega Azienda"))
+        self.clear_company_btn.clicked.connect(self._clear_company_selection)
+
+        self.company_id_badge_lbl = QLabel()
+        apply_status_pill_style(self.company_id_badge_lbl, "success", compact=True)
+
+        def _on_company_text_edited(_txt: str) -> None:
+            self._selected_company_id = ""
+            self._update_party_link_badges()
+            self._on_party_or_billing_changed()
+
+        self.company_name_edit.textEdited.connect(_on_company_text_edited)
+        self.company_name_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+
+        parties_grid.addWidget(
+            make_field_block(
+                self.tr("Azienda / Società"),
+                self.company_name_edit,
+                trailing_widgets=[self.search_company_btn, self.clear_company_btn, self.company_id_badge_lbl],
+            ),
+            0,
+            0,
+            1,
+            3,
+        )
+
+        self.agency_name_edit = QLineEdit(str(getattr(self.request, "agency_name", None) or ""))
+        self.agency_name_edit.setPlaceholderText(self.tr("Nome Agenzia o Tour Operator"))
+        self.agency_name_edit.returnPressed.connect(lambda: self.search_pms_customer_for_role("AGENCY"))
+
+        self.agency_iata_edit = QLineEdit(str(getattr(self.request, "agency_iata_code", None) or ""))
+        self.agency_iata_edit.setPlaceholderText("IATA")
+        self.agency_iata_edit.setMaximumWidth(110)
+
+        self.search_agency_btn = _configure_non_default_button(QPushButton(self.tr("Cerca PMS")))
+        self.search_agency_btn.setObjectName("secondaryAction")
+        self.search_agency_btn.setToolTip(self.tr("Cerca un'agenzia/TO già presente su TeamSystem"))
+        self.search_agency_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("AGENCY"))
+
+        self.clear_agency_btn = _configure_non_default_button(QPushButton("×"))
+        self.clear_agency_btn.setObjectName("clearIconBtn")
+        self.clear_agency_btn.setToolTip(self.tr("Scollega e svuota Agenzia / TO"))
+        self.clear_agency_btn.setAccessibleName(self.tr("Scollega Agenzia"))
+        self.clear_agency_btn.clicked.connect(self._clear_agency_selection)
+
+        self.agency_id_badge_lbl = QLabel()
+        apply_status_pill_style(self.agency_id_badge_lbl, "success", compact=True)
+
+        def _on_agency_text_edited(_txt: str) -> None:
+            self._selected_agency_id = ""
+            self._update_party_link_badges()
+            self._on_party_or_billing_changed()
+
+        self.agency_name_edit.textEdited.connect(_on_agency_text_edited)
+        self.agency_name_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+        self.agency_iata_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+
+        parties_grid.addWidget(
+            make_field_block(
+                self.tr("Agenzia / Tour Operator"),
+                self.agency_name_edit,
+                trailing_widgets=[self.search_agency_btn, self.clear_agency_btn, self.agency_id_badge_lbl],
+            ),
+            1,
+            0,
+            1,
+            2,
+        )
+        parties_grid.addWidget(
+            make_field_block(self.tr("Codice IATA"), self.agency_iata_edit),
+            1,
+            2,
+        )
+        parties_grid.setColumnStretch(0, 3)
+        parties_grid.setColumnStretch(1, 2)
+        parties_grid.setColumnStretch(2, 1)
+        body.addLayout(parties_grid)
+
+        self.party_search_status_lbl = QLabel()
+        self.party_search_status_lbl.setWordWrap(True)
+        self.party_search_status_lbl.setVisible(False)
+        body.addWidget(self.party_search_status_lbl)
+
+        self._update_party_link_badges()
+        parent_layout.addWidget(card)
+
+    def _on_booker_differs_toggled(self, checked: bool) -> None:
+        """Rivela o nasconde i campi dell'ospite principale separato e aggiorna validazione e riepilogo (`_on_booker_differs_toggled`).
+
+        Args:
+            checked (bool): `True` quando l'ospite effettivo differisce dal prenotante.
+        """
+        self.main_guest_row_widget.setVisible(bool(checked))
+        if checked and not self.main_guest_first_name_edit.text().strip():
+            self.main_guest_first_name_edit.setFocus()
+        self._on_party_or_billing_changed()
+
+    def _update_party_link_badges(self) -> None:
+        """Aggiorna i badge grafici di collegamento diretto ID PMS per Azienda, Agenzia e Ospite (`_update_party_link_badges`)."""
+        if hasattr(self, "company_id_badge_lbl"):
+            linked = bool(self._selected_company_id)
+            self.company_id_badge_lbl.setVisible(linked)
+            self.company_id_badge_lbl.setText(self.tr("PMS OK"))
+            self.company_id_badge_lbl.setToolTip(f"ID Azienda TeamSystem: {self._selected_company_id}")
+        if hasattr(self, "agency_id_badge_lbl"):
+            linked_a = bool(self._selected_agency_id)
+            self.agency_id_badge_lbl.setVisible(linked_a)
+            self.agency_id_badge_lbl.setText(self.tr("PMS OK"))
+            self.agency_id_badge_lbl.setToolTip(f"ID Agenzia TeamSystem: {self._selected_agency_id}")
+        if hasattr(self, "main_guest_id_badge_lbl"):
+            linked_g = bool(self._selected_main_guest_id)
+            self.main_guest_id_badge_lbl.setVisible(linked_g)
+            self.main_guest_id_badge_lbl.setText(self.tr("PMS OK"))
+            self.main_guest_id_badge_lbl.setToolTip(f"ID Ospite TeamSystem: {self._selected_main_guest_id}")
+
+    # ------------------------------------------------------------------
+    # Left Column — Card 2: Dati di Fatturazione (direttamente in preview!)
+    # ------------------------------------------------------------------
+
+    def _build_billing_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Dati di Fatturazione sempre visibile direttamente nella schermata principale (`_build_billing_card`).
+
+        I campi fiscali principali (Intestatario, Ragione Sociale, P.IVA, CF, SDI, PEC, Indirizzo,
+        Acconti) sono immediatamente accessibili senza menu nascosti; le opzioni rare PA e regime
+        speciale (Split Payment, Ditta individuale, CIG/CUP/Ordine/ID Doc) usano divulgazione
+        progressiva inline.
+
+        Args:
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
+        """
+        init_billing = getattr(self.request, "billing_info", None)
+        has_init_billing = bool(
+            init_billing is not None
+            and (getattr(init_billing, "name", "") or getattr(init_billing, "has_any_fiscal_data", False))
+        )
+
+        self.billing_status_pill = QLabel()
+        self.clear_billing_btn = _configure_non_default_button(QPushButton(self.tr("Pulisci")))
+        self.clear_billing_btn.setObjectName("ghostAction")
+        self.clear_billing_btn.setToolTip(self.tr("Svuota tutti i campi di fatturazione e disattiva l'invio fiscale"))
+        self.clear_billing_btn.clicked.connect(self._clear_billing_fields)
+
+        card, body = make_section_card(
+            self.tr("Dati di Fatturazione"),
+            accent_color="#1D4ED8",
+            subtitle=self.tr(
+                "Compila direttamente i dati fiscali da registrare sull'anagrafica TeamSystem "
+                "(l'invio si attiva automaticamente digitando un campo)."
+            ),
+            badge_widget=self.billing_status_pill,
+            header_actions=[self.clear_billing_btn],
+        )
+        self.billing_card = card
+
+        # Controllo esplicito di attivazione invio fatturazione
+        act_row = QHBoxLayout()
+        act_row.setContentsMargins(0, 0, 0, 0)
+        act_row.setSpacing(10)
+
+        self.enable_billing_cb = QCheckBox(
+            self.tr("Invia / Aggiorna Dati di Fatturazione sul PMS")
+        )
+        self.enable_billing_cb.setChecked(has_init_billing)
+        self.enable_billing_cb.setStyleSheet("font-weight: 700; color: #1E40AF;")
+        self.enable_billing_cb.toggled.connect(self._on_billing_toggled)
+        act_row.addWidget(self.enable_billing_cb)
+        act_row.addStretch()
+        body.addLayout(act_row)
+
+        # Contenitore campi sempre visibile direttamente nella preview
+        self.billing_fields_container = QWidget()
+        self.billing_fields_container.setObjectName("pmsTransparentBox")
+        bf_vbox = QVBoxLayout(self.billing_fields_container)
+        bf_vbox.setContentsMargins(0, 0, 0, 0)
+        bf_vbox.setSpacing(8)
+
+        # Riga 0: Intestatario + Tipo documento acconti
+        row0 = QGridLayout()
+        row0.setContentsMargins(0, 0, 0, 0)
+        row0.setHorizontalSpacing(10)
+
+        self.billing_target_combo = QComboBox()
+        install_wheel_guard(self.billing_target_combo, self._wheel_guard)
+        self.billing_target_combo.addItem(self.tr("Azienda / Società"), "COMPANY")
+        self.billing_target_combo.addItem(self.tr("Agenzia / Tour Operator"), "AGENCY")
+        self.billing_target_combo.addItem(self.tr("Persona Fisica (Prenotante)"), "PERSON")
+        if init_billing is not None:
+            idx_bt = self.billing_target_combo.findData(str(init_billing.target or "COMPANY").upper())
+            if idx_bt >= 0:
+                self.billing_target_combo.setCurrentIndex(idx_bt)
+        self.billing_target_combo.currentIndexChanged.connect(self._on_billing_target_changed)
+
+        self.fiscal_advances_combo = QComboBox()
+        install_wheel_guard(self.fiscal_advances_combo, self._wheel_guard)
+        self.fiscal_advances_combo.addItem(self.tr("Predefinito PMS"), "")
+        self.fiscal_advances_combo.addItem(self.tr("Fattura (INVOICE)"), "INVOICE")
+        self.fiscal_advances_combo.addItem(self.tr("Ricevuta / Scontrino (RECEIPT)"), "RECEIPT")
+        self.fiscal_advances_combo.addItem(self.tr("Non Fiscale (NON_FISCAL)"), "NON_FISCAL")
+        init_fta = str(getattr(self.request, "fiscal_type_for_advances", None) or "").strip().upper()
+        if init_fta:
+            idx_fta = self.fiscal_advances_combo.findData(init_fta)
+            if idx_fta >= 0:
+                self.fiscal_advances_combo.setCurrentIndex(idx_fta)
+        self.fiscal_advances_combo.currentIndexChanged.connect(lambda _i: self._on_party_or_billing_changed())
+
+        row0.addWidget(make_field_block(self.tr("Intestatario Fattura"), self.billing_target_combo), 0, 0)
+        row0.addWidget(make_field_block(self.tr("Documento Fiscale Acconti"), self.fiscal_advances_combo), 0, 1)
+        row0.setColumnStretch(0, 1)
+        row0.setColumnStretch(1, 1)
+        bf_vbox.addLayout(row0)
+
+        # Griglia 12 colonne perfettamente allineata per tutti i dati fiscali
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+
+        self.billing_name_edit = QLineEdit(str(getattr(init_billing, "name", "") or ""))
+        self.billing_name_edit.setPlaceholderText(self.tr("Ragione sociale o nominativo"))
+
+        self.billing_vat_edit = QLineEdit(str(getattr(init_billing, "vat_number", "") or ""))
+        self.billing_vat_edit.setPlaceholderText(self.tr("Es. IT01234567890"))
+
+        self.billing_cf_edit = QLineEdit(str(getattr(init_billing, "fiscal_code", "") or ""))
+        self.billing_cf_edit.setPlaceholderText(self.tr("11 o 16 caratteri"))
+
+        grid.addWidget(make_field_block(self.tr("Ragione Sociale / Intestatario"), self.billing_name_edit), 0, 0, 1, 6)
+        grid.addWidget(make_field_block(self.tr("Partita IVA"), self.billing_vat_edit), 0, 6, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Codice Fiscale"), self.billing_cf_edit), 0, 9, 1, 3)
+
+        self.billing_sdi_edit = QLineEdit(str(getattr(init_billing, "sdi_code", "") or ""))
+        self.billing_sdi_edit.setPlaceholderText(self.tr("6-7 car."))
+        self.billing_sdi_edit.setMaxLength(7)
+
+        self.billing_pec_edit = QLineEdit(str(getattr(init_billing, "pec_email", "") or ""))
+        self.billing_pec_edit.setPlaceholderText(self.tr("azienda@pec.it"))
+
+        self.billing_email_edit = QLineEdit(str(getattr(init_billing, "email", "") or ""))
+        self.billing_email_edit.setPlaceholderText(self.tr("fatture@azienda.it"))
+
+        self.billing_phone_edit = QLineEdit(str(getattr(init_billing, "phone", "") or ""))
+        self.billing_phone_edit.setPlaceholderText(self.tr("+39 ..."))
+
+        grid.addWidget(make_field_block(self.tr("Codice SDI"), self.billing_sdi_edit), 1, 0, 1, 3)
+        grid.addWidget(make_field_block(self.tr("PEC Fatturazione"), self.billing_pec_edit), 1, 3, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Email Fatturazione"), self.billing_email_edit), 1, 6, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Telefono"), self.billing_phone_edit), 1, 9, 1, 3)
+
+        self.billing_address_edit = QLineEdit(str(getattr(init_billing, "address", "") or ""))
+        self.billing_address_edit.setPlaceholderText(self.tr("Via / Piazza e numero civico"))
+
+        self.billing_postal_edit = QLineEdit(str(getattr(init_billing, "postal_code", "") or ""))
+        self.billing_postal_edit.setPlaceholderText("20121")
+
+        self.billing_city_edit = QLineEdit(str(getattr(init_billing, "city", "") or ""))
+        self.billing_city_edit.setPlaceholderText(self.tr("Comune / Città"))
+
+        self.billing_province_edit = QLineEdit(str(getattr(init_billing, "province", "") or ""))
+        self.billing_province_edit.setPlaceholderText("MI")
+        self.billing_province_edit.setMaxLength(2)
+
+        self.billing_country_edit = QLineEdit(str(getattr(init_billing, "country_iso", "") or "IT"))
+        self.billing_country_edit.setPlaceholderText("IT")
+        self.billing_country_edit.setMaxLength(2)
+
+        grid.addWidget(make_field_block(self.tr("Indirizzo"), self.billing_address_edit), 2, 0, 1, 5)
+        grid.addWidget(make_field_block(self.tr("CAP"), self.billing_postal_edit), 2, 5, 1, 2)
+        grid.addWidget(make_field_block(self.tr("Comune / Città"), self.billing_city_edit), 2, 7, 1, 3)
+        grid.addWidget(make_field_block(self.tr("Prov."), self.billing_province_edit), 2, 10, 1, 1)
+        grid.addWidget(make_field_block(self.tr("Stato"), self.billing_country_edit), 2, 11, 1, 1)
+
+        for col_i in range(12):
+            grid.setColumnStretch(col_i, 1)
+        bf_vbox.addLayout(grid)
+
+        self.billing_validation_lbl = QLabel()
+        self.billing_validation_lbl.setWordWrap(True)
+        self.billing_validation_lbl.setStyleSheet("color: #991B1B; font-size: 12px; font-weight: 600;")
+        self.billing_validation_lbl.setVisible(False)
+        bf_vbox.addWidget(self.billing_validation_lbl)
+
+        # Auto-attivazione su digitazione manuale + aggiornamento live preview/validazione
+        for ed in (
+            self.billing_name_edit,
+            self.billing_vat_edit,
+            self.billing_cf_edit,
+            self.billing_sdi_edit,
+            self.billing_pec_edit,
+            self.billing_email_edit,
+            self.billing_phone_edit,
+            self.billing_address_edit,
+            self.billing_postal_edit,
+            self.billing_city_edit,
+            self.billing_province_edit,
+        ):
+            ed.textEdited.connect(self._on_billing_user_typed)
+            ed.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+        self.billing_country_edit.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+
+        # Divulgazione progressiva: Regime speciale & Pubblica Amministrazione (Split Payment, Ditta ind., CIG/CUP)
+        has_init_pa = bool(
+            any(
+                str(getattr(self.request, k, None) or "").strip()
+                for k in ("pa_cig", "pa_cup", "pa_order", "pa_id_documento")
+            )
+        )
+        has_init_extras = bool(
+            has_init_pa
+            or bool(getattr(init_billing, "split_payment", False))
+            or bool(getattr(init_billing, "physical_person", False))
+        )
+
+        self.fiscal_extras_toggle_btn = _configure_non_default_button(QPushButton())
+        self.fiscal_extras_toggle_btn.setObjectName("disclosureToggle")
+        self.fiscal_extras_toggle_btn.setCheckable(True)
+        self.fiscal_extras_toggle_btn.setChecked(has_init_extras)
+        self.fiscal_extras_toggle_btn.toggled.connect(self._on_toggle_fiscal_extras)
+        bf_vbox.addWidget(self.fiscal_extras_toggle_btn)
+
+        self.fiscal_extras_container = QFrame()
+        self.fiscal_extras_container.setObjectName("pmsSubCard")
+        fe_vbox = QVBoxLayout(self.fiscal_extras_container)
+        fe_vbox.setContentsMargins(12, 10, 12, 10)
+        fe_vbox.setSpacing(8)
+
+        flags_row = QHBoxLayout()
+        flags_row.setSpacing(16)
+        self.billing_split_payment_cb = QCheckBox(self.tr("Split Payment (PA)"))
+        self.billing_split_payment_cb.setChecked(bool(getattr(init_billing, "split_payment", False)))
+        self.billing_split_payment_cb.toggled.connect(self._on_billing_flag_toggled)
+
+        self.billing_physical_person_cb = QCheckBox(self.tr("Ditta individuale / Persona fisica con P.IVA"))
+        self.billing_physical_person_cb.setChecked(bool(getattr(init_billing, "physical_person", False)))
+        self.billing_physical_person_cb.toggled.connect(self._on_billing_flag_toggled)
+
+        flags_row.addWidget(self.billing_split_payment_cb)
+        flags_row.addWidget(self.billing_physical_person_cb)
+        flags_row.addStretch()
+        fe_vbox.addLayout(flags_row)
+
+        self.pa_fields_cb = QCheckBox(
+            self.tr("Includi Codici Pubblica Amministrazione (CIG, CUP, N. Ordine, ID Documento)")
+        )
+        self.pa_fields_cb.setChecked(has_init_pa)
+        self.pa_fields_cb.setStyleSheet("font-weight: 600; color: #334155;")
+        self.pa_fields_cb.toggled.connect(self._on_pa_fields_toggled)
+        fe_vbox.addWidget(self.pa_fields_cb)
+
+        self.pa_fields_container = QWidget()
+        self.pa_fields_container.setObjectName("pmsTransparentBox")
+        pa_grid = QGridLayout(self.pa_fields_container)
+        pa_grid.setContentsMargins(0, 2, 0, 0)
+        pa_grid.setHorizontalSpacing(10)
+
+        self.pa_cig_edit = QLineEdit(str(getattr(self.request, "pa_cig", None) or ""))
+        self.pa_cig_edit.setPlaceholderText("CIG")
+        self.pa_cup_edit = QLineEdit(str(getattr(self.request, "pa_cup", None) or ""))
+        self.pa_cup_edit.setPlaceholderText("CUP")
+        self.pa_order_edit = QLineEdit(str(getattr(self.request, "pa_order", None) or ""))
+        self.pa_order_edit.setPlaceholderText(self.tr("N. Ordine"))
+        self.pa_id_doc_edit = QLineEdit(str(getattr(self.request, "pa_id_documento", None) or ""))
+        self.pa_id_doc_edit.setPlaceholderText(self.tr("ID Documento"))
+
+        for col_idx, (lbl_txt, ed) in enumerate(
+            (
+                ("CIG", self.pa_cig_edit),
+                ("CUP", self.pa_cup_edit),
+                (self.tr("N. Ordine PA"), self.pa_order_edit),
+                (self.tr("ID Documento PA"), self.pa_id_doc_edit),
+            )
+        ):
+            ed.textChanged.connect(lambda _t: self._on_party_or_billing_changed())
+            pa_grid.addWidget(make_field_block(lbl_txt, ed), 0, col_idx)
+            pa_grid.setColumnStretch(col_idx, 1)
+
+        self.pa_fields_container.setVisible(has_init_pa)
+        fe_vbox.addWidget(self.pa_fields_container)
+
+        self.fiscal_extras_container.setVisible(has_init_extras)
+        bf_vbox.addWidget(self.fiscal_extras_container)
+
+        body.addWidget(self.billing_fields_container)
+        self._update_billing_status_ui()
+        self._update_fiscal_extras_toggle_text()
+        parent_layout.addWidget(card)
+
+    def _on_billing_user_typed(self, text: str) -> None:
+        """Attiva automaticamente la fatturazione non appena l'operatore digita in un campo fiscale (`_on_billing_user_typed`).
+
+        Args:
+            text (str): Testo digitato dall'operatore.
+        """
+        if text.strip() and hasattr(self, "enable_billing_cb") and not self.enable_billing_cb.isChecked():
+            self.enable_billing_cb.setChecked(True)
+
+    def _on_billing_flag_toggled(self, checked: bool) -> None:
+        """Gestisce le spunte Split Payment / Ditta individuale attivando la fatturazione se selezionate (`_on_billing_flag_toggled`).
+
+        Args:
+            checked (bool): Stato della spunta.
+        """
+        if checked and hasattr(self, "enable_billing_cb") and not self.enable_billing_cb.isChecked():
+            self.enable_billing_cb.setChecked(True)
+        self._update_fiscal_extras_toggle_text()
+        self._on_party_or_billing_changed()
+
+    def _on_pa_fields_toggled(self, checked: bool) -> None:
+        """Mostra o nasconde la griglia codici PA (CIG, CUP, Ordine, ID Documento) (`_on_pa_fields_toggled`).
+
+        Args:
+            checked (bool): `True` per mostrare i campi PA.
+        """
+        if hasattr(self, "pa_fields_container"):
+            self.pa_fields_container.setVisible(bool(checked))
+        if checked and hasattr(self, "fiscal_extras_toggle_btn") and not self.fiscal_extras_toggle_btn.isChecked():
+            self.fiscal_extras_toggle_btn.setChecked(True)
+        self._update_fiscal_extras_toggle_text()
+        self._on_party_or_billing_changed()
+
+    def _on_toggle_fiscal_extras(self, checked: bool) -> None:
+        """Mostra o nasconde la sezione progressiva delle opzioni fiscali PA e regime speciale (`_on_toggle_fiscal_extras`).
+
+        Args:
+            checked (bool): `True` per espandere il riquadro.
+        """
+        if hasattr(self, "fiscal_extras_container"):
+            self.fiscal_extras_container.setVisible(bool(checked))
+        self._update_fiscal_extras_toggle_text()
+
+    def _update_fiscal_extras_toggle_text(self) -> None:
+        """Aggiorna il titolo del pulsante di divulgazione progressiva per opzioni PA e regime speciale (`_update_fiscal_extras_toggle_text`)."""
+        btn = getattr(self, "fiscal_extras_toggle_btn", None)
+        if btn is None:
+            return
+        arrow = "▾" if btn.isChecked() else "▸"
+        active_tags: list[str] = []
+        if hasattr(self, "billing_split_payment_cb") and self.billing_split_payment_cb.isChecked():
+            active_tags.append("Split Payment")
+        if hasattr(self, "billing_physical_person_cb") and self.billing_physical_person_cb.isChecked():
+            active_tags.append(self.tr("Ditta ind."))
+        if hasattr(self, "pa_fields_cb") and self.pa_fields_cb.isChecked():
+            active_tags.append("Codici PA")
+        suffix = f" ({', '.join(active_tags)})" if active_tags else f" ({self.tr('opzionali')})"
+        btn.setText(
+            f"{arrow} {self.tr('Opzioni fiscali PA e regime speciale — Split Payment, Ditta individuale, CIG / CUP')}{suffix}"
+        )
+
+    def _on_billing_target_changed(self, _index: int) -> None:
+        """Precompila l'intestatario fattura quando l'operatore cambia il soggetto di fatturazione (`_on_billing_target_changed`).
+
+        Args:
+            _index (int): Indice selezionato nella `QComboBox`.
+        """
+        if hasattr(self, "enable_billing_cb") and self.enable_billing_cb.isChecked():
+            if not self.billing_name_edit.text().strip():
+                self._prefill_billing_name_from_target()
+        self._on_party_or_billing_changed()
+
+    def _prefill_billing_name_from_target(self) -> None:
+        """Compila la ragione sociale di fatturazione dal soggetto selezionato se il campo è vuoto (`_prefill_billing_name_from_target`)."""
+        tgt = str(self.billing_target_combo.currentData() or "COMPANY")
+        if tgt == "COMPANY" and self.company_name_edit.text().strip():
+            self.billing_name_edit.setText(self.company_name_edit.text().strip())
+        elif tgt == "AGENCY" and self.agency_name_edit.text().strip():
+            self.billing_name_edit.setText(self.agency_name_edit.text().strip())
+        elif tgt == "PERSON":
+            self.billing_name_edit.setText(self.request.pms_customer_full_name)
+
+    def _on_billing_toggled(self, checked: bool) -> None:
+        """Aggiorna pillola di stato e precompilazione ragione sociale al cambio della spunta fatturazione (`_on_billing_toggled`).
+
+        Args:
+            checked (bool): `True` se l'invio dati di fatturazione è attivo.
+        """
+        if checked and not self.billing_name_edit.text().strip():
+            self._prefill_billing_name_from_target()
+        self._update_billing_status_ui()
+        self._on_party_or_billing_changed()
+
+    def _update_billing_status_ui(self) -> None:
+        """Sincronizza la pillola di stato della card Dati di Fatturazione (`_update_billing_status_ui`)."""
+        pill = getattr(self, "billing_status_pill", None)
+        if pill is None or not hasattr(self, "enable_billing_cb"):
+            return
+        if self.enable_billing_cb.isChecked():
+            pill.setText(self.tr("Fatturazione attiva"))
+            apply_status_pill_style(pill, "info", compact=True)
+        else:
+            pill.setText(self.tr("Opzionale"))
+            apply_status_pill_style(pill, "neutral", compact=True)
+
+    def _clear_billing_fields(self) -> None:
+        """Svuota tutti i campi di fatturazione e disattiva l'invio fiscale (`_clear_billing_fields`)."""
+        for ed in (
+            self.billing_name_edit,
+            self.billing_vat_edit,
+            self.billing_cf_edit,
+            self.billing_sdi_edit,
+            self.billing_pec_edit,
+            self.billing_email_edit,
+            self.billing_phone_edit,
+            self.billing_address_edit,
+            self.billing_postal_edit,
+            self.billing_city_edit,
+            self.billing_province_edit,
+            self.pa_cig_edit,
+            self.pa_cup_edit,
+            self.pa_order_edit,
+            self.pa_id_doc_edit,
+        ):
+            ed.clear()
+        self.billing_country_edit.setText("IT")
+        self.billing_split_payment_cb.setChecked(False)
+        self.billing_physical_person_cb.setChecked(False)
+        self.pa_fields_cb.setChecked(False)
+        self.fiscal_advances_combo.setCurrentIndex(0)
+        self.enable_billing_cb.setChecked(False)
+        self._update_billing_status_ui()
+        self._update_fiscal_extras_toggle_text()
+        self._on_party_or_billing_changed()
+
+    # ------------------------------------------------------------------
+    # Left Column — Card 3: Alloggi / Camere & Note Alloggi
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_pms_code_combo(initial_code: str = "") -> QComboBox:
+        """Crea il selettore di mappatura tipologia camera PMS per una singola riga camera (`_build_pms_code_combo`).
+
+        Args:
+            initial_code (str): Codice tipologia PMS preimpostato dal catalogo (o vuoto per automatico).
+
+        Returns:
+            QComboBox: Combobox editabile con l'elenco delle tipologie PMS note.
+        """
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.setMinimumWidth(170)
+        combo.addItem("Auto", "")
+        profile = get_property_profile()
+        known_codes: set[str] = set()
+        for code, label in getattr(profile, "pms_room_code_labels", ()) or ():
+            c_up = str(code).strip().upper()
+            if c_up and c_up not in known_codes:
+                known_codes.add(c_up)
+                combo.addItem(f"{c_up} — {label}", c_up)
+        clean_init = str(initial_code or "").strip().upper()
+        if clean_init:
+            idx = combo.findData(clean_init)
+            if idx < 0:
+                combo.addItem(clean_init, clean_init)
+                idx = combo.findData(clean_init)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        else:
+            combo.setCurrentIndex(0)
+        return combo
+
+    @staticmethod
+    def _extract_pms_code_from_combo(combo: QComboBox) -> str:
+        """Estrae il codice PMS normalizzato dal combobox di mappatura camera (`_extract_pms_code_from_combo`).
+
+        Args:
+            combo (QComboBox): Selettore tipologia PMS della riga camera.
+
+        Returns:
+            str: Codice tipologia PMS maiuscolo oppure stringa vuota per modalità automatica.
+        """
+        cur_txt = (combo.currentText() or "").strip()
+        idx_match = combo.findText(cur_txt)
+        if idx_match >= 0:
+            return str(combo.itemData(idx_match) or "").strip().upper()
+        if not cur_txt or cur_txt.lower().startswith("auto"):
+            return ""
+        return cur_txt.split("—", 1)[0].split(" ", 1)[0].strip().upper()
+
+    def _build_rooms_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Alloggi/Camere con mappatura Tipologia PMS, tariffe giornaliere e note camera (`_build_rooms_card`).
+
+        Args:
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
+        """
+        self._room_note_edits = []
+        self._room_pms_code_combos = []
+
+        has_rooms = bool(self.request.rooms)
+        has_initial_rn = any(
+            bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
+            for r in self.request.rooms
+        )
+        expand_notes_initially = bool(has_initial_rn)
+
+        self.room_notes_toggle_btn = _configure_non_default_button(QPushButton())
+        self.room_notes_toggle_btn.setObjectName("disclosureToggle")
+        self.room_notes_toggle_btn.setCheckable(True)
+        self.room_notes_toggle_btn.setChecked(expand_notes_initially)
+        self.room_notes_toggle_btn.toggled.connect(self._on_toggle_room_notes)
+
+        self.room_notes_container = QWidget()
+        self.room_notes_container.setObjectName("pmsTransparentBox")
+
+        if not has_rooms:
+            self.room_notes_toggle_btn.setVisible(False)
+            self.room_notes_container.setVisible(False)
+            return
+
+        total_units = sum(max(1, r.quantity) for r in self.request.rooms)
+        rooms_badge = QLabel(
+            self.tr("{n} camera").format(n=total_units)
+            if total_units == 1
+            else self.tr("{n} camere").format(n=total_units)
+        )
+        apply_status_pill_style(rooms_badge, "info", compact=True)
+
+        card, body = make_section_card(
+            self.tr("Alloggi e Mappatura Tipologia PMS"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Verifica la tipologia camera TeamSystem e compila eventuali note operative per reparto."),
+            badge_widget=rooms_badge,
+        )
+
+        # Sub-card pulita per ogni riga camera con Tipologia PMS inline
         for idx, r in enumerate(self.request.rooms, start=1):
+            rcard = QFrame()
+            rcard.setObjectName("pmsSubCard")
+            rv = QVBoxLayout(rcard)
+            rv.setContentsMargins(12, 10, 12, 10)
+            rv.setSpacing(6)
+
+            top_row = QHBoxLayout()
+            top_row.setSpacing(10)
+
             qty_txt = f"{r.quantity}x " if r.quantity > 1 else ""
             pax_parts = [f"{r.adults} Ad."]
             if r.children > 0:
                 pax_parts.append(f"{r.children} Bamb.")
             if r.infants > 0:
                 pax_parts.append(f"{r.infants} Inf.")
-            pms_code_val = str(getattr(r, "pms_room_code", "") or "").strip().upper()
-            pms_map_badge = (
-                f" <span style='background-color: #ede9fe; color: #5b21b6; padding: 1px 5px; "
-                f"border-radius: 3px; font-weight: bold;'>→ PMS: {html.escape(pms_code_val)}</span>"
-                if pms_code_val
-                else ""
+
+            title_col = QVBoxLayout()
+            title_col.setContentsMargins(0, 0, 0, 0)
+            title_col.setSpacing(2)
+
+            r_title = QLabel(
+                f"<b>{self.tr('Camera')} {idx}:</b> {qty_txt}{html.escape(r.room_name)}"
             )
-            daily_sub_html = ""
+            r_title.setTextFormat(Qt.TextFormat.RichText)
+            r_title.setStyleSheet("color: #0F172A; font-size: 13px;")
+
+            r_sub = QLabel(
+                f"{r.rate_plan_name}  ·  {r.board_basis_name}  ·  {', '.join(pax_parts)}  ·  "
+                f"{r.check_in.strftime('%d/%m/%Y')} → {r.check_out.strftime('%d/%m/%Y')}"
+            )
+            r_sub.setWordWrap(True)
+            r_sub.setStyleSheet("color: #475569; font-size: 12px;")
+
+            title_col.addWidget(r_title)
+            title_col.addWidget(r_sub)
+            top_row.addLayout(title_col, 1)
+
+            price_lbl = QLabel(f"€ {r.agreed_total_price:.2f}")
+            price_lbl.setStyleSheet("color: #0F2942; font-size: 14px; font-weight: 700;")
+            top_row.addWidget(price_lbl, 0, Qt.AlignmentFlag.AlignTop)
+            rv.addLayout(top_row)
+
+            # Riga mappatura PMS inline
+            map_row = QHBoxLayout()
+            map_row.setSpacing(8)
+            pms_lbl = QLabel(self.tr("Tipologia PMS:"))
+            pms_lbl.setStyleSheet("color: #334155; font-size: 12px; font-weight: 600;")
+            pms_combo = self._build_pms_code_combo(str(getattr(r, "pms_room_code", "") or ""))
+            install_wheel_guard(pms_combo, self._wheel_guard)
+            pms_combo.setAccessibleName(self.tr("Tipologia PMS Camera {idx}").format(idx=idx))
+            pms_combo.setToolTip(
+                self.tr(
+                    "Tipologia camera su TeamSystem PMS per '{room}'. Lascia 'Auto' per riconoscimento automatico."
+                ).format(room=r.room_name)
+            )
+            pms_lbl.setBuddy(pms_combo)
+            pms_combo.currentTextChanged.connect(lambda _t: self._refresh_live_summary())
+            self._room_pms_code_combos.append(pms_combo)
+
+            map_row.addWidget(pms_lbl)
+            map_row.addWidget(pms_combo, 1)
+            rv.addLayout(map_row)
+
+            # Dettaglio tariffe per notte (solo se variabili)
             if getattr(r, "has_variable_daily_prices", False):
                 eff_daily = compute_manual_daily_prices_payload(
                     r.check_in,
@@ -377,118 +1424,128 @@ class PmsInsertDialog(QDialog):
                     if len(str(d.get("day") or "")) >= 10
                 ]
                 if chips:
-                    daily_sub_html = (
-                        f"<br><span style='color: #0369a1; font-size: 11px;'>"
-                        f"&nbsp;&nbsp;&nbsp;&nbsp;📅 {html.escape(self.tr('Tariffe per notte (PMS)'))}: "
-                        f"{html.escape(' · '.join(chips))}</span>"
+                    daily_lbl = QLabel(
+                        f"<b>{self.tr('Tariffe per notte (PMS)')}:</b> {'  ·  '.join(chips)}"
                     )
-            rooms_html_lines.append(
-                f"• <b>Camera {idx}:</b> {qty_txt}{html.escape(r.room_name)}{pms_map_badge} — "
-                f"<i>{html.escape(r.rate_plan_name)}</i> — "
-                f"{html.escape(r.board_basis_name)} ({', '.join(pax_parts)}, "
-                f"{r.check_in.strftime('%d/%m/%Y')} → {r.check_out.strftime('%d/%m/%Y')}) "
-                f"— <b>€ {r.agreed_total_price:.2f}</b>{daily_sub_html}"
-            )
+                    daily_lbl.setTextFormat(Qt.TextFormat.RichText)
+                    daily_lbl.setWordWrap(True)
+                    daily_lbl.setStyleSheet(
+                        "background-color: #EFF6FF; color: #1E40AF; border: 1px solid #BFDBFE; "
+                        "border-radius: 6px; padding: 5px 9px; font-size: 11.5px;"
+                    )
+                    rv.addWidget(daily_lbl)
 
-        meetings_html_lines = []
-        for idx, m in enumerate(getattr(self.request, "meetings", ()) or (), start=1):
-            date_span = (
-                m.start_date.strftime("%d/%m/%Y")
-                if m.end_date == m.start_date
-                else f"{m.start_date.strftime('%d/%m/%Y')} → {m.end_date.strftime('%d/%m/%Y')}"
-            )
-            pms_res_lbl = str(getattr(m, "pms_resource_code", "") or "").strip()
-            pms_res_badge = (
-                f" <span style='background-color: #dcfce7; color: #166534; padding: 1px 5px; "
-                f"border-radius: 3px; font-weight: bold;'>→ PMS: {html.escape(pms_res_lbl)}</span>"
-                if pms_res_lbl
-                else ""
-            )
-            details_parts = [f"{date_span} ({m.start_time} → {m.end_time})"]
-            if m.layout_name:
-                details_parts.append(html.escape(m.layout_name))
-            if int(getattr(m, "attendees", 0) or 0) > 0:
-                details_parts.append(f"{int(m.attendees)} pax")
-            meetings_html_lines.append(
-                f"• <b>Sala Meeting {idx}:</b> {html.escape(m.meeting_room_name)}{pms_res_badge} — "
-                f"{', '.join(details_parts)} — <b>€ {m.agreed_total_price:.2f}</b>"
-            )
+            body.addWidget(rcard)
 
-        resource_html_lines = rooms_html_lines + meetings_html_lines
+        # Divulgazione progressiva Note per Camera (Soggiorno / Pulizia / Pasti)
+        body.addWidget(self.room_notes_toggle_btn)
 
-        if getattr(self.request, "is_meeting_only", False):
-            total_days = max(1, (self.request.check_out - self.request.check_in).days + 1)
-            if self.request.check_in == self.request.check_out:
-                period_html = f"<b>Evento:</b> {self.request.check_in.strftime('%d/%m/%Y')} (1 giorno)"
-            else:
-                period_html = (
-                    f"<b>Evento:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
-                    f"{self.request.check_out.strftime('%d/%m/%Y')} ({total_days} giorni)"
+        rn_vbox = QVBoxLayout(self.room_notes_container)
+        rn_vbox.setContentsMargins(0, 2, 0, 0)
+        rn_vbox.setSpacing(8)
+
+        for idx, r in enumerate(self.request.rooms, start=1):
+            note_card = QFrame()
+            note_card.setObjectName("pmsSubCard")
+            nc_lay = QVBoxLayout(note_card)
+            nc_lay.setContentsMargins(12, 9, 12, 9)
+            nc_lay.setSpacing(6)
+
+            qty_txt = f"{r.quantity}x " if r.quantity > 1 else ""
+            nc_hdr = QLabel(f"<b>{self.tr('Camera')} {idx}</b> — {qty_txt}{html.escape(r.room_name)}")
+            nc_hdr.setTextFormat(Qt.TextFormat.RichText)
+            nc_hdr.setStyleSheet("color: #0F172A; font-size: 12px;")
+            nc_lay.addWidget(nc_hdr)
+
+            n_grid = QGridLayout()
+            n_grid.setContentsMargins(0, 0, 0, 0)
+            n_grid.setHorizontalSpacing(10)
+
+            s_edit = QLineEdit(r.stay_note)
+            s_edit.setPlaceholderText(self.tr("Es. matrimoniale, culla, piano alto"))
+            s_edit.setToolTip(
+                self.tr("Nota Soggiorno (CHECKIN) applicata alle {qty} camere di questa riga").format(
+                    qty=max(1, r.quantity)
                 )
-        else:
-            period_html = (
-                f"<b>Soggiorno:</b> {self.request.check_in.strftime('%d/%m/%Y')} → "
-                f"{self.request.check_out.strftime('%d/%m/%Y')} ({nights} notti)"
             )
+            c_edit = QLineEdit(r.cleaning_note)
+            c_edit.setPlaceholderText(self.tr("Es. 2 kit cortesia, cuscini extra"))
+            c_edit.setToolTip(
+                self.tr("Nota Pulizia (HOUSEKEEPING) applicata alle {qty} camere di questa riga").format(
+                    qty=max(1, r.quantity)
+                )
+            )
+            m_edit = QLineEdit(r.meal_note)
+            m_edit.setPlaceholderText(self.tr("Es. celiachia, colazione anticipata"))
+            m_edit.setToolTip(
+                self.tr("Nota Pasti (RESTAURANT) applicata alle {qty} camere di questa riga").format(
+                    qty=max(1, r.quantity)
+                )
+            )
+            for col_i, (lbl_txt, ed) in enumerate(
+                (
+                    (self.tr("Nota Soggiorno (CHECKIN)"), s_edit),
+                    (self.tr("Nota Pulizia (HOUSEKEEPING)"), c_edit),
+                    (self.tr("Nota Pasti (RESTAURANT)"), m_edit),
+                )
+            ):
+                ed.textChanged.connect(lambda _t: self._on_room_notes_edited())
+                n_grid.addWidget(make_field_block(lbl_txt, ed), 0, col_i)
+                n_grid.setColumnStretch(col_i, 1)
 
-        group_badge_line = ""
-        if getattr(self.request, "is_group", False):
-            grp_lbl = (getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "").strip()
-            total_units = sum(max(1, r.quantity) for r in self.request.rooms)
-            group_badge_line = (
-                f"<span style='background-color: #f3e8ff; color: #6b21a8; padding: 1px 6px; "
-                f"border-radius: 4px; font-weight: bold;'>👥 PRENOTAZIONE DI GRUPPO: {html.escape(grp_lbl)} "
-                f"({total_units} camere)</span><br>"
-            )
+            nc_lay.addLayout(n_grid)
+            rn_vbox.addWidget(note_card)
+            self._room_note_edits.append({"stay": s_edit, "cleaning": c_edit, "meal": m_edit})
 
-        payment_badge_line = ""
-        if self.request.payment_card_circuit or self.request.payment_verified_amount:
-            gw_name = (getattr(self.request, "payment_gateway_name", None) or "").strip()
-            gw_part = f" tramite {html.escape(gw_name)}" if gw_name else ""
-            amt_txt = f" (€ {self.request.payment_verified_amount:.2f})" if self.request.payment_verified_amount else ""
-            circuit_txt = (
-                f"<span style='background-color: #dbeafe; color: #1e40af; "
-                f"padding: 1px 6px; border-radius: 4px; font-weight: bold;'>💳 Circuito: "
-                f"{html.escape(self.request.payment_card_circuit)}</span>"
-                if self.request.payment_card_circuit
-                else ""
-            )
-            ver_dt_txt = (
-                f" — Verificato il {html.escape(self.request.payment_verified_at)}"
-                if self.request.payment_verified_at
-                else ""
-            )
-            payment_badge_line = (
-                f"<b>Pagamento Online Verificato{gw_part}:</b> "
-                f"{circuit_txt}{amt_txt}{ver_dt_txt}<br>"
-            )
+        self.room_notes_container.setVisible(expand_notes_initially)
+        self._update_room_notes_toggle_text()
+        body.addWidget(self.room_notes_container)
+        parent_layout.addWidget(card)
 
-        summary_html = (
-            f"<div style='font-weight: normal; font-size: 12px; line-height: 1.38;'>"
-            f"{group_badge_line}"
-            f"<b>Persona fisica (Prenotante):</b> {html.escape(self.request.pms_customer_full_name)} "
-            f"&nbsp;&nbsp;|&nbsp;&nbsp; <b>Rif.:</b> #{html.escape(self.request.document_hash)} "
-            f"&nbsp;&nbsp;|&nbsp;&nbsp; {period_html}<br>"
-            f"<b>Contatti:</b> {contacts_str}<br>"
-            f"{payment_badge_line}"
-            f"{'<br>'.join(resource_html_lines)}"
-            f"</div>"
+    def _on_toggle_room_notes(self, checked: bool) -> None:
+        """Mostra o nasconde le note operative per singola camera (`_on_toggle_room_notes`).
+
+        Args:
+            checked (bool): `True` per espandere il pannello note alloggi.
+        """
+        if hasattr(self, "room_notes_container"):
+            self.room_notes_container.setVisible(bool(checked))
+        self._update_room_notes_toggle_text()
+
+    def _on_room_notes_edited(self) -> None:
+        """Aggiorna etichetta toggle note camere e stima fasi al variare delle note alloggi (`_on_room_notes_edited`)."""
+        self._update_room_notes_toggle_text()
+        self._update_estimated_steps()
+
+    def _has_active_room_notes(self) -> bool:
+        """Indica se almeno una camera ha note operative compilate (`_has_active_room_notes`).
+
+        Returns:
+            bool: `True` se presente almeno una nota Soggiorno, Pulizia o Pasti.
+        """
+        if getattr(self, "_room_note_edits", None):
+            return any(
+                bool(ed["stay"].text().strip() or ed["cleaning"].text().strip() or ed["meal"].text().strip())
+                for ed in self._room_note_edits
+            )
+        return any(
+            bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
+            for r in self.request.rooms
         )
-        self.summary_lbl = QLabel(summary_html)
-        self.summary_lbl.setWordWrap(True)
-        self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
-        self.summary_lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
-        self.summary_scroll = QScrollArea()
-        self.summary_scroll.setWidgetResizable(True)
-        self.summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.summary_scroll.setStyleSheet("QScrollArea { background: transparent; }")
-        self.summary_scroll.setWidget(self.summary_lbl)
-        summary_max_h = min(155, max(82, 54 + len(resource_html_lines) * 22))
-        self.summary_scroll.setMaximumHeight(summary_max_h)
-        self.summary_scroll.setMinimumHeight(min(summary_max_h, 76))
-        sum_layout.addWidget(self.summary_scroll)
-        root.addWidget(summary_group)
+    def _update_room_notes_toggle_text(self) -> None:
+        """Aggiorna il testo del pulsante collassabile per le note camera (`_update_room_notes_toggle_text`)."""
+        if not hasattr(self, "room_notes_toggle_btn"):
+            return
+        arrow = "▾" if self.room_notes_toggle_btn.isChecked() else "▸"
+        status = f" ({self.tr('compilate')})" if self._has_active_room_notes() else f" ({self.tr('opzionali')})"
+        self.room_notes_toggle_btn.setText(
+            f"{arrow} {self.tr('Note Operative per Camera — Soggiorno, Pulizia, Pasti')}{status}"
+        )
+
+    # ------------------------------------------------------------------
+    # Left Column — Card 4: Sale Meeting PMS (solo se presenti)
+    # ------------------------------------------------------------------
 
     @staticmethod
     def _parse_hhmm_to_qtime(raw_hhmm: str, fallback: str = "09:00") -> QTime:
@@ -509,65 +1566,49 @@ class PmsInsertDialog(QDialog):
                     return QTime(hh, mm)
         return QTime(9, 0)
 
-    def _build_meetings_group(self, root: QVBoxLayout) -> None:
-        """Costruisce la sezione dedicata alle Sale Meeting PMS (Risorse Orarie TeamSystem) (`_build_meetings_group`).
+    def _build_meetings_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Sale Meeting PMS (Risorse Orarie) con verifica disponibilità e opzioni collegamento (`_build_meetings_card`).
 
         Args:
-            root (QVBoxLayout): Layout principale del dialogo.
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
         """
         self._meeting_row_widgets = []
         meetings = list(getattr(self.request, "meetings", ()) or ())
         if not meetings:
             return
 
-        self.meetings_group = QGroupBox(
-            self.tr("Sale Meeting PMS (Risorse Orarie TeamSystem)")
+        self.refresh_time_resources_btn = _configure_non_default_button(
+            QPushButton(self.tr("↻ Aggiorna Sale PMS"))
         )
-        self.meetings_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        outer_vbox = QVBoxLayout(self.meetings_group)
-        outer_vbox.setContentsMargins(10, 6, 10, 8)
-        outer_vbox.setSpacing(6)
-
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
-        self.meetings_pms_status_lbl = QLabel(
-            self.tr("Configura sala fisica PMS, fascia oraria, eventuale layout/camera collegata e note sala.")
-        )
-        self.meetings_pms_status_lbl.setStyleSheet(
-            "font-weight: normal; font-size: 11px; color: #475569;"
-        )
-        toolbar.addWidget(self.meetings_pms_status_lbl, 1)
-
-        self.refresh_time_resources_btn = QPushButton(self.tr("↻ Aggiorna Sale PMS"))
-        self.refresh_time_resources_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_time_resources_btn.setObjectName("ghostAction")
         self.refresh_time_resources_btn.setToolTip(
-            self.tr("Carica in tempo reale dal PMS TeamSystem le sale meeting fisiche, gli allestimenti e i segmenti mercato")
+            self.tr("Carica in tempo reale dal PMS TeamSystem le sale meeting fisiche e gli allestimenti")
         )
-        self.refresh_time_resources_btn.setStyleSheet(
-            "QPushButton { padding: 3px 9px; font-weight: bold; font-size: 11px; "
-            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc; color: #334155; } "
-            "QPushButton:hover { background-color: #e2e8f0; }"
-        )
-        self.refresh_time_resources_btn.clicked.connect(
-            lambda _checked=False: self.refresh_pms_time_resources()
-        )
-        toolbar.addWidget(self.refresh_time_resources_btn)
+        self.refresh_time_resources_btn.clicked.connect(lambda _c=False: self.refresh_pms_time_resources())
 
-        self.check_meeting_avail_btn = QPushButton(self.tr("🔍 Verifica Disponibilità"))
-        self.check_meeting_avail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_meeting_avail_btn = _configure_non_default_button(
+            QPushButton(self.tr("Verifica Disponibilità"))
+        )
+        self.check_meeting_avail_btn.setObjectName("secondaryAction")
         self.check_meeting_avail_btn.setToolTip(
-            self.tr("Interroga TeamSystem PMS per verificare che le sale siano libere nelle date e fasce orarie selezionate")
+            self.tr("Verifica su TeamSystem PMS se le sale sono libere nelle date e fasce orarie selezionate")
         )
-        self.check_meeting_avail_btn.setStyleSheet(
-            "QPushButton { padding: 3px 9px; font-weight: bold; font-size: 11px; "
-            "border: 1px solid #0ea5e9; border-radius: 4px; background-color: #e0f2fe; color: #0369a1; } "
-            "QPushButton:hover { background-color: #bae6fd; }"
+        self.check_meeting_avail_btn.clicked.connect(lambda _c=False: self.check_meetings_availability())
+
+        card, body = make_section_card(
+            self.tr("Sale Meeting PMS (Risorse Orarie)"),
+            accent_color="#7C3AED",
+            subtitle=self.tr("Associa la sala fisica TeamSystem, date, fascia oraria, layout e note di servizio."),
+            header_actions=[self.refresh_time_resources_btn, self.check_meeting_avail_btn],
         )
-        self.check_meeting_avail_btn.clicked.connect(
-            lambda _checked=False: self.check_meetings_availability()
+        self.meetings_group = card
+
+        self.meetings_pms_status_lbl = QLabel(
+            self.tr("Pronto per verifica disponibilità live su TeamSystem PMS.")
         )
-        toolbar.addWidget(self.check_meeting_avail_btn)
-        outer_vbox.addLayout(toolbar)
+        self.meetings_pms_status_lbl.setWordWrap(True)
+        self.meetings_pms_status_lbl.setStyleSheet("color: #475569; font-size: 12px;")
+        body.addWidget(self.meetings_pms_status_lbl)
 
         lodging_targets: list[tuple[Optional[int], str]] = [
             (None, self.tr("Nessuna camera collegata"))
@@ -579,48 +1620,41 @@ class PmsInsertDialog(QDialog):
                 lodging_targets.append((lodging_idx, f"Camera {lodging_idx + 1} — {r.room_name}{unit_lbl}"))
                 lodging_idx += 1
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-
-        holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
-        rows_vbox = QVBoxLayout(holder)
-        rows_vbox.setContentsMargins(0, 2, 4, 2)
-        rows_vbox.setSpacing(6)
-
-        field_style = (
-            "QLineEdit, QComboBox, QDateEdit, QTimeEdit { font-weight: normal; font-size: 11px; "
-            "padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #0f172a; }"
-        )
-
         for idx, m in enumerate(meetings, start=1):
-            card = QFrame()
-            card.setStyleSheet(
-                "QFrame { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; }"
-            )
-            card_vbox = QVBoxLayout(card)
-            card_vbox.setContentsMargins(8, 6, 8, 6)
-            card_vbox.setSpacing(5)
+            mcard = QFrame()
+            mcard.setObjectName("pmsSubCard")
+            mv = QVBoxLayout(mcard)
+            mv.setContentsMargins(12, 10, 12, 10)
+            mv.setSpacing(8)
 
-            # Riga 1: nome sala, selettore risorsa fisica PMS, badge disponibilità
+            # Riga 1: Titolo sala + Sala PMS + Badge Disponibilità
             row1 = QHBoxLayout()
-            row1.setSpacing(8)
+            row1.setSpacing(10)
+
             title_lbl = QLabel(
-                f"<b>Sala {idx}:</b> {html.escape(m.meeting_room_name)} "
+                f"<b>{self.tr('Sala')} {idx}:</b> {html.escape(m.meeting_room_name)} "
                 f"<span style='color:#475569;'>(€ {m.agreed_total_price:.2f})</span>"
             )
-            title_lbl.setStyleSheet("font-weight: normal; font-size: 12px; color: #0f172a; border: none; background: transparent;")
+            title_lbl.setTextFormat(Qt.TextFormat.RichText)
+            title_lbl.setStyleSheet("color: #0F172A; font-size: 13px;")
             row1.addWidget(title_lbl)
+            row1.addStretch()
 
-            pms_lbl = QLabel(self.tr("Sala PMS:"))
-            pms_lbl.setStyleSheet("font-weight: bold; font-size: 11px; color: #475569; border: none; background: transparent;")
-            row1.addWidget(pms_lbl)
+            avail_lbl = QLabel(self.tr("Non verificata"))
+            avail_lbl.setMinimumWidth(104)
+            avail_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            apply_status_pill_style(avail_lbl, "neutral", compact=True)
+            row1.addWidget(avail_lbl)
+            mv.addLayout(row1)
+
+            # Griglia configurazione risorsa, date, orari e layout
+            cfg_grid = QGridLayout()
+            cfg_grid.setContentsMargins(0, 0, 0, 0)
+            cfg_grid.setHorizontalSpacing(10)
+            cfg_grid.setVerticalSpacing(8)
 
             res_combo = QComboBox()
-            res_combo.setMinimumWidth(190)
-            res_combo.setStyleSheet(field_style)
+            install_wheel_guard(res_combo, self._wheel_guard)
             res_combo.addItem(self.tr("Auto (riconoscimento automatico)"), None)
             if m.pms_resource_id or m.pms_resource_code:
                 init_label = m.pms_resource_code or m.pms_resource_id
@@ -633,110 +1667,88 @@ class PmsInsertDialog(QDialog):
                     },
                 )
                 res_combo.setCurrentIndex(1)
-            row1.addWidget(res_combo, 1)
 
-            avail_lbl = QLabel("—")
-            avail_lbl.setMinimumWidth(92)
-            avail_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            avail_lbl.setStyleSheet(
-                "font-weight: bold; font-size: 11px; color: #64748b; "
-                "background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 6px;"
-            )
-            row1.addWidget(avail_lbl)
-            card_vbox.addLayout(row1)
-
-            # Riga 2: Dal / Al / Ora Da / Ora A / Layout PMS / Collega a Camera
-            row2 = QHBoxLayout()
-            row2.setSpacing(6)
-
-            lbl_dal = QLabel(self.tr("Dal:"))
-            lbl_dal.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
-            s_date_edit = QDateEdit()
-            s_date_edit.setCalendarPopup(True)
-            s_date_edit.setDisplayFormat("dd/MM/yyyy")
-            s_date_edit.setDate(QDate(m.start_date.year, m.start_date.month, m.start_date.day))
-            s_date_edit.setStyleSheet(field_style)
-            s_date_edit.setMaximumWidth(105)
-
-            lbl_al = QLabel(self.tr("Al:"))
-            lbl_al.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
-            e_date_edit = QDateEdit()
-            e_date_edit.setCalendarPopup(True)
-            e_date_edit.setDisplayFormat("dd/MM/yyyy")
-            e_date_edit.setDate(QDate(m.end_date.year, m.end_date.month, m.end_date.day))
-            e_date_edit.setStyleSheet(field_style)
-            e_date_edit.setMaximumWidth(105)
-
-            lbl_ora = QLabel(self.tr("Orario:"))
-            lbl_ora.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
-            s_time_edit = QTimeEdit()
-            s_time_edit.setDisplayFormat("HH:mm")
-            s_time_edit.setTime(self._parse_hhmm_to_qtime(m.start_time, "09:00"))
-            s_time_edit.setStyleSheet(field_style)
-            s_time_edit.setMaximumWidth(68)
-
-            lbl_dash = QLabel("→")
-            lbl_dash.setStyleSheet("font-weight: normal; font-size: 11px; color: #64748b; border: none; background: transparent;")
-            e_time_edit = QTimeEdit()
-            e_time_edit.setDisplayFormat("HH:mm")
-            e_time_edit.setTime(self._parse_hhmm_to_qtime(m.end_time, "18:00"))
-            e_time_edit.setStyleSheet(field_style)
-            e_time_edit.setMaximumWidth(68)
-
-            lbl_lay = QLabel(self.tr("Layout PMS:"))
-            lbl_lay.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
             layout_combo = QComboBox()
-            layout_combo.setStyleSheet(field_style)
-            layout_combo.setMinimumWidth(120)
+            install_wheel_guard(layout_combo, self._wheel_guard)
             layout_combo.addItem(self.tr("Auto / Note Pulizie"), "")
             if m.pms_layout_id:
                 layout_combo.addItem(m.layout_name or m.pms_layout_id, str(m.pms_layout_id).strip())
                 layout_combo.setCurrentIndex(1)
 
-            row2.addWidget(lbl_dal)
-            row2.addWidget(s_date_edit)
-            row2.addWidget(lbl_al)
-            row2.addWidget(e_date_edit)
-            row2.addWidget(lbl_ora)
-            row2.addWidget(s_time_edit)
-            row2.addWidget(lbl_dash)
-            row2.addWidget(e_time_edit)
-            row2.addWidget(lbl_lay)
-            row2.addWidget(layout_combo, 1)
+            s_date_edit = QDateEdit()
+            install_wheel_guard(s_date_edit, self._wheel_guard)
+            s_date_edit.setCalendarPopup(True)
+            s_date_edit.setDisplayFormat("dd/MM/yyyy")
+            s_date_edit.setDate(QDate(m.start_date.year, m.start_date.month, m.start_date.day))
+
+            e_date_edit = QDateEdit()
+            install_wheel_guard(e_date_edit, self._wheel_guard)
+            e_date_edit.setCalendarPopup(True)
+            e_date_edit.setDisplayFormat("dd/MM/yyyy")
+            e_date_edit.setDate(QDate(m.end_date.year, m.end_date.month, m.end_date.day))
+
+            s_time_edit = QTimeEdit()
+            install_wheel_guard(s_time_edit, self._wheel_guard)
+            s_time_edit.setDisplayFormat("HH:mm")
+            s_time_edit.setTime(self._parse_hhmm_to_qtime(m.start_time, "09:00"))
+
+            e_time_edit = QTimeEdit()
+            install_wheel_guard(e_time_edit, self._wheel_guard)
+            e_time_edit.setDisplayFormat("HH:mm")
+            e_time_edit.setTime(self._parse_hhmm_to_qtime(m.end_time, "18:00"))
+
+            for w_dt in (s_date_edit, e_date_edit):
+                w_dt.dateChanged.connect(lambda _d: self._run_live_validation())
+            for w_tm in (s_time_edit, e_time_edit):
+                w_tm.timeChanged.connect(lambda _t: self._run_live_validation())
+
+            cfg_grid.addWidget(make_field_block(self.tr("Sala Fisica PMS"), res_combo), 0, 0, 1, 2)
+            cfg_grid.addWidget(make_field_block(self.tr("Layout / Allestimento PMS"), layout_combo), 0, 2, 1, 2)
+
+            cfg_grid.addWidget(make_field_block(self.tr("Dal"), s_date_edit), 1, 0)
+            cfg_grid.addWidget(make_field_block(self.tr("Al"), e_date_edit), 1, 1)
+            cfg_grid.addWidget(make_field_block(self.tr("Dalle"), s_time_edit), 1, 2)
+            cfg_grid.addWidget(make_field_block(self.tr("Alle"), e_time_edit), 1, 3)
 
             master_room_combo: Optional[QComboBox] = None
             if self.request.rooms:
-                lbl_master = QLabel(self.tr("Collega Camera:"))
-                lbl_master.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569; border: none; background: transparent;")
                 master_room_combo = QComboBox()
-                master_room_combo.setStyleSheet(field_style)
-                master_room_combo.setMinimumWidth(145)
+                install_wheel_guard(master_room_combo, self._wheel_guard)
                 for r_val, r_lbl in lodging_targets:
                     master_room_combo.addItem(r_lbl, r_val)
                 if m.master_room_index is not None:
                     f_idx = master_room_combo.findData(int(m.master_room_index))
                     if f_idx >= 0:
                         master_room_combo.setCurrentIndex(f_idx)
-                row2.addWidget(lbl_master)
-                row2.addWidget(master_room_combo, 1)
-            card_vbox.addLayout(row2)
+                cfg_grid.addWidget(make_field_block(self.tr("Collega a Camera"), master_room_combo), 2, 0, 1, 4)
 
-            # Riga 3: Note sala (CHECKIN / HOUSEKEEPING / RESTAURANT)
-            row3 = QHBoxLayout()
-            row3.setSpacing(6)
+            for ci in range(4):
+                cfg_grid.setColumnStretch(ci, 1)
+            mv.addLayout(cfg_grid)
+
+            # Note sala su 3 colonne ordinate
+            notes_grid = QGridLayout()
+            notes_grid.setContentsMargins(0, 0, 0, 0)
+            notes_grid.setHorizontalSpacing(10)
             stay_ed = QLineEdit(str(m.stay_note or ""))
-            stay_ed.setPlaceholderText(self.tr("Nota Accoglienza / Soggiorno (CHECKIN)"))
+            stay_ed.setPlaceholderText(self.tr("Accoglienza / Soggiorno"))
             clean_ed = QLineEdit(str(m.cleaning_note or ""))
-            clean_ed.setPlaceholderText(self.tr("Nota Allestimento / Pulizia (HOUSEKEEPING)"))
+            clean_ed.setPlaceholderText(self.tr("Allestimento / Pulizia"))
             meal_ed = QLineEdit(str(m.meal_note or ""))
-            meal_ed.setPlaceholderText(self.tr("Nota Catering / Coffee Break (RESTAURANT)"))
-            for ed in (stay_ed, clean_ed, meal_ed):
-                ed.setStyleSheet(field_style)
+            meal_ed.setPlaceholderText(self.tr("Catering / Coffee Break"))
+            for ci, (lbl_txt, ed) in enumerate(
+                (
+                    (self.tr("Nota Accoglienza (CHECKIN)"), stay_ed),
+                    (self.tr("Nota Allestimento (HOUSEKEEPING)"), clean_ed),
+                    (self.tr("Nota Catering (RESTAURANT)"), meal_ed),
+                )
+            ):
                 ed.textChanged.connect(lambda _t: self._update_estimated_steps())
-                row3.addWidget(ed, 1)
-            card_vbox.addLayout(row3)
+                notes_grid.addWidget(make_field_block(lbl_txt, ed), 0, ci)
+                notes_grid.setColumnStretch(ci, 1)
+            mv.addLayout(notes_grid)
 
-            rows_vbox.addWidget(card)
+            body.addWidget(mcard)
             self._meeting_row_widgets.append(
                 {
                     "meeting": m,
@@ -754,13 +1766,93 @@ class PmsInsertDialog(QDialog):
                 }
             )
 
-        rows_vbox.addStretch()
-        scroll.setWidget(holder)
-        scroll_h = min(225, max(108, 12 + len(meetings) * 106))
-        scroll.setMinimumHeight(min(scroll_h, 112))
-        scroll.setMaximumHeight(235)
-        outer_vbox.addWidget(scroll)
-        root.addWidget(self.meetings_group)
+        # Opzioni specifiche sale meeting (collega prenotazione esistente + overbooking)
+        self.meeting_options_container = QFrame()
+        self.meeting_options_container.setObjectName("pmsSubCard")
+        mo_vbox = QVBoxLayout(self.meeting_options_container)
+        mo_vbox.setContentsMargins(12, 10, 12, 10)
+        mo_vbox.setSpacing(8)
+
+        attach_row = QHBoxLayout()
+        attach_row.setSpacing(10)
+        init_attach = bool(getattr(self.request, "attach_to_existing_reservation", False))
+        self.attach_existing_cb = QCheckBox(self.tr("Collega sale a prenotazione PMS esistente:"))
+        self.attach_existing_cb.setChecked(init_attach)
+        self.attach_existing_cb.setStyleSheet("font-weight: 600; color: #0369A1;")
+        self.attach_existing_cb.setToolTip(
+            self.tr("Aggiunge le sale meeting a una prenotazione già esistente su TeamSystem invece di crearne una nuova.")
+        )
+        self.attach_pms_code_edit = QLineEdit(str(self.request.existing_pms_code or "") if init_attach else "")
+        self.attach_pms_code_edit.setPlaceholderText(self.tr("Codice PMS (es. 2026/123)"))
+        self.attach_pms_code_edit.setMaximumWidth(200)
+        self.attach_pms_code_edit.setEnabled(init_attach)
+        self.attach_pms_code_edit.textChanged.connect(lambda _t: self._run_live_validation())
+        self.attach_existing_cb.toggled.connect(self._on_attach_existing_toggled)
+
+        conv_cb_existing = getattr(self, "convert_option_cb", None)
+        if conv_cb_existing is not None and conv_cb_existing.isChecked():
+            self.attach_existing_cb.setChecked(False)
+            self.attach_existing_cb.setEnabled(False)
+            self.attach_pms_code_edit.setEnabled(False)
+
+        attach_row.addWidget(self.attach_existing_cb)
+        attach_row.addWidget(self.attach_pms_code_edit)
+        attach_row.addStretch()
+        mo_vbox.addLayout(attach_row)
+
+        self.allow_meeting_overbooking_cb = QCheckBox(
+            self.tr("Consenti overbooking sale meeting (forza sovrapposizione oraria)")
+        )
+        self.allow_meeting_overbooking_cb.setChecked(
+            bool(getattr(self.request, "allow_meeting_overbooking", False))
+        )
+        self.allow_meeting_overbooking_cb.setStyleSheet("color: #92400E; font-weight: 600;")
+        self.allow_meeting_overbooking_cb.setToolTip(
+            self.tr("Disattivato di default per prevenire sovrapposizioni. Attiva solo se desideri forzare l'inserimento.")
+        )
+        mo_vbox.addWidget(self.allow_meeting_overbooking_cb)
+
+        body.addWidget(self.meeting_options_container)
+        parent_layout.addWidget(card)
+
+    def _has_active_meeting_notes(self) -> bool:
+        """Verifica se almeno una sala meeting contiene note operative compilate (`_has_active_meeting_notes`).
+
+        Returns:
+            bool: `True` se presente almeno una nota su una sala meeting.
+        """
+        if getattr(self, "_meeting_row_widgets", None):
+            return any(
+                bool(entry["stay"].text().strip() or entry["cleaning"].text().strip() or entry["meal"].text().strip())
+                for entry in self._meeting_row_widgets
+            )
+        return any(
+            bool(m.stay_note.strip() or m.cleaning_note.strip() or m.meal_note.strip())
+            for m in (getattr(self.request, "meetings", ()) or ())
+        )
+
+    def _on_attach_existing_toggled(self, checked: bool) -> None:
+        """Abilita il campo codice PMS esistente e aggiorna la CTA primaria (`_on_attach_existing_toggled`).
+
+        Args:
+            checked (bool): Stato della checkbox `attach_existing_cb`.
+        """
+        if hasattr(self, "attach_pms_code_edit"):
+            self.attach_pms_code_edit.setEnabled(bool(checked))
+            if checked and not self.attach_pms_code_edit.text().strip():
+                self.attach_pms_code_edit.setFocus()
+        if hasattr(self, "start_btn") and getattr(self, "convert_option_cb", None) is None:
+            if checked:
+                self.start_btn.setText(self.tr("Aggiungi Sale a Prenotazione PMS"))
+            elif hasattr(self, "is_optioned_cb") and self.is_optioned_cb.isChecked():
+                self.start_btn.setText(self.tr("Inserisci in PMS come Opzione"))
+            else:
+                self.start_btn.setText(self.tr("Avvia Inserimento in PMS"))
+        self._run_live_validation()
+
+    # ------------------------------------------------------------------
+    # Left Column — Card 5: Addebiti POS sul Conto (solo se presenti)
+    # ------------------------------------------------------------------
 
     def _collect_complimentary_pos_items(self) -> list[dict[str, Any]]:
         """Individua eventuali addebiti POS a importo nullo (`0,00 €`) sul documento sorgente (`_collect_complimentary_pos_items`).
@@ -799,11 +1891,11 @@ class PmsInsertDialog(QDialog):
                     )
         return out
 
-    def _build_pos_charges_group(self, root: QVBoxLayout) -> None:
-        """Costruisce il riquadro riepilogativo degli addebiti POS e della quadratura contabile (`_build_pos_charges_group`).
+    def _build_pos_charges_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Addebiti POS con tabella spaziosa a 7 colonne e quadratura contabile (`_build_pos_charges_card`).
 
         Args:
-            root (QVBoxLayout): Layout principale del dialogo.
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
         """
         self._pos_charge_rows = []
         raw_charges = list(getattr(self.request, "bill_charges", ()) or ())
@@ -811,37 +1903,50 @@ class PmsInsertDialog(QDialog):
         if not raw_charges and not complimentary_items:
             return
 
-        self.pos_charges_group = QGroupBox(
-            self.tr("Addebiti POS sul Conto TeamSystem (Opzioni, Conferme & Conversioni)")
+        total_items = len(raw_charges) + len(complimentary_items)
+        count_badge = QLabel(
+            self.tr("1 voce") if total_items == 1 else self.tr("{n} voci").format(n=total_items)
         )
-        self.pos_charges_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        vbox = QVBoxLayout(self.pos_charges_group)
-        vbox.setContentsMargins(10, 6, 10, 8)
-        vbox.setSpacing(6)
+        apply_status_pill_style(count_badge, "info", compact=True)
+
+        card, body = make_section_card(
+            self.tr("Addebiti POS sul Conto TeamSystem"),
+            accent_color="#0F766E",
+            subtitle=self.tr("Seleziona gli addebiti da inviare, il conto camera destinatario e la data contabile di competenza."),
+            badge_widget=count_badge,
+        )
+        self.pos_charges_group = card
 
         total_rows = len(raw_charges) + len(complimentary_items)
         self.pos_charges_table = QTableWidget(total_rows, 7)
+        self.pos_charges_table.setAlternatingRowColors(True)
+        self.pos_charges_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.pos_charges_table.setHorizontalHeaderLabels(
             [
                 self.tr("Invia"),
                 self.tr("Descrizione"),
-                self.tr("Reparto (IVA)"),
+                self.tr("Reparto"),
                 self.tr("Qtà × Prezzo"),
                 self.tr("Totale"),
                 self.tr("Destinazione Conto"),
-                self.tr("Data competenza"),
+                self.tr("Competenza"),
             ]
         )
         self.pos_charges_table.verticalHeader().setVisible(False)
+        self.pos_charges_table.verticalHeader().setDefaultSectionSize(38)
+
         hdr = self.pos_charges_table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setStretchLastSection(False)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.pos_charges_table.setColumnWidth(0, 48)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        self.pos_charges_table.setMaximumHeight(min(170, max(78, 34 + total_rows * 30)))
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self.pos_charges_table.setColumnWidth(5, 182)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        self.pos_charges_table.setColumnWidth(6, 136)
 
         min_comp_d = self.request.check_in
         max_comp_d = max(self.request.check_in, self.request.check_out)
@@ -862,10 +1967,12 @@ class PmsInsertDialog(QDialog):
         for chg in raw_charges:
             cb = QCheckBox()
             cb.setChecked(True)
+            cb.setAccessibleName(self.tr("Invia addebito {desc}").format(desc=chg.description))
             cb.toggled.connect(self._on_pos_charge_selection_changed)
             cb_holder = QWidget()
+            cb_holder.setStyleSheet("background: transparent;")
             cb_lay = QHBoxLayout(cb_holder)
-            cb_lay.setContentsMargins(6, 0, 6, 0)
+            cb_lay.setContentsMargins(0, 0, 0, 0)
             cb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cb_lay.addWidget(cb)
             self.pos_charges_table.setCellWidget(row_idx, 0, cb_holder)
@@ -888,6 +1995,7 @@ class PmsInsertDialog(QDialog):
             self.pos_charges_table.setItem(row_idx, 4, tot_item)
 
             target_combo = QComboBox()
+            install_wheel_guard(target_combo, self._wheel_guard)
             for r_val, r_lbl in room_targets:
                 target_combo.addItem(r_lbl, r_val)
             init_ridx = getattr(chg, "target_room_index", None)
@@ -904,6 +2012,7 @@ class PmsInsertDialog(QDialog):
             elif init_comp_d > max_comp_d:
                 init_comp_d = max_comp_d
             comp_date_edit = QDateEdit()
+            install_wheel_guard(comp_date_edit, self._wheel_guard)
             comp_date_edit.setCalendarPopup(True)
             comp_date_edit.setDisplayFormat("dd/MM/yyyy")
             comp_date_edit.setDateRange(q_min_comp, q_max_comp)
@@ -929,8 +2038,9 @@ class PmsInsertDialog(QDialog):
             cb_comp.setChecked(False)
             cb_comp.setEnabled(False)
             cb_holder = QWidget()
+            cb_holder.setStyleSheet("background: transparent;")
             cb_lay = QHBoxLayout(cb_holder)
-            cb_lay.setContentsMargins(6, 0, 6, 0)
+            cb_lay.setContentsMargins(0, 0, 0, 0)
             cb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cb_lay.addWidget(cb_comp)
             self.pos_charges_table.setCellWidget(row_idx, 0, cb_holder)
@@ -949,21 +2059,27 @@ class PmsInsertDialog(QDialog):
             self._pos_charge_rows.append({"is_complimentary": True})
             row_idx += 1
 
-        vbox.addWidget(self.pos_charges_table)
+        # Altezza calcolata così tutte le righe (fino a 6) sono interamente visibili senza spazio vuoto superfluo
+        visible_rows = min(max(1, total_rows), 6)
+        table_h = 34 + visible_rows * 40 + 4
+        self.pos_charges_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.pos_charges_table.setFixedHeight(table_h)
+        body.addWidget(self.pos_charges_table)
 
         self.pos_reconcile_lbl = QLabel()
         self.pos_reconcile_lbl.setWordWrap(True)
+        self.pos_reconcile_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self.pos_reconcile_lbl.setStyleSheet(
-            "background-color: #EEF2FF; border: 1px solid #C7D2FE; color: #312E81; "
-            "border-radius: 5px; padding: 5px 8px; font-size: 11px; font-weight: bold;"
+            "background-color: #EFF6FF; border: 1px solid #BFDBFE; color: #1E3A8A; "
+            "border-radius: 7px; padding: 8px 12px; font-size: 12px; font-weight: 700;"
         )
-        vbox.addWidget(self.pos_reconcile_lbl)
+        body.addWidget(self.pos_reconcile_lbl)
         self._update_pos_reconciliation_banner()
 
-        root.addWidget(self.pos_charges_group)
+        parent_layout.addWidget(card)
 
     def get_selected_bill_charges(self) -> tuple[PmsBillChargeItem, ...]:
-        """Restituisce gli addebiti POS selezionati dall'operatore completi di conto destinazione (`get_selected_bill_charges`).
+        """Restituisce gli addebiti POS selezionati completi di conto destinazione e data competenza (`get_selected_bill_charges`).
 
         Returns:
             tuple[PmsBillChargeItem, ...]: Tupla ordinata degli addebiti da inviare a TeamSystem.
@@ -1000,7 +2116,7 @@ class PmsInsertDialog(QDialog):
             has_pos_charges (bool): `True` se almeno un addebito POS è selezionato per l'invio.
 
         Returns:
-            tuple[list[float], list[float]]: Coppia `(room_totals, meeting_totals)` allineata allo sconto globale.
+            tuple[list[float], list[float]]: Coppia `(room_totals, meeting_totals)`.
         """
         has_native_meetings = bool(getattr(self.request, "meetings", ()))
         if self.source_doc is not None:
@@ -1021,46 +2137,49 @@ class PmsInsertDialog(QDialog):
             has_pos_charges (bool): `True` se almeno un addebito POS è selezionato per l'invio.
 
         Returns:
-            list[float]: Elenco dei totali camere allineati all'eventuale sconto globale.
+            list[float]: Totali camere netti.
         """
         room_totals, _meeting_totals = self._compute_effective_resource_totals(has_pos_charges)
         return room_totals
 
     def _update_pos_reconciliation_banner(self) -> None:
-        """Aggiorna il banner contabile `Camere + Sale Meeting + Addebiti POS = Totale PMS` (`_update_pos_reconciliation_banner`)."""
-        if not hasattr(self, "pos_reconcile_lbl"):
-            return
+        """Aggiorna il banner contabile `Camere + Sale Meeting + Addebiti POS = Totale Conto PMS` (`_update_pos_reconciliation_banner`)."""
         selected = self.get_selected_bill_charges()
         room_totals, meeting_totals = self._compute_effective_resource_totals(bool(selected))
         rooms_sum = sum(room_totals)
         meetings_sum = sum(meeting_totals)
         pos_sum = sum(c.total_eur for c in selected)
         pms_total = rooms_sum + meetings_sum + pos_sum
-        doc_part = (
-            f" &nbsp;|&nbsp; {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
-            if self.doc_grand_total is not None
-            else ""
-        )
-        if getattr(self.request, "meetings", ()):
-            parts: list[str] = []
-            if self.request.rooms or rooms_sum > 0:
-                parts.append(f"{self.tr('Camere')} € {rooms_sum:.2f}")
-            parts.append(f"{self.tr('Sale Meeting')} € {meetings_sum:.2f}")
-            parts.append(f"{self.tr('Addebiti POS')} € {pos_sum:.2f}")
-            self.pos_reconcile_lbl.setText(
-                f"🧮 {self.tr('Quadratura PMS')}: {' + '.join(parts)} = "
-                f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
+
+        if hasattr(self, "pos_reconcile_lbl"):
+            doc_part = (
+                f"  |  {self.tr('Totale Documento')}: € {self.doc_grand_total:.2f}"
+                if self.doc_grand_total is not None
+                else ""
             )
-            return
-        self.pos_reconcile_lbl.setText(
-            f"🧮 {self.tr('Quadratura PMS')}: "
-            f"{self.tr('Camere')} € {rooms_sum:.2f} + "
-            f"{self.tr('Addebiti POS')} € {pos_sum:.2f} = "
-            f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
-        )
+            if getattr(self.request, "meetings", ()):
+                parts: list[str] = []
+                if self.request.rooms or rooms_sum > 0:
+                    parts.append(f"{self.tr('Camere')} € {rooms_sum:.2f}")
+                parts.append(f"{self.tr('Sale Meeting')} € {meetings_sum:.2f}")
+                parts.append(f"{self.tr('Addebiti POS')} € {pos_sum:.2f}")
+                self.pos_reconcile_lbl.setText(
+                    f"{self.tr('Quadratura PMS')}: {' + '.join(parts)} = "
+                    f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
+                )
+            else:
+                self.pos_reconcile_lbl.setText(
+                    f"{self.tr('Quadratura PMS')}: "
+                    f"{self.tr('Camere')} € {rooms_sum:.2f} + "
+                    f"{self.tr('Addebiti POS')} € {pos_sum:.2f} = "
+                    f"{self.tr('Totale Conto PMS')} € {pms_total:.2f}{doc_part}"
+                )
+
+        if self._ui_ready:
+            self._refresh_live_summary()
 
     def _on_pos_charge_selection_changed(self, *_args: Any) -> None:
-        """Aggiorna banner di quadratura e stima step al cambio spunta addebiti (`_on_pos_charge_selection_changed`).
+        """Aggiorna quadratura folio e stima fasi al cambio spunta sugli addebiti POS (`_on_pos_charge_selection_changed`).
 
         Args:
             *_args (Any): Argomenti del segnale Qt.
@@ -1068,725 +2187,51 @@ class PmsInsertDialog(QDialog):
         self._update_pos_reconciliation_banner()
         self._update_estimated_steps()
 
-    @staticmethod
-    def _build_pms_code_combo(initial_code: str = "") -> QComboBox:
-        """Crea il selettore di mappatura tipologia camera PMS per una singola riga camera (`_build_pms_code_combo`).
+    # ------------------------------------------------------------------
+    # Left Column — Card 6: Note Prenotazione & Tag PMS
+    # ------------------------------------------------------------------
+
+    def _build_notes_and_tags_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Note Prenotazione e Tag PMS (senza Voucher né Segmento Mercato) (`_build_notes_and_tags_card`).
 
         Args:
-            initial_code (str): Codice tipologia PMS preimpostato dal catalogo (o vuoto per riconoscimento automatico).
-
-        Returns:
-            QComboBox: Combobox editabile con l'elenco delle tipologie PMS note.
+            parent_layout (QVBoxLayout): Layout verticale della colonna operativa sinistra.
         """
-        combo = QComboBox()
-        combo.setEditable(True)
-        combo.setMinimumHeight(30)
-        combo.setMinimumWidth(145)
-        combo.setMaximumWidth(205)
-        combo.setStyleSheet(
-            "QComboBox { font-weight: normal; font-size: 11px; padding: 3px 6px; "
-            "border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; }"
+        self.refresh_metadata_btn = _configure_non_default_button(QPushButton(self.tr("↻ Tag PMS")))
+        self.refresh_metadata_btn.setObjectName("ghostAction")
+        self.refresh_metadata_btn.setToolTip(self.tr("Ricarica l'elenco dei Tag prenotazione da TeamSystem PMS"))
+        self.refresh_metadata_btn.clicked.connect(lambda _c=False: self.refresh_pms_reservation_metadata())
+
+        card, body = make_section_card(
+            self.tr("Note Prenotazione e Tag PMS"),
+            accent_color="#475569",
+            subtitle=self.tr("Note principali trasferite sulla prenotazione TeamSystem ed eventuali Tag."),
+            header_actions=[self.refresh_metadata_btn],
         )
-        combo.addItem("Auto", "")
-        profile = get_property_profile()
-        known_codes: set[str] = set()
-        for code, label in getattr(profile, "pms_room_code_labels", ()) or ():
-            c_up = str(code).strip().upper()
-            if c_up and c_up not in known_codes:
-                known_codes.add(c_up)
-                combo.addItem(f"{c_up} — {label}", c_up)
-        clean_init = str(initial_code or "").strip().upper()
-        if clean_init:
-            idx = combo.findData(clean_init)
-            if idx < 0:
-                combo.addItem(clean_init, clean_init)
-                idx = combo.findData(clean_init)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-        else:
-            combo.setCurrentIndex(0)
-        return combo
-
-    @staticmethod
-    def _extract_pms_code_from_combo(combo: QComboBox) -> str:
-        """Estrae il codice PMS normalizzato dal combobox di mappatura camera (`_extract_pms_code_from_combo`).
-
-        Args:
-            combo (QComboBox): Selettore tipologia PMS della riga camera.
-
-        Returns:
-            str: Codice tipologia PMS maiuscolo (es. `'STD_MAT'`) oppure stringa vuota per modalità automatica.
-        """
-        cur_txt = (combo.currentText() or "").strip()
-        idx_match = combo.findText(cur_txt)
-        if idx_match >= 0:
-            return str(combo.itemData(idx_match) or "").strip().upper()
-        if not cur_txt or cur_txt.lower().startswith("auto"):
-            return ""
-        return cur_txt.split("—", 1)[0].split(" ", 1)[0].strip().upper()
-
-    def _build_notes_group(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce note gruppo (`_build_notes_group`) di `PmsInsertDialog`.
-
-        Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
-        """
-        note_group = QGroupBox(self.tr("Note Prenotazione, Mappatura PMS e Note Alloggi (modificabili)"))
-        note_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        note_layout = QVBoxLayout(note_group)
-        note_layout.setContentsMargins(10, 6, 10, 8)
-        note_layout.setSpacing(6)
 
         self.note_edit = QTextEdit()
         self.note_edit.setAcceptRichText(False)
         self.note_edit.setPlainText(self.request.reservation_note)
-        self.note_edit.setMinimumHeight(60)
-        self.note_edit.setMaximumHeight(82)
-        self.note_edit.setStyleSheet("font-weight: normal; font-size: 12px;")
-        note_layout.addWidget(self.note_edit)
-
-        has_initial_rn = any(
-            bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
-            for r in self.request.rooms
-        )
-        has_multi_or_group = bool(
-            len(self.request.rooms) > 1
-            or sum(max(1, r.quantity) for r in self.request.rooms) > 1
-            or getattr(self.request, "is_group", False)
-            or any(str(getattr(r, "pms_room_code", "") or "").strip() for r in self.request.rooms)
-        )
-        expand_initially = bool(has_initial_rn or has_multi_or_group)
-
-        self.room_notes_toggle_btn = QPushButton()
-        self.room_notes_toggle_btn.setCheckable(True)
-        self.room_notes_toggle_btn.setChecked(expand_initially)
-        self.room_notes_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.room_notes_toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; padding: 6px 10px; font-weight: 500; font-size: 12px; color: #334155; } "
-            "QPushButton:checked { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: bold; }"
-        )
-
-        self.room_notes_container = QFrame()
-        self.room_notes_container.setStyleSheet(
-            "QFrame { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }"
-        )
-        rn_outer_vbox = QVBoxLayout(self.room_notes_container)
-        rn_outer_vbox.setContentsMargins(8, 6, 8, 6)
-        rn_outer_vbox.setSpacing(6)
-
-        hdr_row = QHBoxLayout()
-        hdr_row.setSpacing(8)
-        lbl_cam_h = QLabel(self.tr("Camera / Q.tà"))
-        lbl_cam_h.setMinimumWidth(175)
-        lbl_cam_h.setMaximumWidth(210)
-        lbl_pms_h = QLabel(self.tr("Tipologia PMS"))
-        lbl_pms_h.setMinimumWidth(145)
-        lbl_pms_h.setMaximumWidth(205)
-        lbl_stay_h = QLabel(self.tr("Nota Soggiorno"))
-        lbl_clean_h = QLabel(self.tr("Nota Pulizia"))
-        lbl_meal_h = QLabel(self.tr("Nota Pasti"))
-        for h_lbl in (lbl_cam_h, lbl_pms_h, lbl_stay_h, lbl_clean_h, lbl_meal_h):
-            h_lbl.setStyleSheet(
-                "font-weight: bold; font-size: 11px; color: #475569; border: none; background: transparent;"
-            )
-        hdr_row.addWidget(lbl_cam_h)
-        hdr_row.addWidget(lbl_pms_h)
-        hdr_row.addWidget(lbl_stay_h, 1)
-        hdr_row.addWidget(lbl_clean_h, 1)
-        hdr_row.addWidget(lbl_meal_h, 1)
-        rn_outer_vbox.addLayout(hdr_row)
-
-        self.room_notes_scroll = QScrollArea()
-        self.room_notes_scroll.setWidgetResizable(True)
-        self.room_notes_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.room_notes_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-
-        rows_holder = QWidget()
-        rows_holder.setStyleSheet("background: transparent;")
-        rn_vbox = QVBoxLayout(rows_holder)
-        rn_vbox.setContentsMargins(0, 2, 4, 2)
-        rn_vbox.setSpacing(6)
-
-        self._room_note_edits = []
-        self._room_pms_code_combos = []
-        note_input_style = (
-            "QLineEdit { font-weight: normal; font-size: 12px; padding: 4px 8px; "
-            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #0f172a; } "
-            "QLineEdit:focus { border-color: #0284c7; background-color: #ffffff; }"
-        )
-
-        for idx, r in enumerate(self.request.rooms, start=1):
-            r_row = QHBoxLayout()
-            r_row.setSpacing(8)
-            qty_badge = f"<b>{r.quantity}x</b> " if r.quantity > 1 else ""
-            occ_txt = f"{r.adults} Ad."
-            if r.children > 0:
-                occ_txt += f", {r.children} B."
-            if r.infants > 0:
-                occ_txt += f", {r.infants} I."
-            r_lbl = QLabel(
-                f"<b>Cam. {idx}</b> — {qty_badge}{html.escape(r.room_name)} "
-                f"<span style='color:#64748b;'>({occ_txt})</span>"
-            )
-            r_lbl.setWordWrap(True)
-            r_lbl.setMinimumWidth(175)
-            r_lbl.setMaximumWidth(210)
-            r_lbl.setMinimumHeight(30)
-            r_lbl.setToolTip(f"{r.quantity}x {r.room_name} ({occ_txt})")
-            r_lbl.setStyleSheet(
-                "font-weight: normal; font-size: 11px; color: #1e293b; border: none; background: transparent;"
-            )
-            r_row.addWidget(r_lbl)
-
-            pms_combo = self._build_pms_code_combo(str(getattr(r, "pms_room_code", "") or ""))
-            pms_combo.setToolTip(
-                self.tr(
-                    "Tipologia camera esistente su TeamSystem PMS da usare per '{room}'. "
-                    "Lascia 'Auto' per il riconoscimento automatico."
-                ).format(room=r.room_name)
-            )
-            r_row.addWidget(pms_combo)
-            self._room_pms_code_combos.append(pms_combo)
-
-            s_edit = QLineEdit(r.stay_note)
-            s_edit.setPlaceholderText(self.tr("Soggiorno (es. matrimoniale, culla)"))
-            s_edit.setToolTip(self.tr("Nota Soggiorno (CHECKIN) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
-            c_edit = QLineEdit(r.cleaning_note)
-            c_edit.setPlaceholderText(self.tr("Pulizia (es. 2 kit di cortesia)"))
-            c_edit.setToolTip(self.tr("Nota Pulizia (HOUSEKEEPING) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
-            m_edit = QLineEdit(r.meal_note)
-            m_edit.setPlaceholderText(self.tr("Pasti (es. celiachia)"))
-            m_edit.setToolTip(self.tr("Nota Pasti (RESTAURANT) applicata a tutte le {qty} camere di questa riga").format(qty=max(1, r.quantity)))
-            for ed in (s_edit, c_edit, m_edit):
-                ed.setMinimumHeight(30)
-                ed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                ed.setStyleSheet(note_input_style)
-                ed.textChanged.connect(lambda _t: self._on_room_notes_edited())
-                r_row.addWidget(ed, 1)
-            rn_vbox.addLayout(r_row)
-            self._room_note_edits.append({"stay": s_edit, "cleaning": c_edit, "meal": m_edit})
-
-        rn_vbox.addStretch()
-        self.room_notes_scroll.setWidget(rows_holder)
-        scroll_h = min(240, max(88, 16 + len(self.request.rooms) * 42))
-        self.room_notes_scroll.setMinimumHeight(scroll_h)
-        self.room_notes_scroll.setMaximumHeight(260)
-        rn_outer_vbox.addWidget(self.room_notes_scroll)
-
-        self.room_notes_container.setVisible(bool(expand_initially and self.request.rooms))
-        self.room_notes_toggle_btn.setVisible(bool(self.request.rooms))
-        self.room_notes_toggle_btn.toggled.connect(self._on_toggle_room_notes)
-        self._update_room_notes_toggle_text()
-        note_layout.addWidget(self.room_notes_toggle_btn)
-        note_layout.addWidget(self.room_notes_container)
-        root.addWidget(note_group)
-
-    def _has_any_advanced_party_or_billing_data(self) -> bool:
-        """Indica se la richiesta contiene dati avanzati (ospite diverso, azienda/agenzia, fatturazione, segmento, tag, voucher o PA) (`_has_any_advanced_party_or_billing_data`).
-
-        Returns:
-            bool: `True` se almeno un campo della sezione avanzata è valorizzato.
-        """
-        r = self.request
-        return bool(
-            getattr(r, "booker_differs_from_guest", False)
-            or getattr(r, "company_name", None)
-            or getattr(r, "company_id", None)
-            or getattr(r, "agency_name", None)
-            or getattr(r, "agency_id", None)
-            or getattr(r, "billing_info", None)
-            or getattr(r, "fiscal_type_for_advances", None)
-            or getattr(r, "market_segment_id", None)
-            or getattr(r, "tags_ids", ())
-            or getattr(r, "voucher", None)
-            or getattr(r, "pa_cig", None)
-            or getattr(r, "pa_cup", None)
-            or getattr(r, "pa_order", None)
-            or getattr(r, "pa_id_documento", None)
-        )
-
-    def _update_advanced_parties_toggle_text(self) -> None:
-        """Aggiorna l'etichetta del pulsante collassabile della sezione anagrafiche, fatturazione e PA (`_update_advanced_parties_toggle_text`)."""
-        btn = getattr(self, "advanced_parties_toggle_btn", None)
-        if btn is None:
-            return
-        expanded = btn.isChecked()
-        arrow = "▲" if expanded else "▼"
-        active_badges: list[str] = []
-        if hasattr(self, "booker_differs_cb") and self.booker_differs_cb.isChecked():
-            active_badges.append(self.tr("Ospite ≠ Prenotante"))
-        if hasattr(self, "company_name_edit") and (self.company_name_edit.text().strip() or self._selected_company_id):
-            active_badges.append(self.tr("Azienda"))
-        if hasattr(self, "agency_name_edit") and (self.agency_name_edit.text().strip() or self._selected_agency_id):
-            active_badges.append(self.tr("Agenzia/TO"))
-        if hasattr(self, "enable_billing_cb") and self.enable_billing_cb.isChecked():
-            active_badges.append(self.tr("Fatturazione"))
-        if hasattr(self, "market_segment_combo") and str(self.market_segment_combo.currentData() or "").strip():
-            active_badges.append(self.tr("Segmento"))
-        if hasattr(self, "tags_list_widget") and self._get_selected_tag_ids():
-            active_badges.append(f"{len(self._get_selected_tag_ids())} Tag")
-        if hasattr(self, "voucher_edit") and self.voucher_edit.text().strip():
-            active_badges.append(self.tr("Voucher"))
-        if hasattr(self, "pa_fields_cb") and self.pa_fields_cb.isChecked():
-            active_badges.append("PA")
-        suffix = f" ({', '.join(active_badges)})" if active_badges else f" ({self.tr('opzionali')})"
-        btn.setText(
-            f"🏢 {self.tr('Ospite ≠ Prenotante, Azienda/Agenzia, Dati Fatturazione, Segmento, Tag & PA')}{suffix} {arrow}"
-        )
-
-    def _on_toggle_advanced_parties(self, checked: bool) -> None:
-        """Mostra o nasconde il pannello unificato anagrafiche, fatturazione, segmento, tag e PA (`_on_toggle_advanced_parties`).
-
-        Args:
-            checked (bool): `True` per espandere il pannello.
-        """
-        if hasattr(self, "advanced_parties_container"):
-            self.advanced_parties_container.setVisible(bool(checked))
-            if checked:
-                screen = QApplication.primaryScreen()
-                max_h = (screen.availableGeometry().height() - 50) if screen is not None else 860
-                desired_h = min(max_h, max(self.height(), 820))
-                if desired_h > self.height():
-                    self.resize(self.width(), desired_h)
-        self._update_advanced_parties_toggle_text()
-
-    def _update_party_link_badges(self) -> None:
-        """Aggiorna i badge grafici di collegamento diretto ID PMS per Azienda, Agenzia e Ospite (`_update_party_link_badges`)."""
-        if hasattr(self, "company_id_badge_lbl"):
-            linked = bool(self._selected_company_id)
-            self.company_id_badge_lbl.setVisible(linked)
-            self.company_id_badge_lbl.setText(self.tr("✓ PMS"))
-            self.company_id_badge_lbl.setToolTip(f"ID Azienda TeamSystem: {self._selected_company_id}")
-        if hasattr(self, "agency_id_badge_lbl"):
-            linked_a = bool(self._selected_agency_id)
-            self.agency_id_badge_lbl.setVisible(linked_a)
-            self.agency_id_badge_lbl.setText(self.tr("✓ PMS"))
-            self.agency_id_badge_lbl.setToolTip(f"ID Agenzia TeamSystem: {self._selected_agency_id}")
-        if hasattr(self, "main_guest_id_badge_lbl"):
-            linked_g = bool(self._selected_main_guest_id)
-            self.main_guest_id_badge_lbl.setVisible(linked_g)
-            self.main_guest_id_badge_lbl.setText(self.tr("✓ PMS"))
-            self.main_guest_id_badge_lbl.setToolTip(f"ID Ospite TeamSystem: {self._selected_main_guest_id}")
-
-    def _build_parties_and_billing_group(self, root: QVBoxLayout) -> None:
-        """Costruisce la sezione unificata per tutte le prenotazioni: Prenotante ≠ Ospite, Azienda, Agenzia, Fatturazione, Segmento, Tag, Voucher e PA (`_build_parties_and_billing_group`).
-
-        Args:
-            root (QVBoxLayout): Layout principale del dialogo.
-        """
-        expand_initially = self._has_any_advanced_party_or_billing_data()
-
-        self.advanced_parties_toggle_btn = QPushButton()
-        self.advanced_parties_toggle_btn.setCheckable(True)
-        self.advanced_parties_toggle_btn.setChecked(expand_initially)
-        self.advanced_parties_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.advanced_parties_toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; background-color: #f8fafc; border: 1px solid #cbd5e1; "
-            "border-radius: 5px; padding: 6px 10px; font-weight: 500; font-size: 12px; color: #334155; } "
-            "QPushButton:checked { background-color: #eef2ff; border-color: #6366f1; color: #3730a3; font-weight: bold; }"
-        )
-
-        self.advanced_parties_container = QFrame()
-        self.advanced_parties_container.setStyleSheet(
-            "QFrame { background-color: #f8fafc; border: 1px solid #c7d2fe; border-radius: 6px; }"
-        )
-        outer_vbox = QVBoxLayout(self.advanced_parties_container)
-        outer_vbox.setContentsMargins(6, 4, 6, 4)
-        outer_vbox.setSpacing(4)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-        scroll.setMinimumHeight(145)
-        scroll.setMaximumHeight(265)
-
-        holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
-        vbox = QVBoxLayout(holder)
-        vbox.setContentsMargins(4, 2, 6, 4)
-        vbox.setSpacing(6)
-
-        field_style = (
-            "QLineEdit, QComboBox { font-weight: normal; font-size: 11px; padding: 3px 6px; "
-            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #0f172a; }"
-        )
-        btn_search_style = (
-            "QPushButton { padding: 3px 7px; font-weight: bold; font-size: 11px; "
-            "border: 1px solid #0ea5e9; border-radius: 4px; background-color: #e0f2fe; color: #0369a1; } "
-            "QPushButton:hover { background-color: #bae6fd; }"
-        )
-        btn_clear_style = (
-            "QPushButton { padding: 2px 6px; font-weight: bold; font-size: 11px; "
-            "border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff; color: #64748b; } "
-            "QPushButton:hover { background-color: #fee2e2; color: #b91c1c; }"
-        )
-        badge_style = (
-            "font-weight: bold; font-size: 10px; color: #166534; background-color: #dcfce7; "
-            "border: 1px solid #86efac; border-radius: 3px; padding: 1px 5px;"
-        )
-        lbl_style = "font-weight: normal; font-size: 11px; color: #334155; border: none; background: transparent;"
-
-        # --- A. Prenotante ≠ Ospite Principale ---
-        init_diff_guest = bool(getattr(self.request, "booker_differs_from_guest", False))
-        self.booker_differs_cb = QCheckBox(
-            self.tr("Ospite principale diverso dal Prenotante ({booker})").format(
-                booker=self.request.pms_customer_full_name
-            )
-        )
-        self.booker_differs_cb.setChecked(init_diff_guest)
-        self.booker_differs_cb.setStyleSheet("font-weight: bold; font-size: 11px; color: #0f766e;")
-        self.booker_differs_cb.setToolTip(
-            self.tr(
-                "Su TeamSystem separa Prenotante (customerPersonId) e Ospite effettivo (mainGuestId): "
-                "utile quando prenota una segreteria, un'azienda o un familiare per un'altra persona."
-            )
-        )
-        vbox.addWidget(self.booker_differs_cb)
-
-        self.main_guest_row_widget = QWidget()
-        mg_row = QHBoxLayout(self.main_guest_row_widget)
-        mg_row.setContentsMargins(16, 0, 0, 0)
-        mg_row.setSpacing(6)
-
-        self.main_guest_first_name_edit = QLineEdit(str(getattr(self.request, "main_guest_first_name", None) or ""))
-        self.main_guest_first_name_edit.setPlaceholderText(self.tr("Nome Ospite *"))
-        self.main_guest_last_name_edit = QLineEdit(str(getattr(self.request, "main_guest_last_name", None) or ""))
-        self.main_guest_last_name_edit.setPlaceholderText(self.tr("Cognome Ospite *"))
-        self.main_guest_email_edit = QLineEdit(str(getattr(self.request, "main_guest_email", None) or ""))
-        self.main_guest_email_edit.setPlaceholderText(self.tr("Email Ospite (opz.)"))
-        self.main_guest_phone_edit = QLineEdit(str(getattr(self.request, "main_guest_phone", None) or ""))
-        self.main_guest_phone_edit.setPlaceholderText(self.tr("Tel. Ospite (opz.)"))
-        for ed in (
-            self.main_guest_first_name_edit,
-            self.main_guest_last_name_edit,
-            self.main_guest_email_edit,
-            self.main_guest_phone_edit,
-        ):
-            ed.setStyleSheet(field_style)
-            mg_row.addWidget(ed, 1)
-
-        def _clear_mg_id(_txt: str) -> None:
-            self._selected_main_guest_id = ""
-            self._update_party_link_badges()
-
-        self.main_guest_first_name_edit.textEdited.connect(_clear_mg_id)
-        self.main_guest_last_name_edit.textEdited.connect(_clear_mg_id)
-
-        self.search_main_guest_btn = QPushButton("🔍")
-        self.search_main_guest_btn.setToolTip(self.tr("Cerca anagrafica persona fisica esistente su TeamSystem PMS"))
-        self.search_main_guest_btn.setStyleSheet(btn_search_style)
-        self.search_main_guest_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("PERSON"))
-        mg_row.addWidget(self.search_main_guest_btn)
-
-        self.main_guest_id_badge_lbl = QLabel()
-        self.main_guest_id_badge_lbl.setStyleSheet(badge_style)
-        mg_row.addWidget(self.main_guest_id_badge_lbl)
-
-        self.main_guest_row_widget.setVisible(init_diff_guest)
-        self.booker_differs_cb.toggled.connect(self.main_guest_row_widget.setVisible)
-        self.booker_differs_cb.toggled.connect(lambda _c: self._update_advanced_parties_toggle_text())
-        vbox.addWidget(self.main_guest_row_widget)
-
-        # --- B. Azienda / Società & Agenzia / TO ---
-        comp_row = QHBoxLayout()
-        comp_row.setSpacing(6)
-        lbl_comp = QLabel(self.tr("Azienda / Società:"))
-        lbl_comp.setStyleSheet(lbl_style)
-        lbl_comp.setMinimumWidth(105)
-        self.company_name_edit = QLineEdit(str(getattr(self.request, "company_name", None) or ""))
-        self.company_name_edit.setPlaceholderText(
-            self.tr("Ragione sociale Azienda (customerCompanyId su TeamSystem)")
-        )
-        self.company_name_edit.setStyleSheet(field_style)
-
-        def _on_company_text_edited(_txt: str) -> None:
-            self._selected_company_id = ""
-            self._update_party_link_badges()
-            self._update_advanced_parties_toggle_text()
-
-        self.company_name_edit.textEdited.connect(_on_company_text_edited)
-        self.company_name_edit.textChanged.connect(lambda _t: self._update_advanced_parties_toggle_text())
-
-        self.search_company_btn = QPushButton(self.tr("🔍 Cerca PMS"))
-        self.search_company_btn.setStyleSheet(btn_search_style)
-        self.search_company_btn.setToolTip(
-            self.tr("Cerca un'azienda già registrata su TeamSystem (precompila anche P.IVA, SDI, PEC e indirizzo)")
-        )
-        self.search_company_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("COMPANY"))
-
-        self.clear_company_btn = QPushButton("✕")
-        self.clear_company_btn.setFixedWidth(24)
-        self.clear_company_btn.setStyleSheet(btn_clear_style)
-        self.clear_company_btn.setToolTip(self.tr("Scollega Azienda"))
-        self.clear_company_btn.clicked.connect(self._clear_company_selection)
-
-        self.company_id_badge_lbl = QLabel()
-        self.company_id_badge_lbl.setStyleSheet(badge_style)
-
-        comp_row.addWidget(lbl_comp)
-        comp_row.addWidget(self.company_name_edit, 1)
-        comp_row.addWidget(self.search_company_btn)
-        comp_row.addWidget(self.clear_company_btn)
-        comp_row.addWidget(self.company_id_badge_lbl)
-        vbox.addLayout(comp_row)
-
-        ag_row = QHBoxLayout()
-        ag_row.setSpacing(6)
-        lbl_ag = QLabel(self.tr("Agenzia / TO:"))
-        lbl_ag.setStyleSheet(lbl_style)
-        lbl_ag.setMinimumWidth(105)
-        self.agency_name_edit = QLineEdit(str(getattr(self.request, "agency_name", None) or ""))
-        self.agency_name_edit.setPlaceholderText(self.tr("Nome Agenzia o Tour Operator (agencyId su TeamSystem)"))
-        self.agency_name_edit.setStyleSheet(field_style)
-
-        def _on_agency_text_edited(_txt: str) -> None:
-            self._selected_agency_id = ""
-            self._update_party_link_badges()
-            self._update_advanced_parties_toggle_text()
-
-        self.agency_name_edit.textEdited.connect(_on_agency_text_edited)
-        self.agency_name_edit.textChanged.connect(lambda _t: self._update_advanced_parties_toggle_text())
-
-        self.agency_iata_edit = QLineEdit(str(getattr(self.request, "agency_iata_code", None) or ""))
-        self.agency_iata_edit.setPlaceholderText("IATA")
-        self.agency_iata_edit.setMaximumWidth(82)
-        self.agency_iata_edit.setStyleSheet(field_style)
-
-        self.search_agency_btn = QPushButton(self.tr("🔍 Cerca PMS"))
-        self.search_agency_btn.setStyleSheet(btn_search_style)
-        self.search_agency_btn.setToolTip(self.tr("Cerca un'agenzia/TO già presente su TeamSystem"))
-        self.search_agency_btn.clicked.connect(lambda _c=False: self.search_pms_customer_for_role("AGENCY"))
-
-        self.clear_agency_btn = QPushButton("✕")
-        self.clear_agency_btn.setFixedWidth(24)
-        self.clear_agency_btn.setStyleSheet(btn_clear_style)
-        self.clear_agency_btn.setToolTip(self.tr("Scollega Agenzia / TO"))
-        self.clear_agency_btn.clicked.connect(self._clear_agency_selection)
-
-        self.agency_id_badge_lbl = QLabel()
-        self.agency_id_badge_lbl.setStyleSheet(badge_style)
-
-        ag_row.addWidget(lbl_ag)
-        ag_row.addWidget(self.agency_name_edit, 1)
-        ag_row.addWidget(self.agency_iata_edit)
-        ag_row.addWidget(self.search_agency_btn)
-        ag_row.addWidget(self.clear_agency_btn)
-        ag_row.addWidget(self.agency_id_badge_lbl)
-        vbox.addLayout(ag_row)
-
-        # --- C. Dati di Fatturazione (opzionali) ---
-        init_billing = getattr(self.request, "billing_info", None)
-        has_init_billing = bool(
-            init_billing is not None
-            and (getattr(init_billing, "name", "") or getattr(init_billing, "has_any_fiscal_data", False))
-        )
-        bill_hdr_row = QHBoxLayout()
-        bill_hdr_row.setSpacing(8)
-        self.enable_billing_cb = QCheckBox(
-            self.tr("Inserisci / Aggiorna Dati di Fatturazione (P.IVA, CF, SDI, PEC, Indirizzo)")
-        )
-        self.enable_billing_cb.setChecked(has_init_billing)
-        self.enable_billing_cb.setStyleSheet("font-weight: bold; font-size: 11px; color: #1d4ed8;")
-        bill_hdr_row.addWidget(self.enable_billing_cb)
-
-        lbl_bt = QLabel(self.tr("Intestatario:"))
-        lbl_bt.setStyleSheet(lbl_style)
-        self.billing_target_combo = QComboBox()
-        self.billing_target_combo.setStyleSheet(field_style)
-        self.billing_target_combo.addItem(self.tr("Azienda / Società"), "COMPANY")
-        self.billing_target_combo.addItem(self.tr("Agenzia / Tour Operator"), "AGENCY")
-        self.billing_target_combo.addItem(self.tr("Persona Fisica (Prenotante)"), "PERSON")
-        if init_billing is not None:
-            idx_bt = self.billing_target_combo.findData(str(init_billing.target or "COMPANY").upper())
-            if idx_bt >= 0:
-                self.billing_target_combo.setCurrentIndex(idx_bt)
-        self.billing_target_combo.setEnabled(has_init_billing)
-        bill_hdr_row.addWidget(lbl_bt)
-        bill_hdr_row.addWidget(self.billing_target_combo)
-        bill_hdr_row.addStretch()
-        vbox.addLayout(bill_hdr_row)
-
-        self.billing_fields_container = QWidget()
-        bf_vbox = QVBoxLayout(self.billing_fields_container)
-        bf_vbox.setContentsMargins(16, 2, 0, 2)
-        bf_vbox.setSpacing(4)
-
-        b_row1 = QHBoxLayout()
-        b_row1.setSpacing(6)
-        self.billing_name_edit = QLineEdit(str(getattr(init_billing, "name", "") or ""))
-        self.billing_name_edit.setPlaceholderText(self.tr("Ragione Sociale / Intestatario Fattura"))
-        self.billing_vat_edit = QLineEdit(str(getattr(init_billing, "vat_number", "") or ""))
-        self.billing_vat_edit.setPlaceholderText(self.tr("Partita IVA (es. IT01234567890)"))
-        self.billing_cf_edit = QLineEdit(str(getattr(init_billing, "fiscal_code", "") or ""))
-        self.billing_cf_edit.setPlaceholderText(self.tr("Codice Fiscale"))
-        for ed, stretch in ((self.billing_name_edit, 2), (self.billing_vat_edit, 1), (self.billing_cf_edit, 1)):
-            ed.setStyleSheet(field_style)
-            b_row1.addWidget(ed, stretch)
-        bf_vbox.addLayout(b_row1)
-
-        b_row2 = QHBoxLayout()
-        b_row2.setSpacing(6)
-        self.billing_sdi_edit = QLineEdit(str(getattr(init_billing, "sdi_code", "") or ""))
-        self.billing_sdi_edit.setPlaceholderText(self.tr("Codice SDI (6-7 car.)"))
-        self.billing_sdi_edit.setMaxLength(7)
-        self.billing_sdi_edit.setMaximumWidth(125)
-        self.billing_pec_edit = QLineEdit(str(getattr(init_billing, "pec_email", "") or ""))
-        self.billing_pec_edit.setPlaceholderText(self.tr("PEC (fatturazione elettronica)"))
-        self.billing_email_edit = QLineEdit(str(getattr(init_billing, "email", "") or ""))
-        self.billing_email_edit.setPlaceholderText(self.tr("Email fatturazione (opz.)"))
-        self.billing_phone_edit = QLineEdit(str(getattr(init_billing, "phone", "") or ""))
-        self.billing_phone_edit.setPlaceholderText(self.tr("Telefono (opz.)"))
-        self.billing_phone_edit.setMaximumWidth(125)
-        for ed in (self.billing_sdi_edit, self.billing_pec_edit, self.billing_email_edit, self.billing_phone_edit):
-            ed.setStyleSheet(field_style)
-        b_row2.addWidget(self.billing_sdi_edit)
-        b_row2.addWidget(self.billing_pec_edit, 1)
-        b_row2.addWidget(self.billing_email_edit, 1)
-        b_row2.addWidget(self.billing_phone_edit)
-        bf_vbox.addLayout(b_row2)
-
-        b_row3 = QHBoxLayout()
-        b_row3.setSpacing(6)
-        self.billing_address_edit = QLineEdit(str(getattr(init_billing, "address", "") or ""))
-        self.billing_address_edit.setPlaceholderText(self.tr("Indirizzo (Via/Piazza e civico)"))
-        self.billing_postal_edit = QLineEdit(str(getattr(init_billing, "postal_code", "") or ""))
-        self.billing_postal_edit.setPlaceholderText("CAP")
-        self.billing_postal_edit.setMaximumWidth(76)
-        self.billing_city_edit = QLineEdit(str(getattr(init_billing, "city", "") or ""))
-        self.billing_city_edit.setPlaceholderText(self.tr("Comune / Città"))
-        self.billing_province_edit = QLineEdit(str(getattr(init_billing, "province", "") or ""))
-        self.billing_province_edit.setPlaceholderText("Prov.")
-        self.billing_province_edit.setMaxLength(2)
-        self.billing_province_edit.setMaximumWidth(52)
-        self.billing_country_edit = QLineEdit(str(getattr(init_billing, "country_iso", "") or "IT"))
-        self.billing_country_edit.setPlaceholderText("ISO")
-        self.billing_country_edit.setMaxLength(2)
-        self.billing_country_edit.setMaximumWidth(46)
-        for ed in (
-            self.billing_address_edit,
-            self.billing_postal_edit,
-            self.billing_city_edit,
-            self.billing_province_edit,
-            self.billing_country_edit,
-        ):
-            ed.setStyleSheet(field_style)
-        b_row3.addWidget(self.billing_address_edit, 2)
-        b_row3.addWidget(self.billing_postal_edit)
-        b_row3.addWidget(self.billing_city_edit, 1)
-        b_row3.addWidget(self.billing_province_edit)
-        b_row3.addWidget(self.billing_country_edit)
-        bf_vbox.addLayout(b_row3)
-
-        b_row4 = QHBoxLayout()
-        b_row4.setSpacing(10)
-        self.billing_split_payment_cb = QCheckBox(self.tr("Split Payment (PA)"))
-        self.billing_split_payment_cb.setChecked(bool(getattr(init_billing, "split_payment", False)))
-        self.billing_split_payment_cb.setStyleSheet("font-weight: normal; font-size: 11px; color: #334155;")
-        self.billing_physical_person_cb = QCheckBox(self.tr("Ditta individuale / Persona fisica P.IVA"))
-        self.billing_physical_person_cb.setChecked(bool(getattr(init_billing, "physical_person", False)))
-        self.billing_physical_person_cb.setStyleSheet("font-weight: normal; font-size: 11px; color: #334155;")
-
-        lbl_fta = QLabel(self.tr("Acconti:"))
-        lbl_fta.setStyleSheet(lbl_style)
-        self.fiscal_advances_combo = QComboBox()
-        self.fiscal_advances_combo.setStyleSheet(field_style)
-        self.fiscal_advances_combo.addItem(self.tr("Predefinito PMS"), "")
-        self.fiscal_advances_combo.addItem(self.tr("Fattura (INVOICE)"), "INVOICE")
-        self.fiscal_advances_combo.addItem(self.tr("Ricevuta / Scontrino (RECEIPT)"), "RECEIPT")
-        self.fiscal_advances_combo.addItem(self.tr("Non Fiscale (NON_FISCAL)"), "NON_FISCAL")
-        init_fta = str(getattr(self.request, "fiscal_type_for_advances", None) or "").strip().upper()
-        if init_fta:
-            idx_fta = self.fiscal_advances_combo.findData(init_fta)
-            if idx_fta >= 0:
-                self.fiscal_advances_combo.setCurrentIndex(idx_fta)
-
-        b_row4.addWidget(self.billing_split_payment_cb)
-        b_row4.addWidget(self.billing_physical_person_cb)
-        b_row4.addWidget(lbl_fta)
-        b_row4.addWidget(self.fiscal_advances_combo)
-        b_row4.addStretch()
-        bf_vbox.addLayout(b_row4)
-
-        self.billing_fields_container.setVisible(has_init_billing)
-
-        def _on_billing_toggled(checked: bool) -> None:
-            self.billing_fields_container.setVisible(bool(checked))
-            self.billing_target_combo.setEnabled(bool(checked))
-            if checked and not self.billing_name_edit.text().strip():
-                tgt = str(self.billing_target_combo.currentData() or "COMPANY")
-                if tgt == "COMPANY" and self.company_name_edit.text().strip():
-                    self.billing_name_edit.setText(self.company_name_edit.text().strip())
-                elif tgt == "AGENCY" and self.agency_name_edit.text().strip():
-                    self.billing_name_edit.setText(self.agency_name_edit.text().strip())
-                elif tgt == "PERSON":
-                    self.billing_name_edit.setText(self.request.pms_customer_full_name)
-            self._update_advanced_parties_toggle_text()
-
-        self.enable_billing_cb.toggled.connect(_on_billing_toggled)
-        vbox.addWidget(self.billing_fields_container)
-
-        # --- D. Segmento Mercato, Voucher, Tag PMS & Campi PA ---
-        cls_row = QHBoxLayout()
-        cls_row.setSpacing(6)
-        self.market_segment_lbl = QLabel(self.tr("Segmento Mercato:"))
-        self.market_segment_lbl.setStyleSheet(lbl_style)
-        self.market_segment_lbl.setMinimumWidth(105)
-        self.market_segment_combo = QComboBox()
-        self.market_segment_combo.setMinimumWidth(155)
-        self.market_segment_combo.setStyleSheet(field_style)
-        self.market_segment_combo.addItem(self.tr("Nessuno"), "")
-        req_seg = str(getattr(self.request, "market_segment_id", None) or "").strip()
-        if req_seg:
-            self.market_segment_combo.addItem(req_seg, req_seg)
-            self.market_segment_combo.setCurrentIndex(1)
-        self.market_segment_combo.currentIndexChanged.connect(lambda _i: self._update_advanced_parties_toggle_text())
-
-        self.refresh_metadata_btn = QPushButton("↻")
-        self.refresh_metadata_btn.setFixedWidth(26)
-        self.refresh_metadata_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_metadata_btn.setToolTip(
-            self.tr("Ricarica Segmenti di Mercato e Tag prenotazione da TeamSystem PMS")
-        )
-        self.refresh_metadata_btn.setStyleSheet(
-            "QPushButton { padding: 2px; font-weight: bold; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; background-color: #ffffff; color: #334155; } "
-            "QPushButton:hover { background-color: #e2e8f0; }"
-        )
-        self.refresh_metadata_btn.clicked.connect(lambda _c=False: self.refresh_pms_reservation_metadata())
-
-        lbl_vouch = QLabel(self.tr("Voucher / Rif.:"))
-        lbl_vouch.setStyleSheet(lbl_style)
-        self.voucher_edit = QLineEdit(str(getattr(self.request, "voucher", None) or ""))
-        self.voucher_edit.setPlaceholderText(self.tr("Numero voucher agenzia / ordine"))
-        self.voucher_edit.setStyleSheet(field_style)
-        self.voucher_edit.textChanged.connect(lambda _t: self._update_advanced_parties_toggle_text())
-
-        cls_row.addWidget(self.market_segment_lbl)
-        cls_row.addWidget(self.market_segment_combo, 1)
-        cls_row.addWidget(self.refresh_metadata_btn)
-        cls_row.addWidget(lbl_vouch)
-        cls_row.addWidget(self.voucher_edit, 1)
-        vbox.addLayout(cls_row)
-
-        # Tag PMS (multi-selezione)
+        self.note_edit.setPlaceholderText(self.tr("Inserisci eventuali note generali per il ricevimento o il PMS..."))
+        self.note_edit.setMinimumHeight(88)
+        self.note_edit.setMaximumHeight(140)
+        body.addWidget(make_field_block(self.tr("Nota Principale Prenotazione"), self.note_edit))
+
+        # Tag PMS (multi-selezione, mostrato solo se presenti o caricati)
         self.tags_row_widget = QWidget()
-        tags_row = QHBoxLayout(self.tags_row_widget)
-        tags_row.setContentsMargins(0, 0, 0, 0)
-        tags_row.setSpacing(6)
-        lbl_tags = QLabel(self.tr("Tag PMS:"))
-        lbl_tags.setStyleSheet(lbl_style)
-        lbl_tags.setMinimumWidth(105)
+        self.tags_row_widget.setObjectName("pmsTransparentBox")
+        tags_vbox = QVBoxLayout(self.tags_row_widget)
+        tags_vbox.setContentsMargins(0, 2, 0, 0)
+        tags_vbox.setSpacing(4)
+
         self.tags_list_widget = QListWidget()
+        self.tags_list_widget.setObjectName("pmsTagsList")
         self.tags_list_widget.setFlow(QListWidget.Flow.LeftToRight)
         self.tags_list_widget.setWrapping(True)
         self.tags_list_widget.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.tags_list_widget.setMaximumHeight(54)
-        self.tags_list_widget.setStyleSheet(
-            "QListWidget { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; "
-            "font-size: 11px; font-weight: normal; padding: 2px; }"
-        )
+        self.tags_list_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.tags_list_widget.setFixedHeight(48)
+
         init_tags = [str(t).strip() for t in (getattr(self.request, "tags_ids", ()) or ()) if str(t or "").strip()]
         for tid in init_tags:
             it = QListWidgetItem(tid)
@@ -1794,78 +2239,267 @@ class PmsInsertDialog(QDialog):
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Checked)
             self.tags_list_widget.addItem(it)
-        self.tags_list_widget.itemChanged.connect(lambda _it: self._update_advanced_parties_toggle_text())
-        tags_row.addWidget(lbl_tags)
-        tags_row.addWidget(self.tags_list_widget, 1)
+        self.tags_list_widget.itemChanged.connect(lambda _it: self._refresh_live_summary())
+
+        tags_vbox.addWidget(make_field_block(self.tr("Tag Prenotazione PMS"), self.tags_list_widget))
         self.tags_row_widget.setVisible(bool(init_tags))
-        vbox.addWidget(self.tags_row_widget)
+        body.addWidget(self.tags_row_widget)
 
-        # Campi Pubblica Amministrazione (CIG / CUP / Ordine / ID Documento)
-        has_init_pa = bool(
-            any(
-                str(getattr(self.request, k, None) or "").strip()
-                for k in ("pa_cig", "pa_cup", "pa_order", "pa_id_documento")
-            )
-        )
-        self.pa_fields_cb = QCheckBox(
-            self.tr("Pubblica Amministrazione — Codici PA (CIG, CUP, N. Ordine, ID Documento)")
-        )
-        self.pa_fields_cb.setChecked(has_init_pa)
-        self.pa_fields_cb.setStyleSheet("font-weight: normal; font-size: 11px; color: #475569;")
-        vbox.addWidget(self.pa_fields_cb)
+        parent_layout.addWidget(card)
 
-        self.pa_fields_container = QWidget()
-        pa_row = QHBoxLayout(self.pa_fields_container)
-        pa_row.setContentsMargins(16, 0, 0, 0)
-        pa_row.setSpacing(6)
-        self.pa_cig_edit = QLineEdit(str(getattr(self.request, "pa_cig", None) or ""))
-        self.pa_cig_edit.setPlaceholderText("CIG")
-        self.pa_cup_edit = QLineEdit(str(getattr(self.request, "pa_cup", None) or ""))
-        self.pa_cup_edit.setPlaceholderText("CUP")
-        self.pa_order_edit = QLineEdit(str(getattr(self.request, "pa_order", None) or ""))
-        self.pa_order_edit.setPlaceholderText(self.tr("N. Ordine PA"))
-        self.pa_id_doc_edit = QLineEdit(str(getattr(self.request, "pa_id_documento", None) or ""))
-        self.pa_id_doc_edit.setPlaceholderText(self.tr("ID Documento PA"))
-        for ed in (self.pa_cig_edit, self.pa_cup_edit, self.pa_order_edit, self.pa_id_doc_edit):
-            ed.setStyleSheet(field_style)
-            pa_row.addWidget(ed, 1)
-        self.pa_fields_container.setVisible(has_init_pa)
-        self.pa_fields_cb.toggled.connect(self.pa_fields_container.setVisible)
-        self.pa_fields_cb.toggled.connect(lambda _c: self._update_advanced_parties_toggle_text())
-        vbox.addWidget(self.pa_fields_container)
+    # ------------------------------------------------------------------
+    # Right Column — Card A: Riepilogo Folio Live
+    # ------------------------------------------------------------------
 
-        scroll.setWidget(holder)
-        outer_vbox.addWidget(scroll)
-
-        self.advanced_parties_container.setVisible(expand_initially)
-        self.advanced_parties_toggle_btn.toggled.connect(self._on_toggle_advanced_parties)
-        self._update_party_link_badges()
-        self._update_advanced_parties_toggle_text()
-
-        root.addWidget(self.advanced_parties_toggle_btn)
-        root.addWidget(self.advanced_parties_container)
-
-    def _build_options_group(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce opzioni gruppo (`_build_options_group`) di `PmsInsertDialog`.
+    def _build_summary_folio_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card destra di Riepilogo Live Prenotazione, Fatturazione e Quadratura Folio (`_build_summary_folio_card`).
 
         Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
+            parent_layout (QVBoxLayout): Layout verticale della colonna destra.
         """
-        options_group = QGroupBox(self.tr("Opzioni Inserimento PMS"))
-        options_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        options_vbox = QVBoxLayout(options_group)
-        options_vbox.setContentsMargins(10, 6, 10, 6)
-        options_vbox.setSpacing(6)
+        self.folio_balance_badge = QLabel()
+        card, body = make_section_card(
+            self.tr("Riepilogo Prenotazione e Folio"),
+            accent_color="#0F2942",
+            subtitle=self.tr("Anteprima in tempo reale dei dati che verranno trasmessi a TeamSystem PMS."),
+            badge_widget=self.folio_balance_badge,
+        )
 
-        self.deposit_row_container = QWidget()
-        deposit_vbox = QVBoxLayout(self.deposit_row_container)
-        deposit_vbox.setContentsMargins(0, 0, 0, 0)
-        deposit_vbox.setSpacing(4)
+        self.summary_lbl = QLabel()
+        self.summary_lbl.setWordWrap(True)
+        self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.summary_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.summary_lbl.setStyleSheet("color: #0F172A; font-size: 12.5px; line-height: 1.45;")
+        body.addWidget(self.summary_lbl)
 
-        deposit_row = QHBoxLayout()
-        deposit_row.setContentsMargins(0, 0, 0, 0)
-        deposit_row.setSpacing(8)
+        # Box totali contabili stile Folio Gestionale
+        folio_box = QFrame()
+        folio_box.setObjectName("pmsSubCard")
+        fb_lay = QVBoxLayout(folio_box)
+        fb_lay.setContentsMargins(12, 10, 12, 10)
+        fb_lay.setSpacing(4)
 
+        self.folio_breakdown_lbl = QLabel()
+        self.folio_breakdown_lbl.setWordWrap(True)
+        self.folio_breakdown_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.folio_breakdown_lbl.setStyleSheet("color: #0F172A; font-size: 12.5px;")
+        fb_lay.addWidget(self.folio_breakdown_lbl)
+        body.addWidget(folio_box)
+
+        parent_layout.addWidget(card)
+
+    def _refresh_live_summary(self) -> None:
+        """Rigenera in tempo reale l'anteprima folio (anagrafiche, fatturazione, risorse e totali) (`_refresh_live_summary`)."""
+        if not hasattr(self, "summary_lbl"):
+            return
+
+        r = self.request
+        nights = max(1, (r.check_out - r.check_in).days)
+        lines: list[str] = []
+
+        is_grp = (
+            self.is_group_cb.isChecked()
+            if hasattr(self, "is_group_cb")
+            else bool(getattr(r, "is_group", False))
+        )
+        if is_grp:
+            grp_lbl = (
+                (self.group_name_edit.text().strip() if hasattr(self, "group_name_edit") else "")
+                or getattr(r, "group_name", None)
+                or r.pms_customer_full_name
+                or ""
+            ).strip()
+            total_units = sum(max(1, rm.quantity) for rm in r.rooms)
+            lines.append(
+                f"<div style='margin-bottom:6px;'><span style='background-color:#F3E8FF; color:#6B21A8; "
+                f"padding:2px 8px; border-radius:4px; font-weight:700;'>"
+                f"GRUPPO: {html.escape(grp_lbl)} ({total_units} camere)</span></div>"
+            )
+
+        if getattr(r, "is_meeting_only", False):
+            total_days = max(1, (r.check_out - r.check_in).days + 1)
+            if r.check_in == r.check_out:
+                period_html = f"<b>Evento:</b> {r.check_in.strftime('%d/%m/%Y')} (1 giorno)"
+            else:
+                period_html = (
+                    f"<b>Evento:</b> {r.check_in.strftime('%d/%m/%Y')} → "
+                    f"{r.check_out.strftime('%d/%m/%Y')} ({total_days} giorni)"
+                )
+        else:
+            period_html = (
+                f"<b>Soggiorno:</b> {r.check_in.strftime('%d/%m/%Y')} → "
+                f"{r.check_out.strftime('%d/%m/%Y')} ({nights} notti)"
+            )
+
+        lines.append(f"<b>{html.escape(self.tr('Prenotante'))}:</b> {html.escape(r.pms_customer_full_name)}")
+        lines.append(period_html)
+
+        # Ospite principale separato (live)
+        if hasattr(self, "booker_differs_cb") and self.booker_differs_cb.isChecked():
+            mg_last = self.main_guest_last_name_edit.text().strip()
+            mg_first = self.main_guest_first_name_edit.text().strip()
+            mg_disp = f"{mg_last} {mg_first}".strip() or self.tr("Da completare")
+            lines.append(
+                f"<b>{html.escape(self.tr('Ospite effettivo'))}:</b> "
+                f"<span style='color:#0369A1; font-weight:600;'>{html.escape(mg_disp)}</span>"
+            )
+
+        # Azienda / Agenzia (live)
+        comp_txt = self.company_name_edit.text().strip() if hasattr(self, "company_name_edit") else ""
+        if comp_txt:
+            pms_tag = " <span style='color:#166534; font-weight:700;'>[PMS OK]</span>" if self._selected_company_id else ""
+            lines.append(f"<b>{html.escape(self.tr('Azienda'))}:</b> {html.escape(comp_txt)}{pms_tag}")
+
+        ag_txt = self.agency_name_edit.text().strip() if hasattr(self, "agency_name_edit") else ""
+        if ag_txt:
+            iata = self.agency_iata_edit.text().strip().upper() if hasattr(self, "agency_iata_edit") else ""
+            iata_part = f" (IATA {html.escape(iata)})" if iata else ""
+            pms_tag = " <span style='color:#166534; font-weight:700;'>[PMS OK]</span>" if self._selected_agency_id else ""
+            lines.append(f"<b>{html.escape(self.tr('Agenzia / TO'))}:</b> {html.escape(ag_txt)}{iata_part}{pms_tag}")
+
+        # Riepilogo Fatturazione live
+        if hasattr(self, "enable_billing_cb") and self.enable_billing_cb.isChecked():
+            b_name = self.billing_name_edit.text().strip() or comp_txt or ag_txt or r.pms_customer_full_name
+            b_bits: list[str] = []
+            if self.billing_vat_edit.text().strip():
+                b_bits.append(f"P.IVA {html.escape(self.billing_vat_edit.text().strip().upper())}")
+            if self.billing_cf_edit.text().strip():
+                b_bits.append(f"CF {html.escape(self.billing_cf_edit.text().strip().upper())}")
+            if self.billing_sdi_edit.text().strip():
+                b_bits.append(f"SDI {html.escape(self.billing_sdi_edit.text().strip().upper())}")
+            if self.billing_pec_edit.text().strip():
+                b_bits.append(f"PEC {html.escape(self.billing_pec_edit.text().strip())}")
+            loc_parts = [
+                p
+                for p in (
+                    self.billing_city_edit.text().strip(),
+                    f"({self.billing_province_edit.text().strip().upper()})"
+                    if self.billing_province_edit.text().strip()
+                    else "",
+                )
+                if p
+            ]
+            if loc_parts:
+                b_bits.append(html.escape(" ".join(loc_parts)))
+            details_str = f"<br><span style='color:#334155; font-size:11.5px;'>{' · '.join(b_bits)}</span>" if b_bits else ""
+            lines.append(
+                f"<div style='margin:6px 0; padding:6px 9px; background-color:#EFF6FF; "
+                f"border-left:3px solid #1D4ED8; border-radius:4px;'>"
+                f"<b style='color:#1E40AF;'>{html.escape(self.tr('Fatturazione'))}:</b> "
+                f"{html.escape(b_name)}{details_str}</div>"
+            )
+
+        # Pagamento online verificato
+        if r.payment_card_circuit or r.payment_verified_amount:
+            gw_name = (getattr(r, "payment_gateway_name", None) or "").strip()
+            gw_part = f" ({html.escape(gw_name)})" if gw_name else ""
+            amt_txt = f" € {r.payment_verified_amount:.2f}" if r.payment_verified_amount else ""
+            circ_txt = f" · {html.escape(r.payment_card_circuit)}" if r.payment_card_circuit else ""
+            ver_dt = f" · {html.escape(r.payment_verified_at)}" if r.payment_verified_at else ""
+            lines.append(
+                f"<div style='margin:6px 0; padding:6px 9px; background-color:#DCFCE7; "
+                f"border-left:3px solid #15803D; border-radius:4px; color:#166534;'>"
+                f"<b>{html.escape(self.tr('Pagamento Verificato'))}{gw_part}:</b>"
+                f"{amt_txt}{circ_txt}{ver_dt}</div>"
+            )
+
+        # Elenco sintetico camere e sale con badge PMS live
+        selected_charges = self.get_selected_bill_charges()
+        room_totals, meeting_totals = self._compute_effective_resource_totals(bool(selected_charges))
+
+        res_lines: list[str] = []
+        combos = getattr(self, "_room_pms_code_combos", [])
+        for idx, rm in enumerate(r.rooms):
+            qty_txt = f"{rm.quantity}x " if rm.quantity > 1 else ""
+            code_val = (
+                self._extract_pms_code_from_combo(combos[idx])
+                if idx < len(combos)
+                else str(getattr(rm, "pms_room_code", "") or "").strip().upper()
+            )
+            badge = (
+                f" <span style='background-color:#EDE9FE; color:#5B21B6; padding:1px 5px; "
+                f"border-radius:3px; font-weight:700; font-size:11px;'>PMS: {html.escape(code_val)}</span>"
+                if code_val
+                else ""
+            )
+            eff_price = room_totals[idx] if idx < len(room_totals) else rm.agreed_total_price
+            res_lines.append(
+                f"• <b>{qty_txt}{html.escape(rm.room_name)}</b>{badge} — "
+                f"{html.escape(rm.board_basis_name)} — <b>€ {eff_price:.2f}</b>"
+            )
+
+        for idx, mtg in enumerate(getattr(r, "meetings", ()) or ()):
+            eff_m = meeting_totals[idx] if idx < len(meeting_totals) else mtg.agreed_total_price
+            res_lines.append(
+                f"• <b>{html.escape(mtg.meeting_room_name)}</b> "
+                f"({mtg.start_time}–{mtg.end_time}) — <b>€ {eff_m:.2f}</b>"
+            )
+
+        if res_lines:
+            lines.append("<div style='margin-top:6px;'>" + "<br>".join(res_lines) + "</div>")
+
+        self.summary_lbl.setText("<br>".join(lines))
+
+        # Box quadratura folio
+        rooms_sum = sum(room_totals)
+        meetings_sum = sum(meeting_totals)
+        pos_sum = sum(c.total_eur for c in selected_charges)
+        pms_total = rooms_sum + meetings_sum + pos_sum
+
+        rows_html: list[str] = []
+        if r.rooms or rooms_sum > 0:
+            rows_html.append(
+                f"<tr><td style='color:#475569; padding:2px 0;'>{html.escape(self.tr('Alloggi / Camere'))}</td>"
+                f"<td align='right' style='font-weight:600; padding:2px 0;'>€ {rooms_sum:.2f}</td></tr>"
+            )
+        if getattr(r, "meetings", ()) or meetings_sum > 0:
+            rows_html.append(
+                f"<tr><td style='color:#475569; padding:2px 0;'>{html.escape(self.tr('Sale Meeting'))}</td>"
+                f"<td align='right' style='font-weight:600; padding:2px 0;'>€ {meetings_sum:.2f}</td></tr>"
+            )
+        if getattr(r, "bill_charges", ()) or pos_sum > 0:
+            rows_html.append(
+                f"<tr><td style='color:#475569; padding:2px 0;'>{html.escape(self.tr('Addebiti POS selezionati'))}</td>"
+                f"<td align='right' style='font-weight:600; padding:2px 0;'>€ {pos_sum:.2f}</td></tr>"
+            )
+        rows_html.append(
+            f"<tr><td colspan='2' style='border-top:1px solid #CBD5E1; padding-top:4px;'></td></tr>"
+            f"<tr><td style='color:#0F2942; font-weight:700; font-size:13.5px;'>{html.escape(self.tr('Totale Conto PMS'))}</td>"
+            f"<td align='right' style='color:#0F2942; font-weight:700; font-size:14px;'>€ {pms_total:.2f}</td></tr>"
+        )
+        if self.doc_grand_total is not None:
+            rows_html.append(
+                f"<tr><td style='color:#475569; font-size:11.5px; padding-top:2px;'>{html.escape(self.tr('Totale Documento sorgente'))}</td>"
+                f"<td align='right' style='color:#475569; font-size:11.5px; padding-top:2px;'>€ {self.doc_grand_total:.2f}</td></tr>"
+            )
+
+        self.folio_breakdown_lbl.setText(
+            "<table width='100%' cellspacing='0' cellpadding='0'>" + "".join(rows_html) + "</table>"
+        )
+
+        if hasattr(self, "folio_balance_badge"):
+            if self.doc_grand_total is None:
+                self.folio_balance_badge.setText(f"€ {pms_total:.2f}")
+                apply_status_pill_style(self.folio_balance_badge, "info", compact=True)
+            elif abs(pms_total - self.doc_grand_total) <= 0.02:
+                self.folio_balance_badge.setText(self.tr("Quadratura OK"))
+                apply_status_pill_style(self.folio_balance_badge, "success", compact=True)
+            else:
+                diff = pms_total - self.doc_grand_total
+                self.folio_balance_badge.setText(self.tr("Delta {d:+.2f} €").format(d=diff))
+                apply_status_pill_style(self.folio_balance_badge, "warning", compact=True)
+
+    # ------------------------------------------------------------------
+    # Right Column — Card B: Caparra Confirmatoria & Tutela Fiscale
+    # ------------------------------------------------------------------
+
+    def _build_deposit_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Caparra Confirmatoria preservando integralmente la Modalità Assistita (`_build_deposit_card`).
+
+        Args:
+            parent_layout (QVBoxLayout): Layout verticale della colonna destra.
+        """
         verified_amount = float(self.request.payment_verified_amount or 0.0)
         manual_amount = float(getattr(self.request, "deposit_amount", 0.0) or 0.0)
         initial_amount = manual_amount if manual_amount > 0 else verified_amount
@@ -1875,9 +2509,22 @@ class PmsInsertDialog(QDialog):
             and initial_amount > 0
         )
 
-        self.register_deposit_cb = QPushButton(self.tr("Inserisci Caparra Confirmatoria"))
+        self.deposit_status_badge = QLabel()
+        card, body = make_section_card(
+            self.tr("Caparra Confirmatoria"),
+            accent_color="#15803D",
+            subtitle=self.tr("Modalità Assistita attiva di default: nessun documento fiscale viene emesso in automatico."),
+            badge_widget=self.deposit_status_badge,
+        )
+        self.deposit_row_container = card
+
+        self.register_deposit_cb = _configure_non_default_button(
+            QPushButton(self.tr("Inserisci Caparra Confirmatoria"))
+        )
+        self.register_deposit_cb.setObjectName("depositToggle")
         self.register_deposit_cb.setCheckable(True)
-        self.register_deposit_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.register_deposit_cb.setChecked(initial_checked)
+        self.register_deposit_cb.setEnabled(not bool(self.request.is_optioned))
         self.register_deposit_cb.setToolTip(
             self.tr(
                 "Attiva la registrazione della caparra confirmatoria sul conto della prenotazione PMS.\n"
@@ -1885,67 +2532,82 @@ class PmsInsertDialog(QDialog):
                 "senza premere 'Emetti documento' per evitare emissioni fiscali involontarie."
             )
         )
-        self.register_deposit_cb.setChecked(initial_checked)
-        self.register_deposit_cb.setEnabled(not bool(self.request.is_optioned))
-        self.register_deposit_cb.setStyleSheet(
-            "QPushButton { color: #166534; font-weight: bold; background-color: #f0fdf4; "
-            "border: 1px solid #86efac; border-radius: 5px; padding: 4px 10px; } "
-            "QPushButton:hover { background-color: #dcfce7; border-color: #4ade80; } "
-            "QPushButton:checked { color: #ffffff; background-color: #15803d; border: 1px solid #166534; } "
-            "QPushButton:checked:hover { background-color: #166534; } "
-            "QPushButton:disabled { color: #94a3b8; background-color: #f1f5f9; border-color: #cbd5e1; }"
-        )
         self.register_deposit_btn = self.register_deposit_cb
+        body.addWidget(self.register_deposit_cb)
+
+        dep_grid = QGridLayout()
+        dep_grid.setContentsMargins(0, 0, 0, 0)
+        dep_grid.setHorizontalSpacing(10)
 
         self.deposit_amount_lbl = QLabel(self.tr("Importo:"))
-        self.deposit_amount_lbl.setStyleSheet("color: #334155; font-weight: normal;")
         self.deposit_amount_spin = QDoubleSpinBox()
+        install_wheel_guard(self.deposit_amount_spin, self._wheel_guard)
         self.deposit_amount_spin.setDecimals(2)
         self.deposit_amount_spin.setRange(0.0, 999999.99)
         self.deposit_amount_spin.setSingleStep(10.0)
         self.deposit_amount_spin.setSuffix(" €")
         self.deposit_amount_spin.setValue(initial_amount)
-        self.deposit_amount_spin.setMaximumWidth(115)
         self.deposit_amount_spin.setEnabled(initial_checked)
         self.deposit_amount_spin.setToolTip(
             self.tr("Importo della caparra confirmatoria da registrare sul conto della prenotazione.")
         )
-        self.deposit_amount_spin.valueChanged.connect(lambda _v: self._update_estimated_steps())
+        self.deposit_amount_spin.valueChanged.connect(self._on_deposit_amount_changed)
 
         self.deposit_payment_method_lbl = QLabel(self.tr("Modalità:"))
-        self.deposit_payment_method_lbl.setStyleSheet("color: #334155; font-weight: normal;")
         self.deposit_payment_method_combo = QComboBox()
-        self.deposit_payment_method_combo.setMinimumWidth(145)
-        self.deposit_payment_method_combo.setMaximumWidth(215)
+        install_wheel_guard(self.deposit_payment_method_combo, self._wheel_guard)
         self.deposit_payment_method_combo.setEnabled(initial_checked)
-        self.deposit_payment_method_combo.setStyleSheet("font-weight: normal; font-size: 12px;")
         self.deposit_payment_method_combo.setToolTip(
             self.tr(
-                "Modalità di pagamento PMS da applicare alla caparra confirmatoria.\n"
-                "Se la verifica Teya è assente o fallita, seleziona manualmente il metodo utilizzato dall'ospite "
+                "Modalità di pagamento PMS da applicare alla caparra confirmatoria "
                 "(es. Mastercard, Visa, Bonifico, Contanti, Bancomat)."
             )
         )
-        self.deposit_payment_method_combo.currentIndexChanged.connect(
-            self._on_deposit_payment_method_changed
-        )
+        self.deposit_payment_method_combo.currentIndexChanged.connect(self._on_deposit_payment_method_changed)
 
-        self.refresh_payment_methods_btn = QPushButton("↻")
-        self.refresh_payment_methods_btn.setFixedWidth(28)
-        self.refresh_payment_methods_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_payment_methods_btn = _configure_non_default_button(QPushButton("↻"))
+        self.refresh_payment_methods_btn.setObjectName("compactIconBtn")
         self.refresh_payment_methods_btn.setEnabled(initial_checked)
+        self.refresh_payment_methods_btn.setAccessibleName(self.tr("Aggiorna modalità di pagamento PMS"))
         self.refresh_payment_methods_btn.setToolTip(
             self.tr("Aggiorna le modalità di pagamento attive dal PMS tramite Layer 1 API")
         )
-        self.refresh_payment_methods_btn.setStyleSheet(
-            "QPushButton { padding: 3px; font-weight: bold; border: 1px solid #cbd5e1; "
-            "border-radius: 4px; background-color: #f8fafc; color: #334155; } "
-            "QPushButton:hover { background-color: #e2e8f0; } "
-            "QPushButton:disabled { color: #94a3b8; background-color: #f1f5f9; }"
+        self.refresh_payment_methods_btn.clicked.connect(lambda _c=False: self.refresh_pms_payment_methods())
+
+        dep_grid.addWidget(make_field_block(self.tr("Importo Caparra"), self.deposit_amount_spin), 0, 0)
+        dep_grid.addWidget(
+            make_field_block(
+                self.tr("Modalità Pagamento PMS"),
+                self.deposit_payment_method_combo,
+                trailing_widgets=[self.refresh_payment_methods_btn],
+            ),
+            0,
+            1,
         )
-        self.refresh_payment_methods_btn.clicked.connect(
-            lambda _checked=False: self.refresh_pms_payment_methods()
-        )
+        dep_grid.setColumnStretch(0, 2)
+        dep_grid.setColumnStretch(1, 3)
+        body.addLayout(dep_grid)
+
+        self.deposit_validation_lbl = QLabel()
+        self.deposit_validation_lbl.setWordWrap(True)
+        self.deposit_validation_lbl.setStyleSheet("color: #92400E; font-size: 11.5px; font-weight: 600;")
+        self.deposit_validation_lbl.setVisible(False)
+        body.addWidget(self.deposit_validation_lbl)
+
+        self.deposit_payment_source_lbl = QLabel()
+        self.deposit_payment_source_lbl.setWordWrap(True)
+        body.addWidget(self.deposit_payment_source_lbl)
+
+        # Callout tutela fiscale + checkbox emissione automatica (SEMPRE spenta di default!)
+        self.fiscal_guard_frame = QFrame()
+        self.fiscal_guard_frame.setObjectName("pmsFiscalGuardSafe")
+        fg_lay = QVBoxLayout(self.fiscal_guard_frame)
+        fg_lay.setContentsMargins(10, 8, 10, 8)
+        fg_lay.setSpacing(6)
+
+        self.fiscal_mode_info_lbl = QLabel()
+        self.fiscal_mode_info_lbl.setWordWrap(True)
+        fg_lay.addWidget(self.fiscal_mode_info_lbl)
 
         self.auto_emit_deposit_cb = QCheckBox(
             self.tr("Emetti documento automaticamente (conferma fiscale)")
@@ -1964,103 +2626,122 @@ class PmsInsertDialog(QDialog):
             )
         )
         self.auto_emit_deposit_cb.setEnabled(initial_checked)
-        self.auto_emit_deposit_cb.setStyleSheet("color: #9a3412; font-weight: normal;")
+        self.auto_emit_deposit_cb.setStyleSheet("color: #9A3412; font-weight: 600; font-size: 12px;")
+        self.auto_emit_deposit_cb.toggled.connect(lambda _c: self._sync_deposit_visual_state())
+        fg_lay.addWidget(self.auto_emit_deposit_cb)
 
-        self.deposit_payment_source_lbl = QLabel()
-        self.deposit_payment_source_lbl.setStyleSheet("color: #64748b; font-size: 11px; font-weight: normal;")
+        body.addWidget(self.fiscal_guard_frame)
 
         self._populate_payment_methods_combo([], is_live=False)
+        self.register_deposit_cb.toggled.connect(self._on_register_deposit_toggled)
+        self._sync_deposit_visual_state()
 
-        def _on_register_deposit_toggled(checked: bool) -> None:
-            """Gestisce l'evento o il callback relativo a registrazione caparra toggled (`_on_register_deposit_toggled`) di `PmsInsertDialog`.
-
-            Args:
-                checked (bool): Parametro relativo a checked (`checked`).
-            """
-            if self.auto_emit_deposit_cb is not None:
-                self.auto_emit_deposit_cb.setEnabled(checked)
-                if not checked:
-                    self.auto_emit_deposit_cb.setChecked(False)
-            if self.deposit_amount_spin is not None:
-                self.deposit_amount_spin.setEnabled(checked)
-                if checked and self.deposit_amount_spin.value() <= 0.0:
-                    self.deposit_amount_spin.setFocus()
-                    self.deposit_amount_spin.selectAll()
-            if hasattr(self, "deposit_payment_method_combo"):
-                self.deposit_payment_method_combo.setEnabled(checked)
-            if hasattr(self, "refresh_payment_methods_btn"):
-                self.refresh_payment_methods_btn.setEnabled(checked)
-            self._update_estimated_steps()
-
-        self.register_deposit_cb.toggled.connect(_on_register_deposit_toggled)
-        deposit_row.addWidget(self.register_deposit_cb)
-        deposit_row.addWidget(self.deposit_amount_lbl)
-        deposit_row.addWidget(self.deposit_amount_spin)
-        deposit_row.addWidget(self.deposit_payment_method_lbl)
-        deposit_row.addWidget(self.deposit_payment_method_combo)
-        deposit_row.addWidget(self.refresh_payment_methods_btn)
-        deposit_row.addStretch()
-
-        deposit_meta_row = QHBoxLayout()
-        deposit_meta_row.setContentsMargins(0, 0, 0, 0)
-        deposit_meta_row.setSpacing(10)
-        deposit_meta_row.addWidget(self.auto_emit_deposit_cb)
-        deposit_meta_row.addWidget(self.deposit_payment_source_lbl)
-        deposit_meta_row.addStretch()
-
-        deposit_vbox.addLayout(deposit_row)
-        deposit_vbox.addLayout(deposit_meta_row)
         self.deposit_row_container.setVisible(not bool(self.request.is_optioned))
-        options_vbox.addWidget(self.deposit_row_container)
+        parent_layout.addWidget(self.deposit_row_container)
 
-        flags_row = QHBoxLayout()
-        flags_row.setSpacing(14)
+    def _on_register_deposit_toggled(self, checked: bool) -> None:
+        """Sincronizza abilitazione e reset fiscale quando cambia il toggle Caparra Confirmatoria (`_on_register_deposit_toggled`).
+
+        Args:
+            checked (bool): Stato attivo del pulsante `register_deposit_cb`.
+        """
+        if self.auto_emit_deposit_cb is not None:
+            self.auto_emit_deposit_cb.setEnabled(checked)
+            if not checked:
+                self.auto_emit_deposit_cb.setChecked(False)
+        if self.deposit_amount_spin is not None:
+            self.deposit_amount_spin.setEnabled(checked)
+            if checked and self.deposit_amount_spin.value() <= 0.0:
+                self.deposit_amount_spin.setFocus()
+                self.deposit_amount_spin.selectAll()
+        if hasattr(self, "deposit_payment_method_combo"):
+            self.deposit_payment_method_combo.setEnabled(checked)
+        if hasattr(self, "refresh_payment_methods_btn"):
+            self.refresh_payment_methods_btn.setEnabled(checked)
+        self._sync_deposit_visual_state()
+        self._update_estimated_steps()
+        self._run_live_validation()
+
+    def _on_deposit_amount_changed(self, _value: float) -> None:
+        """Aggiorna stima step e validazione inline al variare dell'importo caparra (`_on_deposit_amount_changed`).
+
+        Args:
+            _value (float): Nuovo importo in Euro.
+        """
+        self._update_estimated_steps()
+        self._run_live_validation()
+
+    def _sync_deposit_visual_state(self) -> None:
+        """Aggiorna badge di stato e avviso tutela fiscale nella card Caparra Confirmatoria (`_sync_deposit_visual_state`)."""
+        is_active = bool(hasattr(self, "register_deposit_cb") and self.register_deposit_cb.isChecked())
+        is_auto = bool(is_active and hasattr(self, "auto_emit_deposit_cb") and self.auto_emit_deposit_cb.isChecked())
+
+        if hasattr(self, "register_deposit_cb"):
+            if is_active:
+                self.register_deposit_cb.setIcon(QIcon(resource_path("assets/icons/check.svg")))
+                self.register_deposit_cb.setText(self.tr("Caparra Confirmatoria Attiva"))
+            else:
+                self.register_deposit_cb.setIcon(QIcon())
+                self.register_deposit_cb.setText(self.tr("Inserisci Caparra Confirmatoria"))
+
+        if hasattr(self, "deposit_status_badge"):
+            if not is_active:
+                self.deposit_status_badge.setText(self.tr("Disattivata"))
+                apply_status_pill_style(self.deposit_status_badge, "neutral", compact=True)
+            elif is_auto:
+                self.deposit_status_badge.setText(self.tr("Emissione Automatica"))
+                apply_status_pill_style(self.deposit_status_badge, "warning", compact=True)
+            else:
+                self.deposit_status_badge.setText(self.tr("Modalità Assistita"))
+                apply_status_pill_style(self.deposit_status_badge, "success", compact=True)
+
+        if hasattr(self, "fiscal_guard_frame") and hasattr(self, "fiscal_mode_info_lbl"):
+            target_obj_name = "pmsFiscalGuardWarn" if is_auto else "pmsFiscalGuardSafe"
+            if self.fiscal_guard_frame.objectName() != target_obj_name:
+                self.fiscal_guard_frame.setObjectName(target_obj_name)
+                st = self.fiscal_guard_frame.style()
+                if st is not None:
+                    st.unpolish(self.fiscal_guard_frame)
+                    st.polish(self.fiscal_guard_frame)
+            if is_auto:
+                self.fiscal_mode_info_lbl.setText(
+                    self.tr("Attenzione: verrà richiesta una conferma esplicita prima dell'emissione fiscale automatica.")
+                )
+                self.fiscal_mode_info_lbl.setStyleSheet("color: #92400E; font-size: 11.5px; font-weight: 600;")
+            else:
+                self.fiscal_mode_info_lbl.setText(
+                    self.tr("Tutela fiscale attiva: prepara il deposito sul PMS in bozza senza emettere documenti.")
+                )
+                self.fiscal_mode_info_lbl.setStyleSheet("color: #475569; font-size: 11.5px;")
+
+    # ------------------------------------------------------------------
+    # Right Column — Card C: Modalità Prenotazione & Opzioni
+    # ------------------------------------------------------------------
+
+    def _build_options_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card Modalità Prenotazione (Opzione, Gruppo e Opzioni Tecniche) (`_build_options_card`).
+
+        Args:
+            parent_layout (QVBoxLayout): Layout verticale della colonna destra.
+        """
+        card, body = make_section_card(
+            self.tr("Modalità Prenotazione e Opzioni"),
+            accent_color="#0369A1",
+        )
 
         self.is_optioned_cb = QCheckBox(self.tr("Inserisci come Prenotazione Opzionata"))
         self.is_optioned_cb.setChecked(bool(self.request.is_optioned))
-        self.is_optioned_cb.setStyleSheet("color: #0369a1; font-weight: bold;")
-        flags_row.addWidget(self.is_optioned_cb)
+        self.is_optioned_cb.setStyleSheet("color: #0369A1; font-weight: 700;")
+        body.addWidget(self.is_optioned_cb)
 
-        self.show_browser_cb = QCheckBox(
-            self.tr("Mostra finestra del browser durante l'inserimento")
-        )
-        self.show_browser_cb.setToolTip(
-            self.tr("Mostra la finestra di Chromium durante l'automazione sul PMS per controllo visivo o debug")
-        )
-        self.show_browser_cb.setChecked(not self.initial_headless)
-        self.show_browser_cb.setStyleSheet("font-weight: normal; color: #334155;")
-        flags_row.addWidget(self.show_browser_cb)
-        flags_row.addStretch()
-        options_vbox.addLayout(flags_row)
+        self.opt_dt_container = QFrame()
+        self.opt_dt_container.setObjectName("pmsSubCard")
+        opt_grid = QGridLayout(self.opt_dt_container)
+        opt_grid.setContentsMargins(10, 8, 10, 8)
+        opt_grid.setHorizontalSpacing(10)
 
-        self.group_row_container = QWidget()
-        grp_row = QHBoxLayout(self.group_row_container)
-        grp_row.setContentsMargins(0, 0, 0, 0)
-        grp_row.setSpacing(8)
-        self.is_group_cb = QCheckBox(self.tr("Prenotazione di Gruppo (isGroup su TeamSystem)"))
-        self.is_group_cb.setChecked(bool(getattr(self.request, "is_group", False)))
-        self.is_group_cb.setStyleSheet("color: #6b21a8; font-weight: bold;")
-        grp_row.addWidget(self.is_group_cb)
-        grp_name_lbl = QLabel(self.tr("Nome Gruppo:"))
-        grp_name_lbl.setStyleSheet("font-weight: normal; color: #334155;")
-        grp_row.addWidget(grp_name_lbl)
-        self.group_name_edit = QLineEdit(
-            str(getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "")
-        )
-        self.group_name_edit.setPlaceholderText(self.tr("Denominazione gruppo su TeamSystem PMS"))
-        self.group_name_edit.setMinimumHeight(26)
-        self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
-        self.is_group_cb.toggled.connect(self.group_name_edit.setEnabled)
-        grp_row.addWidget(self.group_name_edit, 1)
-        self.group_row_container.setVisible(bool(getattr(self.request, "is_group", False)))
-        options_vbox.addWidget(self.group_row_container)
-
-        self.opt_dt_container = QWidget()
-        dt_row = QHBoxLayout(self.opt_dt_container)
-        dt_row.setContentsMargins(0, 0, 0, 0)
-        dt_row.setSpacing(8)
-        dt_row.addWidget(QLabel(self.tr("Scadenza Opzione:")))
         self.opt_date_edit = QDateEdit()
+        install_wheel_guard(self.opt_date_edit, self._wheel_guard)
         self.opt_date_edit.setCalendarPopup(True)
         self.opt_date_edit.setDisplayFormat("dd/MM/yyyy")
         if self.request.option_expiration_date:
@@ -2069,140 +2750,207 @@ class PmsInsertDialog(QDialog):
         else:
             self.opt_date_edit.setDate(QDate.currentDate().addDays(3))
         self.opt_date_edit.setEnabled(bool(self.request.is_optioned))
-        dt_row.addWidget(self.opt_date_edit)
 
-        dt_row.addWidget(QLabel(self.tr("Ore (24h):")))
         self.opt_time_edit = QLineEdit(self.request.option_expiration_time or "18:00")
         self.opt_time_edit.setPlaceholderText("HH:MM")
-        self.opt_time_edit.setMaximumWidth(70)
         self.opt_time_edit.setEnabled(bool(self.request.is_optioned))
-        dt_row.addWidget(self.opt_time_edit)
-        dt_row.addStretch()
+
+        opt_grid.addWidget(make_field_block(self.tr("Scadenza Opzione"), self.opt_date_edit), 0, 0)
+        opt_grid.addWidget(make_field_block(self.tr("Ora Rilascio (24h)"), self.opt_time_edit), 0, 1)
+        opt_grid.setColumnStretch(0, 3)
+        opt_grid.setColumnStretch(1, 2)
         self.opt_dt_container.setVisible(bool(self.request.is_optioned))
-        options_vbox.addWidget(self.opt_dt_container)
+        body.addWidget(self.opt_dt_container)
 
-        if getattr(self.request, "meetings", ()):
-            self.meeting_options_container = QWidget()
-            mo_vbox = QVBoxLayout(self.meeting_options_container)
-            mo_vbox.setContentsMargins(0, 2, 0, 0)
-            mo_vbox.setSpacing(5)
+        # Opzione Gruppo (visibile solo se prenotazione di gruppo)
+        self.group_row_container = QFrame()
+        self.group_row_container.setObjectName("pmsSubCard")
+        grp_vbox = QVBoxLayout(self.group_row_container)
+        grp_vbox.setContentsMargins(10, 8, 10, 8)
+        grp_vbox.setSpacing(6)
 
-            mo_row2 = QHBoxLayout()
-            mo_row2.setContentsMargins(0, 0, 0, 0)
-            mo_row2.setSpacing(10)
+        self.is_group_cb = QCheckBox(self.tr("Prenotazione di Gruppo (isGroup su TeamSystem)"))
+        self.is_group_cb.setChecked(bool(getattr(self.request, "is_group", False)))
+        self.is_group_cb.setStyleSheet("color: #6B21A8; font-weight: 700;")
+        grp_vbox.addWidget(self.is_group_cb)
 
-            init_attach = bool(getattr(self.request, "attach_to_existing_reservation", False))
-            self.attach_existing_cb = QCheckBox(
-                self.tr("Collega sale a prenotazione PMS esistente:")
-            )
-            self.attach_existing_cb.setChecked(init_attach)
-            self.attach_existing_cb.setStyleSheet("font-weight: normal; color: #0369a1;")
-            self.attach_existing_cb.setToolTip(
-                self.tr(
-                    "Se attivo, aggiunge le sale meeting via createReservedResource a una prenotazione "
-                    "già presente su TeamSystem invece di crearne una nuova."
-                )
-            )
-            self.attach_pms_code_edit = QLineEdit(
-                str(self.request.existing_pms_code or "") if init_attach else ""
-            )
-            self.attach_pms_code_edit.setPlaceholderText(self.tr("Codice PMS (es. 2026/123)"))
-            self.attach_pms_code_edit.setMaximumWidth(155)
-            self.attach_pms_code_edit.setMinimumHeight(25)
-            self.attach_pms_code_edit.setStyleSheet("font-weight: normal; font-size: 12px;")
-            self.attach_pms_code_edit.setEnabled(init_attach)
-            self.attach_existing_cb.toggled.connect(self._on_attach_existing_toggled)
+        self.group_name_edit = QLineEdit(
+            str(getattr(self.request, "group_name", None) or self.request.pms_customer_full_name or "")
+        )
+        self.group_name_edit.setPlaceholderText(self.tr("Denominazione gruppo su TeamSystem PMS"))
+        self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
+        self.is_group_cb.toggled.connect(self._on_group_toggled)
+        self.group_name_edit.textChanged.connect(lambda _t: self._refresh_live_summary())
+        grp_vbox.addWidget(make_field_block(self.tr("Nome Gruppo"), self.group_name_edit))
 
-            self.allow_meeting_overbooking_cb = QCheckBox(
-                self.tr("Consenti overbooking sale meeting")
-            )
-            self.allow_meeting_overbooking_cb.setChecked(
-                bool(getattr(self.request, "allow_meeting_overbooking", False))
-            )
-            self.allow_meeting_overbooking_cb.setStyleSheet("font-weight: normal; color: #9a3412;")
-            self.allow_meeting_overbooking_cb.setToolTip(
-                self.tr(
-                    "Disattivato di default (overbooking=ERROR): blocca l'inserimento se la sala è già occupata. "
-                    "Attiva solo se desideri forzare la prenotazione in sovrapposizione (overbooking=ALLOW)."
-                )
-            )
+        self.group_row_container.setVisible(bool(getattr(self.request, "is_group", False)))
+        body.addWidget(self.group_row_container)
 
-            conv_cb_existing = getattr(self, "convert_option_cb", None)
-            if conv_cb_existing is not None and conv_cb_existing.isChecked():
-                self.attach_existing_cb.setChecked(False)
-                self.attach_existing_cb.setEnabled(False)
-                self.attach_pms_code_edit.setEnabled(False)
+        # Divulgazione progressiva: Opzioni tecniche (Mostra browser Chromium)
+        show_browser_init = not self.initial_headless
+        self.tech_options_toggle_btn = _configure_non_default_button(QPushButton())
+        self.tech_options_toggle_btn.setObjectName("disclosureToggle")
+        self.tech_options_toggle_btn.setCheckable(True)
+        self.tech_options_toggle_btn.setChecked(show_browser_init)
+        self.tech_options_toggle_btn.toggled.connect(self._on_toggle_tech_options)
+        body.addWidget(self.tech_options_toggle_btn)
 
-            mo_row2.addWidget(self.attach_existing_cb)
-            mo_row2.addWidget(self.attach_pms_code_edit)
-            mo_row2.addWidget(self.allow_meeting_overbooking_cb)
-            mo_row2.addStretch()
-            mo_vbox.addLayout(mo_row2)
+        self.tech_options_container = QWidget()
+        self.tech_options_container.setObjectName("pmsTransparentBox")
+        tech_lay = QVBoxLayout(self.tech_options_container)
+        tech_lay.setContentsMargins(6, 2, 0, 0)
 
-            options_vbox.addWidget(self.meeting_options_container)
-
-        root.addWidget(options_group)
+        self.show_browser_cb = QCheckBox(self.tr("Mostra finestra del browser durante l'inserimento"))
+        self.show_browser_cb.setToolTip(
+            self.tr("Mostra la finestra di Chromium durante l'eventuale fallback visivo o per debug")
+        )
+        self.show_browser_cb.setChecked(show_browser_init)
+        tech_lay.addWidget(self.show_browser_cb)
+        self.tech_options_container.setVisible(show_browser_init)
+        self._update_tech_options_toggle_text()
+        body.addWidget(self.tech_options_container)
 
         self.is_optioned_cb.toggled.connect(self._on_option_settings_changed)
         self.opt_date_edit.dateChanged.connect(lambda _d: self._on_option_settings_changed())
         self.opt_time_edit.textChanged.connect(lambda _t: self._on_option_settings_changed())
 
-    def _build_progress_and_actions(self, root: QVBoxLayout) -> None:
-        """Costruisce e restituisce avanzamento e actions (`_build_progress_and_actions`) di `PmsInsertDialog`.
+        parent_layout.addWidget(card)
+
+    def _on_group_toggled(self, checked: bool) -> None:
+        """Abilita o disabilita il campo nome gruppo e aggiorna l'anteprima (`_on_group_toggled`).
 
         Args:
-            root (QVBoxLayout): Parametro relativo a radice (`root`).
+            checked (bool): Stato della checkbox `is_group_cb`.
         """
-        prog_group = QGroupBox(self.tr("Stato Avanzamento Automazione PMS"))
-        prog_group.setStyleSheet("QGroupBox { font-weight: bold; }")
-        prog_layout = QVBoxLayout(prog_group)
-        prog_layout.setContentsMargins(10, 6, 10, 6)
-        prog_layout.setSpacing(4)
+        if hasattr(self, "group_name_edit"):
+            self.group_name_edit.setEnabled(bool(checked))
+        self._refresh_live_summary()
 
-        status_header_row = QHBoxLayout()
+    def _on_toggle_tech_options(self, checked: bool) -> None:
+        """Mostra o nasconde le opzioni tecniche di automazione (`_on_toggle_tech_options`).
+
+        Args:
+            checked (bool): `True` per mostrare le opzioni tecniche.
+        """
+        if hasattr(self, "tech_options_container"):
+            self.tech_options_container.setVisible(bool(checked))
+        self._update_tech_options_toggle_text()
+
+    def _update_tech_options_toggle_text(self) -> None:
+        """Aggiorna il testo del pulsante di divulgazione opzioni tecniche (`_update_tech_options_toggle_text`)."""
+        btn = getattr(self, "tech_options_toggle_btn", None)
+        if btn is None:
+            return
+        arrow = "▾" if btn.isChecked() else "▸"
+        btn.setText(f"{arrow} {self.tr('Opzioni tecniche automazione')}")
+
+    # ------------------------------------------------------------------
+    # Right Column — Card D: Avanzamento Automazione PMS
+    # ------------------------------------------------------------------
+
+    def _build_progress_card(self, parent_layout: QVBoxLayout) -> None:
+        """Costruisce la card compatta Avanzamento Automazione con registro dettagliato a divulgazione progressiva (`_build_progress_card`).
+
+        Args:
+            parent_layout (QVBoxLayout): Layout verticale della colonna destra.
+        """
+        self.elapsed_lbl = QLabel("00:00")
+        self.elapsed_lbl.setStyleSheet(
+            "color: #334155; background-color: #F1F5F9; border: 1px solid #CBD5E1; "
+            "border-radius: 6px; padding: 2px 8px; font-family: Consolas, monospace; "
+            "font-weight: 700; font-size: 12px;"
+        )
+
+        card, body = make_section_card(
+            self.tr("Avanzamento Automazione PMS"),
+            accent_color="#0284C7",
+            header_actions=[self.elapsed_lbl],
+        )
+
         self.current_step_lbl = QLabel(
-            self.tr("Pronto per l'inserimento. Premi 'Avvia Inserimento in PMS' per iniziare.")
+            self.tr("Pronto per l'inserimento. Verifica i dati e premi il pulsante verde in basso.")
         )
         self.current_step_lbl.setWordWrap(True)
-        self.current_step_lbl.setStyleSheet("color: #334155; font-weight: bold; font-size: 12px;")
-        status_header_row.addWidget(self.current_step_lbl, stretch=1)
-
-        self.elapsed_lbl = QLabel("⏱ 00:00")
-        self.elapsed_lbl.setStyleSheet(
-            "color: #475569; font-family: Consolas, monospace; font-weight: bold; font-size: 12px;"
-        )
-        status_header_row.addWidget(self.elapsed_lbl)
-        prog_layout.addLayout(status_header_row)
+        self.current_step_lbl.setStyleSheet("color: #334155; font-weight: 600; font-size: 12.5px;")
+        body.addWidget(self.current_step_lbl)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, self._compute_estimated_steps())
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("%v / %m fasi (%p%)")
-        self.progress_bar.setMinimumHeight(20)
-        self._set_progress_bar_color("#0284c7")
-        prog_layout.addWidget(self.progress_bar)
+        self._set_progress_bar_color("#0284C7")
+        body.addWidget(self.progress_bar)
+
+        self.log_toggle_btn = _configure_non_default_button(QPushButton())
+        self.log_toggle_btn.setObjectName("disclosureToggle")
+        self.log_toggle_btn.setCheckable(True)
+        self.log_toggle_btn.setChecked(False)
+        self.log_toggle_btn.toggled.connect(self._on_toggle_step_log)
+        body.addWidget(self.log_toggle_btn)
 
         self.step_log = QPlainTextEdit()
+        self.step_log.setObjectName("pmsStepLog")
         self.step_log.setReadOnly(True)
-        self.step_log.setMinimumHeight(80)
+        self.step_log.setMinimumHeight(130)
+        self.step_log.setMaximumHeight(220)
         self.step_log.setPlaceholderText(
             self.tr("Il registro dettagliato delle operazioni sul PMS apparirà qui in tempo reale...")
         )
-        self.step_log.setStyleSheet(
-            "QPlainTextEdit { background-color: #0f172a; color: #e2e8f0; "
-            "font-family: Consolas, 'Courier New', monospace; font-size: 11px; "
-            "border-radius: 6px; padding: 6px; font-weight: normal; }"
+        self.step_log.setVisible(False)
+        self._update_log_toggle_text()
+        body.addWidget(self.step_log)
+
+        parent_layout.addWidget(card)
+
+    def _on_toggle_step_log(self, checked: bool) -> None:
+        """Mostra o nasconde il registro testuale live delle operazioni PMS (`_on_toggle_step_log`).
+
+        Args:
+            checked (bool): `True` per rendere visibile `step_log`.
+        """
+        if hasattr(self, "step_log"):
+            self.step_log.setVisible(bool(checked))
+        self._update_log_toggle_text()
+
+    def _update_log_toggle_text(self) -> None:
+        """Aggiorna il testo del pulsante di espansione del registro operativo (`_update_log_toggle_text`)."""
+        btn = getattr(self, "log_toggle_btn", None)
+        if btn is None:
+            return
+        arrow = "▾" if btn.isChecked() else "▸"
+        btn.setText(
+            f"{arrow} {self.tr('Nascondi registro dettagliato')}"
+            if btn.isChecked()
+            else f"{arrow} {self.tr('Mostra registro dettagliato')}"
         )
-        prog_layout.addWidget(self.step_log)
-        root.addWidget(prog_group, stretch=1)
 
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
+    # ------------------------------------------------------------------
+    # Fixed Footer Bar
+    # ------------------------------------------------------------------
 
-        self.close_btn = QPushButton(self.tr("Annulla"))
-        self.close_btn.setStyleSheet("padding: 8px 18px; font-weight: bold; border-radius: 6px;")
+    def _build_footer_bar(self, root: QVBoxLayout) -> None:
+        """Costruisce la barra azioni fissa inferiore con stato pre-invio e pulsanti primari (`_build_footer_bar`).
+
+        Args:
+            root (QVBoxLayout): Layout radice del dialogo.
+        """
+        footer = QFrame()
+        footer.setObjectName("pmsFooterBar")
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(18, 10, 18, 10)
+        f_lay.setSpacing(12)
+
+        self.preflight_status_lbl = QLabel()
+        self.preflight_status_lbl.setWordWrap(False)
+        apply_status_pill_style(self.preflight_status_lbl, "success")
+        f_lay.addWidget(self.preflight_status_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        f_lay.addStretch(1)
+
+        self.close_btn = _configure_non_default_button(QPushButton(self.tr("Annulla")))
+        self.close_btn.setObjectName("ghostAction")
+        self.close_btn.setMinimumWidth(104)
         self.close_btn.clicked.connect(self.reject)
-        btn_row.addWidget(self.close_btn)
+        f_lay.addWidget(self.close_btn)
 
         if self.request.is_optioned:
             init_btn_txt = self.tr("Inserisci in PMS come Opzione")
@@ -2211,16 +2959,15 @@ class PmsInsertDialog(QDialog):
         else:
             init_btn_txt = self.tr("Avvia Inserimento in PMS")
 
-        self.start_btn = QPushButton(init_btn_txt)
-        self.start_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))
+        self.start_btn = _configure_non_default_button(QPushButton(init_btn_txt))
+        self.start_btn.setObjectName("primaryCta")
+        self.start_btn.setIcon(QIcon(resource_path("assets/icons/check.svg")))
+        self.start_btn.setToolTip(self.tr("Avvia l'invio controllato verso TeamSystem PMS (Ctrl+Invio)"))
+        self.start_btn.clicked.connect(self.start_insertion)
+
         conv_cb = getattr(self, "convert_option_cb", None)
         if conv_cb is not None:
             def _on_conv_toggled(checked: bool) -> None:
-                """Gestisce l'evento o il callback relativo a conv toggled (`_on_conv_toggled`) di `PmsInsertDialog`.
-
-                Args:
-                    checked (bool): Parametro relativo a checked (`checked`).
-                """
                 if checked:
                     self.start_btn.setText(self.tr("Converti Opzione in Confermata nel PMS"))
                     if hasattr(self, "attach_existing_cb"):
@@ -2232,112 +2979,144 @@ class PmsInsertDialog(QDialog):
                     self.start_btn.setText(self.tr("Inserisci Nuova Prenotazione in PMS"))
                     if hasattr(self, "attach_existing_cb"):
                         self.attach_existing_cb.setEnabled(True)
+                self._run_live_validation()
+
             conv_cb.toggled.connect(_on_conv_toggled)
-        self.start_btn.setStyleSheet(
-            "background-color: #7c3aed; color: #ffffff; font-weight: bold; padding: 8px 20px; border-radius: 6px;"
-        )
-        self.start_btn.clicked.connect(self.start_insertion)
-        btn_row.addWidget(self.start_btn)
-        root.addLayout(btn_row)
 
-    def _on_toggle_room_notes(self, checked: bool) -> None:
-        """Gestisce l'evento o il callback relativo a commutazione camera note (`_on_toggle_room_notes`) di `PmsInsertDialog`.
+        f_lay.addWidget(self.start_btn)
+        root.addWidget(footer)
 
-        Args:
-            checked (bool): Parametro relativo a checked (`checked`).
-        """
-        if hasattr(self, "room_notes_container"):
-            self.room_notes_container.setVisible(checked)
-            if checked:
-                screen = QApplication.primaryScreen()
-                max_h = (screen.availableGeometry().height() - 60) if screen is not None else 820
-                desired_h = min(max_h, max(self.height(), 740))
-                if desired_h > self.height():
-                    self.resize(self.width(), desired_h)
-        self._update_room_notes_toggle_text()
+    # ------------------------------------------------------------------
+    # Live Validation & Pre-flight Feedback
+    # ------------------------------------------------------------------
 
-    def _on_room_notes_edited(self) -> None:
-        """Gestisce l'evento o il callback relativo a camera note edited (`_on_room_notes_edited`) di `PmsInsertDialog`.
-        """
-        self._update_room_notes_toggle_text()
-        self._update_estimated_steps()
-
-    def _has_active_room_notes(self) -> bool:
-        """Verifica la condizione relativa a attivo camera note (`_has_active_room_notes`) di `PmsInsertDialog`.
-
-        Returns:
-            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
-        """
-        if hasattr(self, "_room_note_edits") and self._room_note_edits:
-            return any(
-                bool(
-                    ed["stay"].text().strip()
-                    or ed["cleaning"].text().strip()
-                    or ed["meal"].text().strip()
-                )
-                for ed in self._room_note_edits
-            )
-        return any(
-            bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
-            for r in self.request.rooms
-        )
-
-    def _update_room_notes_toggle_text(self) -> None:
-        """Aggiorna e sincronizza camera note commutazione testo (`_update_room_notes_toggle_text`) di `PmsInsertDialog`.
-        """
-        if not hasattr(self, "room_notes_toggle_btn"):
+    def _on_party_or_billing_changed(self) -> None:
+        """Sincronizza anteprima folio live e validazione inline al variare di anagrafiche o fatturazione (`_on_party_or_billing_changed`)."""
+        if not self._ui_ready:
             return
-        has_content = self._has_active_room_notes()
-        expanded = self.room_notes_toggle_btn.isChecked()
-        arrow = "▲" if expanded else "▼"
-        status = f" ({self.tr('compilate')})" if has_content else f" ({self.tr('opzionali')})"
-        self.room_notes_toggle_btn.setText(
-            f"📝 {self.tr('Note Alloggi per Camera (Soggiorno, Pulizia, Pasti)')}{status} {arrow}"
-        )
+        self._refresh_live_summary()
+        self._run_live_validation()
 
-    def _has_active_meeting_notes(self) -> bool:
-        """Verifica se almeno una riga sala meeting contiene note PMS compilate (`_has_active_meeting_notes`).
+    def _run_live_validation(self) -> list[str]:
+        """Valida in tempo reale i campi principali applicando stati visivi inline e aggiornando la barra pre-invio (`_run_live_validation`).
 
         Returns:
-            bool: `True` se presente almeno una nota su una sala meeting, `False` altrimenti.
+            list[str]: Elenco dei messaggi di anomalia attualmente rilevati (vuoto se tutto valido).
         """
-        if getattr(self, "_meeting_row_widgets", None):
-            return any(
-                bool(
-                    entry["stay"].text().strip()
-                    or entry["cleaning"].text().strip()
-                    or entry["meal"].text().strip()
-                )
-                for entry in self._meeting_row_widgets
-            )
-        return any(
-            bool(m.stay_note.strip() or m.cleaning_note.strip() or m.meal_note.strip())
-            for m in (getattr(self.request, "meetings", ()) or ())
-        )
+        issues: list[str] = []
 
-    def _on_attach_existing_toggled(self, checked: bool) -> None:
-        """Abilita il campo codice PMS esistente e aggiorna il pulsante avvio quando si collegano sale a prenotazione esistente (`_on_attach_existing_toggled`).
-
-        Args:
-            checked (bool): Stato della checkbox `attach_existing_cb`.
-        """
-        if hasattr(self, "attach_pms_code_edit"):
-            self.attach_pms_code_edit.setEnabled(bool(checked))
-            if checked and not self.attach_pms_code_edit.text().strip():
-                self.attach_pms_code_edit.setFocus()
-        if hasattr(self, "start_btn") and getattr(self, "convert_option_cb", None) is None:
-            if checked:
-                self.start_btn.setText(self.tr("Aggiungi Sale a Prenotazione PMS"))
-            elif hasattr(self, "is_optioned_cb") and self.is_optioned_cb.isChecked():
-                self.start_btn.setText(self.tr("Inserisci in PMS come Opzione"))
+        # 1. Ospite principale separato
+        if hasattr(self, "booker_differs_cb"):
+            mg_missing = False
+            if self.booker_differs_cb.isChecked():
+                has_id = bool(self._selected_main_guest_id.strip())
+                fn_ok = bool(self.main_guest_first_name_edit.text().strip())
+                ln_ok = bool(self.main_guest_last_name_edit.text().strip())
+                if not has_id and not (fn_ok and ln_ok):
+                    mg_missing = True
+                    apply_field_validation_state(self.main_guest_first_name_edit, "normal" if fn_ok else "warning")
+                    apply_field_validation_state(self.main_guest_last_name_edit, "normal" if ln_ok else "warning")
+                    issues.append(self.tr("Inserisci Nome e Cognome dell'ospite principale"))
+                else:
+                    apply_field_validation_state(self.main_guest_first_name_edit, "normal")
+                    apply_field_validation_state(self.main_guest_last_name_edit, "normal")
             else:
-                self.start_btn.setText(self.tr("Avvia Inserimento in PMS"))
+                apply_field_validation_state(self.main_guest_first_name_edit, "normal")
+                apply_field_validation_state(self.main_guest_last_name_edit, "normal")
+            if hasattr(self, "main_guest_validation_lbl"):
+                self.main_guest_validation_lbl.setVisible(mg_missing)
+                if mg_missing:
+                    self.main_guest_validation_lbl.setText(
+                        self.tr("Inserisci sia Nome che Cognome dell'ospite effettivo oppure disattiva la spunta.")
+                    )
+
+        # 2. Codice SDI fatturazione
+        if hasattr(self, "billing_sdi_edit"):
+            raw_sdi = self.billing_sdi_edit.text().strip().upper()
+            billing_on = bool(hasattr(self, "enable_billing_cb") and self.enable_billing_cb.isChecked())
+            if billing_on and raw_sdi:
+                if _SDI_REGEX.match(raw_sdi):
+                    apply_field_validation_state(self.billing_sdi_edit, "valid")
+                    self.billing_validation_lbl.setVisible(False)
+                else:
+                    apply_field_validation_state(self.billing_sdi_edit, "error")
+                    msg_sdi = self.tr("Codice SDI non valido: sono richiesti 6 (PA) o 7 (privati) caratteri alfanumerici.")
+                    self.billing_validation_lbl.setText(msg_sdi)
+                    self.billing_validation_lbl.setVisible(True)
+                    issues.append(self.tr("Codice SDI non valido (6-7 caratteri)"))
+            else:
+                apply_field_validation_state(self.billing_sdi_edit, "normal")
+                if hasattr(self, "billing_validation_lbl"):
+                    self.billing_validation_lbl.setVisible(False)
+
+        # 3. Caparra confirmatoria attiva ma importo zero
+        if hasattr(self, "register_deposit_cb") and hasattr(self, "deposit_amount_spin"):
+            is_opt = bool(hasattr(self, "is_optioned_cb") and self.is_optioned_cb.isChecked())
+            dep_zero = bool((not is_opt) and self.register_deposit_cb.isChecked() and self.deposit_amount_spin.value() <= 0.0)
+            apply_field_validation_state(self.deposit_amount_spin, "warning" if dep_zero else "normal")
+            if hasattr(self, "deposit_validation_lbl"):
+                self.deposit_validation_lbl.setVisible(dep_zero)
+                if dep_zero:
+                    self.deposit_validation_lbl.setText(
+                        self.tr("Indica un importo maggiore di 0,00 € oppure disattiva la caparra.")
+                    )
+            if dep_zero:
+                issues.append(self.tr("Importo caparra pari a 0,00 €"))
+
+        # 4. Sale meeting: date/orari e codice PMS esistente
+        for entry in getattr(self, "_meeting_row_widgets", ()):
+            sd_q = entry["start_date_edit"].date()
+            ed_q = entry["end_date_edit"].date()
+            s_d = date(sd_q.year(), sd_q.month(), sd_q.day())
+            e_d = date(ed_q.year(), ed_q.month(), ed_q.day())
+            bad_dates = e_d < s_d
+            apply_field_validation_state(entry["end_date_edit"], "error" if bad_dates else "normal")
+            if bad_dates:
+                issues.append(self.tr("Data fine sala precedente alla data inizio"))
+            st_str = entry["start_time_edit"].time().toString("HH:mm")
+            et_str = entry["end_time_edit"].time().toString("HH:mm")
+            bad_times = False
+            try:
+                normalize_pms_time_range(st_str, et_str)
+            except ValueError:
+                bad_times = True
+            apply_field_validation_state(entry["end_time_edit"], "error" if bad_times else "normal")
+            if bad_times:
+                issues.append(self.tr("Orario fine sala non valido"))
+
+        if hasattr(self, "attach_existing_cb") and hasattr(self, "attach_pms_code_edit"):
+            need_code = bool(self.attach_existing_cb.isChecked() and not self.attach_pms_code_edit.text().strip())
+            apply_field_validation_state(self.attach_pms_code_edit, "warning" if need_code else "normal")
+            if need_code:
+                issues.append(self.tr("Inserisci il codice PMS esistente per collegare le sale"))
+
+        # Aggiorna pillola footer
+        if hasattr(self, "preflight_status_lbl"):
+            if not issues:
+                self.preflight_status_lbl.setText(
+                    self.tr("Dati verificati · Pronto per l'inserimento in TeamSystem PMS")
+                )
+                apply_status_pill_style(self.preflight_status_lbl, "success")
+            elif len(issues) == 1:
+                self.preflight_status_lbl.setText(f"! {issues[0]}")
+                apply_status_pill_style(self.preflight_status_lbl, "warning")
+            else:
+                self.preflight_status_lbl.setText(
+                    self.tr("! {n} campi da verificare: {first}").format(n=len(issues), first=issues[0])
+                )
+                apply_status_pill_style(self.preflight_status_lbl, "warning")
+
+        return issues
+
+    # ------------------------------------------------------------------
+    # Status Indicator, Option Settings & Progress Estimation
+    # ------------------------------------------------------------------
 
     def _compute_estimated_steps(self) -> int:
-        """Calcola estimated passi (`_compute_estimated_steps`) di `PmsInsertDialog`.
+        """Calcola il numero stimato di fasi per l'automazione PMS (`_compute_estimated_steps`).
 
         Returns:
-            int: Valore numerico o monetario calcolato.
+            int: Numero totale di fasi stimate.
         """
         has_rn = self._has_active_room_notes() or self._has_active_meeting_notes()
         is_opt = (
@@ -2361,49 +3140,48 @@ class PmsInsertDialog(QDialog):
         return TOTAL_PMS_STEPS + (1 if has_rn else 0) + (1 if has_dep else 0) + (1 if has_charges else 0)
 
     def _update_estimated_steps(self) -> None:
-        """Aggiorna e sincronizza estimated passi (`_update_estimated_steps`) di `PmsInsertDialog`."""
+        """Aggiorna il massimo della progress bar quando non è in corso un inserimento (`_update_estimated_steps`)."""
         if hasattr(self, "progress_bar") and not self.is_running():
             self.progress_bar.setMaximum(self._compute_estimated_steps())
 
     def _apply_status_indicator_style(self, status_text: str) -> None:
-        """Esegue la procedura di stato indicator stile grafico (`_apply_status_indicator_style`) di `PmsInsertDialog`.
+        """Applica lo stile semantico WCAG alla combobox Stato Prenotazione (`_apply_status_indicator_style`).
 
         Args:
-            status_text (str): Stringa o testo per stato testo (`status_text`).
+            status_text (str): Nome dello stato PMS selezionato.
         """
         if not hasattr(self, "status_indicator_combo"):
             return
         palette = {
-            "Confermata": ("#dcfce7", "#166534", "#16a34a"),
-            "Opzionata": ("#fef9c3", "#854d0e", "#eab308"),
-            "Cancellata": ("#fee2e2", "#991b1b", "#dc2626"),
-            "No Show": ("#f1f5f9", "#334155", "#64748b"),
+            "Confermata": ("#DCFCE7", "#166534", "#16A34A"),
+            "Opzionata": ("#FEF3C7", "#92400E", "#D97706"),
+            "Cancellata": ("#FEE2E2", "#991B1B", "#DC2626"),
+            "No Show": ("#F1F5F9", "#334155", "#64748B"),
         }
-        bg, fg, border = palette.get(status_text, ("#f8fafc", "#334155", "#cbd5e1"))
+        bg, fg, border = palette.get(status_text, ("#F8FAFC", "#334155", "#CBD5E1"))
         self.status_indicator_combo.setStyleSheet(
-            f"QComboBox {{ background-color: {bg}; color: {fg}; border: 1px solid {border}; "
-            f"border-radius: 6px; padding: 3px 10px; font-weight: bold; font-size: 12px; }}"
+            f"QComboBox {{ background-color: {bg}; color: {fg}; border: 1.5px solid {border}; "
+            f"border-radius: 7px; padding: 4px 12px; font-weight: 700; font-size: 12.5px; }}"
         )
 
     def _on_status_indicator_changed(self, status_text: str) -> None:
-        """Gestisce l'evento o il callback relativo a stato indicator modificato (`_on_status_indicator_changed`) di `PmsInsertDialog`.
+        """Sincronizza la spunta Opzione quando l'operatore cambia lo stato prenotazione dall'header (`_on_status_indicator_changed`).
 
         Args:
-            status_text (str): Stringa o testo per stato testo (`status_text`).
+            status_text (str): Stato selezionato dall'operatore.
         """
         self._apply_status_indicator_style(status_text)
-        if not hasattr(self, "is_optioned_cb"):
-            return
-        if status_text == "Opzionata" and not self.is_optioned_cb.isChecked():
-            self.is_optioned_cb.setChecked(True)
-        elif status_text == "Confermata" and self.is_optioned_cb.isChecked():
-            self.is_optioned_cb.setChecked(False)
+        if hasattr(self, "is_optioned_cb"):
+            if status_text == "Opzionata" and not self.is_optioned_cb.isChecked():
+                self.is_optioned_cb.setChecked(True)
+            elif status_text == "Confermata" and self.is_optioned_cb.isChecked():
+                self.is_optioned_cb.setChecked(False)
 
-    def _on_option_settings_changed(self, *_args) -> None:
-        """Gestisce l'evento o il callback relativo a opzione impostazioni modificato (`_on_option_settings_changed`) di `PmsInsertDialog`.
+    def _on_option_settings_changed(self, *_args: Any) -> None:
+        """Aggiorna scadenza opzione, tutela fiscale caparra, note rilascio e pulsante invio (`_on_option_settings_changed`).
 
         Args:
-            *_args: Parametro relativo a argomenti (`_args`).
+            *_args (Any): Argomenti del segnale Qt.
         """
         is_opt = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
         if hasattr(self, "opt_dt_container"):
@@ -2417,18 +3195,18 @@ class PmsInsertDialog(QDialog):
         reg_dep_cb = getattr(self, "register_deposit_cb", None)
         if reg_dep_cb is not None:
             reg_dep_cb.setEnabled(not is_opt)
-        dep_spin = getattr(self, "deposit_amount_spin", None)
-        if dep_spin is not None:
-            dep_spin.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        dep_pm_combo = getattr(self, "deposit_payment_method_combo", None)
-        if dep_pm_combo is not None:
-            dep_pm_combo.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        dep_pm_refresh = getattr(self, "refresh_payment_methods_btn", None)
-        if dep_pm_refresh is not None:
-            dep_pm_refresh.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
-        if auto_emit_cb is not None:
-            auto_emit_cb.setEnabled(bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+            if is_opt:
+                reg_dep_cb.setChecked(False)
+        dep_active = bool((not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked())
+        for attr_name in (
+            "deposit_amount_spin",
+            "deposit_payment_method_combo",
+            "refresh_payment_methods_btn",
+            "auto_emit_deposit_cb",
+        ):
+            w = getattr(self, attr_name, None)
+            if w is not None:
+                w.setEnabled(dep_active)
 
         if hasattr(self, "status_indicator_combo"):
             target_status = "Opzionata" if is_opt else "Confermata"
@@ -2462,6 +3240,12 @@ class PmsInsertDialog(QDialog):
                 self.note_edit.setPlainText(updated_note)
 
         self._update_estimated_steps()
+        if self._ui_ready:
+            self._run_live_validation()
+
+    # ------------------------------------------------------------------
+    # Layer 1 Async Helpers — Payment Methods, Tags, Customers, Meetings
+    # ------------------------------------------------------------------
 
     @staticmethod
     def _infer_payment_method_hint_from_note(note_text: str) -> Optional[str]:
@@ -2471,7 +3255,7 @@ class PmsInsertDialog(QDialog):
             note_text (str): Testo delle note prenotazione.
 
         Returns:
-            Optional[str]: Nome modalità suggerita oppure `None` se nessun indizio chiaro è presente.
+            Optional[str]: Nome modalità suggerita oppure `None`.
         """
         low = (note_text or "").lower()
         if not low:
@@ -2493,7 +3277,7 @@ class PmsInsertDialog(QDialog):
         return None
 
     def _on_deposit_payment_method_changed(self, _index: int) -> None:
-        """Registra la scelta manuale della modalità di pagamento da parte dell'operatore (`_on_deposit_payment_method_changed`).
+        """Registra la scelta manuale della modalità di pagamento caparra (`_on_deposit_payment_method_changed`).
 
         Args:
             _index (int): Indice selezionato nella `QComboBox`.
@@ -2502,7 +3286,7 @@ class PmsInsertDialog(QDialog):
         self._update_payment_source_hint()
 
     def _update_payment_source_hint(self) -> None:
-        """Aggiorna l'etichetta informativa sulla provenienza della modalità di pagamento caparra (`_update_payment_source_hint`)."""
+        """Aggiorna la dicitura di provenienza della modalità di pagamento caparra (`_update_payment_source_hint`)."""
         lbl = getattr(self, "deposit_payment_source_lbl", None)
         if lbl is None:
             return
@@ -2511,25 +3295,25 @@ class PmsInsertDialog(QDialog):
             if self._user_edited_payment_method:
                 sel_name, _sel_id = self.selected_deposit_payment_method()
                 lbl.setText(
-                    self.tr("Modalità manuale: {method}{live}").format(
+                    self.tr("Modalità manuale selezionata: {method}{live}").format(
                         method=sel_name or "-",
                         live=live_tag,
                     )
                 )
-                lbl.setStyleSheet("color: #0369a1; font-size: 11px; font-weight: normal;")
+                lbl.setStyleSheet("color: #0369A1; font-size: 11.5px; font-weight: 600;")
             else:
                 lbl.setText(
-                    self.tr("✓ Circuito da verifica gateway: {circuit}{live}").format(
+                    self.tr("Circuito rilevato da gateway: {circuit}{live}").format(
                         circuit=self.request.payment_card_circuit,
                         live=live_tag,
                     )
                 )
-                lbl.setStyleSheet("color: #15803d; font-size: 11px; font-weight: normal;")
+                lbl.setStyleSheet("color: #166534; font-size: 11.5px; font-weight: 600;")
         else:
             lbl.setText(
                 self.tr("Seleziona la modalità PMS utilizzata dall'ospite{live}").format(live=live_tag)
             )
-            lbl.setStyleSheet("color: #b45309; font-size: 11px; font-weight: normal;")
+            lbl.setStyleSheet("color: #92400E; font-size: 11.5px; font-weight: 600;")
 
     def _select_combo_method(self, target_id: Optional[str], target_name: Optional[str]) -> bool:
         """Seleziona nella combo la modalità corrispondente per ID, nome esatto o famiglia (`_select_combo_method`).
@@ -2539,7 +3323,7 @@ class PmsInsertDialog(QDialog):
             target_name (Optional[str]): Eventuale nome modalità PMS.
 
         Returns:
-            bool: `True` se è stata trovata e selezionata una voce compatibile, `False` altrimenti.
+            bool: `True` se è stata trovata una voce compatibile.
         """
         combo = getattr(self, "deposit_payment_method_combo", None)
         if combo is None or combo.count() == 0:
@@ -2594,11 +3378,11 @@ class PmsInsertDialog(QDialog):
         *,
         is_live: bool = False,
     ) -> None:
-        """Popola la `QComboBox` delle modalità di pagamento PMS preservando la scelta utente (`_populate_payment_methods_combo`).
+        """Popola la combobox delle modalità di pagamento PMS preservando la scelta utente (`_populate_payment_methods_combo`).
 
         Args:
-            methods (list[dict[str, Any]]): Elenco di dizionari `{id, name, payment_type_code}` dal PMS.
-            is_live (bool): `True` se l'elenco proviene dalla query Layer 1 `PaymentActives`.
+            methods (list[dict[str, Any]]): Elenco di dizionari `{id, name, payment_type_code}`.
+            is_live (bool): `True` se caricato in tempo reale dal PMS.
         """
         combo = getattr(self, "deposit_payment_method_combo", None)
         if combo is None:
@@ -2634,9 +3418,7 @@ class PmsInsertDialog(QDialog):
         req_method = str(getattr(self.request, "deposit_payment_method", None) or "").strip()
         req_method_id = str(getattr(self.request, "deposit_payment_method_id", None) or "").strip()
         if req_method and req_method.casefold() not in {it["name"].casefold() for it in normalized_items}:
-            normalized_items.append(
-                {"id": req_method_id, "name": req_method, "payment_type_code": ""}
-            )
+            normalized_items.append({"id": req_method_id, "name": req_method, "payment_type_code": ""})
 
         combo.blockSignals(True)
         try:
@@ -2670,7 +3452,7 @@ class PmsInsertDialog(QDialog):
         self._update_payment_source_hint()
 
     def selected_deposit_payment_method(self) -> tuple[Optional[str], Optional[str]]:
-        """Restituisce nome e ID della modalità di pagamento PMS attualmente selezionata (`selected_deposit_payment_method`).
+        """Restituisce nome e ID della modalità di pagamento PMS selezionata (`selected_deposit_payment_method`).
 
         Returns:
             tuple[Optional[str], Optional[str]]: Coppia `(deposit_payment_method, deposit_payment_method_id)`.
@@ -2691,13 +3473,13 @@ class PmsInsertDialog(QDialog):
         return text, None
 
     def _fetch_payment_methods_sync(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
-        """Interroga il servizio PMS in modalità Layer 1 pura per ottenere le modalità di pagamento attive (`_fetch_payment_methods_sync`).
+        """Interroga il servizio PMS in modalità Layer 1 per leggere le modalità di pagamento attive (`_fetch_payment_methods_sync`).
 
         Args:
-            force_refresh (bool): Se `True`, ignora eventuali cache lato Server/client.
+            force_refresh (bool): Se `True`, ignora eventuali cache lato Server.
 
         Returns:
-            list[dict[str, Any]]: Elenco modalità di pagamento PMS oppure lista vuota in caso di fallback.
+            list[dict[str, Any]]: Elenco modalità di pagamento PMS oppure lista vuota.
         """
         try:
             if hasattr(self.pms_service, "get_payment_methods"):
@@ -2734,17 +3516,19 @@ class PmsInsertDialog(QDialog):
         return []
 
     def _on_payment_methods_loaded(self, methods: Any) -> None:
-        """Applica le modalità di pagamento PMS caricate in background nella `QComboBox` (`_on_payment_methods_loaded`).
+        """Applica nella combobox le modalità di pagamento PMS caricate in background (`_on_payment_methods_loaded`).
 
         Args:
-            methods (Any): Lista di modalità restituita dal worker di caricamento Layer 1.
+            methods (Any): Lista di modalità restituita dal worker.
         """
         self._payment_methods_worker = None
         btn = getattr(self, "refresh_payment_methods_btn", None)
         if btn is not None:
             is_opt = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
             reg_dep_cb = getattr(self, "register_deposit_cb", None)
-            btn.setEnabled(bool((not self.is_running()) and (not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
+            btn.setEnabled(
+                bool((not self.is_running()) and (not is_opt) and reg_dep_cb is not None and reg_dep_cb.isChecked())
+            )
             btn.setText("↻")
         if isinstance(methods, list) and methods:
             self._populate_payment_methods_combo(methods, is_live=True)
@@ -2753,7 +3537,7 @@ class PmsInsertDialog(QDialog):
         """Avvia il caricamento asincrono Layer 1 delle modalità di pagamento PMS (`_load_pms_payment_methods_async`).
 
         Args:
-            force_refresh (bool): Se `True`, richiede l'aggiornamento live bypassando la cache.
+            force_refresh (bool): Se `True`, richiede l'aggiornamento live.
         """
         if self._payment_methods_worker is not None and self._payment_methods_worker.isRunning():
             return
@@ -2772,7 +3556,7 @@ class PmsInsertDialog(QDialog):
         worker.start()
 
     def refresh_pms_payment_methods(self) -> None:
-        """Ricarica esplicitamente l'elenco delle modalità di pagamento attive dal PMS via Layer 1 (`refresh_pms_payment_methods`)."""
+        """Ricarica esplicitamente le modalità di pagamento attive dal PMS via Layer 1 (`refresh_pms_payment_methods`)."""
         if not self._run_async:
             methods = self._fetch_payment_methods_sync(force_refresh=True)
             self._on_payment_methods_loaded(methods)
@@ -2798,31 +3582,31 @@ class PmsInsertDialog(QDialog):
         return out
 
     def _clear_company_selection(self) -> None:
-        """Azzera l'azienda selezionata e il relativo ID PMS (`_clear_company_selection`)."""
+        """Scollega e svuota l'azienda selezionata (`_clear_company_selection`)."""
         self._selected_company_id = ""
         if hasattr(self, "company_name_edit"):
             self.company_name_edit.clear()
         self._update_party_link_badges()
-        self._update_advanced_parties_toggle_text()
+        self._on_party_or_billing_changed()
 
     def _clear_agency_selection(self) -> None:
-        """Azzera l'agenzia/TO selezionata e il relativo ID PMS (`_clear_agency_selection`)."""
+        """Scollega e svuota l'agenzia/TO selezionata (`_clear_agency_selection`)."""
         self._selected_agency_id = ""
         if hasattr(self, "agency_name_edit"):
             self.agency_name_edit.clear()
         if hasattr(self, "agency_iata_edit"):
             self.agency_iata_edit.clear()
         self._update_party_link_badges()
-        self._update_advanced_parties_toggle_text()
+        self._on_party_or_billing_changed()
 
     def _fetch_reservation_metadata_sync(self, *, force_refresh: bool = False) -> dict[str, Any]:
-        """Interroga il Server HTTP via Layer 1 per leggere segmenti di mercato e tag PMS (`_fetch_reservation_metadata_sync`).
+        """Interroga il Server HTTP via Layer 1 per leggere i Tag prenotazione PMS (`_fetch_reservation_metadata_sync`).
 
         Args:
-            force_refresh (bool): Se `True`, forza il ricaricamento live bypassando la cache lato Server.
+            force_refresh (bool): Se `True`, forza il ricaricamento live bypassando la cache.
 
         Returns:
-            dict[str, Any]: Dizionario con `market_segments` e `tags`.
+            dict[str, Any]: Dizionario con elenco `tags`.
         """
         try:
             if hasattr(self.pms_service, "get_reservation_metadata"):
@@ -2841,44 +3625,18 @@ class PmsInsertDialog(QDialog):
                     if isinstance(res, dict):
                         return res
         except Exception:
-            return {"ok": False, "market_segments": [], "tags": []}
-        return {"ok": False, "market_segments": [], "tags": []}
+            return {"ok": False, "tags": []}
+        return {"ok": False, "tags": []}
 
     def _populate_reservation_metadata_controls(self, payload: dict[str, Any]) -> None:
-        """Popola i selettori di Segmenti di Mercato e Tag PMS preservando le selezioni correnti (`_populate_reservation_metadata_controls`).
+        """Popola la lista dei Tag PMS preservando le selezioni correnti (`_populate_reservation_metadata_controls`).
 
         Args:
-            payload (dict[str, Any]): Dizionario contenente `market_segments` e `tags`.
+            payload (dict[str, Any]): Dizionario contenente la lista `tags`.
         """
-        segments_raw = [seg for seg in (payload.get("market_segments") or []) if isinstance(seg, dict)]
         tags_raw = [tg for tg in (payload.get("tags") or []) if isinstance(tg, dict)]
-        if segments_raw:
-            self._pms_market_segments = segments_raw
         if tags_raw:
             self._pms_tags = tags_raw
-
-        if hasattr(self, "market_segment_combo") and segments_raw:
-            seg_combo: QComboBox = self.market_segment_combo
-            cur_seg = str(seg_combo.currentData() or getattr(self.request, "market_segment_id", None) or "").strip()
-            seg_combo.blockSignals(True)
-            try:
-                seg_combo.clear()
-                seg_combo.addItem(self.tr("Nessuno"), "")
-                sel_idx = 0
-                for seg in segments_raw:
-                    s_id = str(seg.get("id") or "").strip()
-                    s_name = str(seg.get("name") or "").strip()
-                    if not s_id:
-                        continue
-                    seg_combo.addItem(s_name or s_id, s_id)
-                    if cur_seg and s_id == cur_seg:
-                        sel_idx = seg_combo.count() - 1
-                if cur_seg and sel_idx == 0:
-                    seg_combo.addItem(cur_seg, cur_seg)
-                    sel_idx = seg_combo.count() - 1
-                seg_combo.setCurrentIndex(sel_idx)
-            finally:
-                seg_combo.blockSignals(False)
 
         if hasattr(self, "tags_list_widget"):
             lw: QListWidget = self.tags_list_widget
@@ -2911,10 +3669,8 @@ class PmsInsertDialog(QDialog):
             if hasattr(self, "tags_row_widget"):
                 self.tags_row_widget.setVisible(lw.count() > 0)
 
-        self._update_advanced_parties_toggle_text()
-
     def _on_reservation_metadata_loaded(self, payload: Any) -> None:
-        """Applica segmenti di mercato e tag PMS caricati in background (`_on_reservation_metadata_loaded`).
+        """Applica i Tag PMS caricati in background (`_on_reservation_metadata_loaded`).
 
         Args:
             payload (Any): Dizionario restituito dal worker Layer 1.
@@ -2923,25 +3679,25 @@ class PmsInsertDialog(QDialog):
         btn = getattr(self, "refresh_metadata_btn", None)
         if btn is not None:
             btn.setEnabled(not self.is_running())
-            btn.setText("↻")
+            btn.setText(self.tr("↻ Tag PMS"))
         if isinstance(payload, dict):
             self._populate_reservation_metadata_controls(payload)
 
     def _load_pms_reservation_metadata_async(self, *, force_refresh: bool = False) -> None:
-        """Avvia il caricamento asincrono Layer 1 di segmenti di mercato e tag PMS (`_load_pms_reservation_metadata_async`).
+        """Avvia il caricamento asincrono Layer 1 dei Tag PMS (`_load_pms_reservation_metadata_async`).
 
         Args:
-            force_refresh (bool): Se `True`, forza il ricaricamento bypassando la cache.
+            force_refresh (bool): Se `True`, forza il ricaricamento live.
         """
         if self._metadata_worker is not None and self._metadata_worker.isRunning():
             return
         btn = getattr(self, "refresh_metadata_btn", None)
         if btn is not None:
             btn.setEnabled(False)
-            btn.setText("…")
+            btn.setText(self.tr("… Tag"))
         worker = create_background_task(
             lambda: self._fetch_reservation_metadata_sync(force_refresh=force_refresh),
-            error_fallback=lambda _exc: {"ok": False, "market_segments": [], "tags": []},
+            error_fallback=lambda _exc: {"ok": False, "tags": []},
             parent=self,
         )
         worker.result_ready.connect(self._on_reservation_metadata_loaded)
@@ -2950,7 +3706,7 @@ class PmsInsertDialog(QDialog):
         worker.start()
 
     def refresh_pms_reservation_metadata(self) -> None:
-        """Ricarica esplicitamente segmenti di mercato e tag dal PMS via Layer 1 (`refresh_pms_reservation_metadata`)."""
+        """Ricarica esplicitamente i Tag prenotazione dal PMS via Layer 1 (`refresh_pms_reservation_metadata`)."""
         if not self._run_async:
             payload = self._fetch_reservation_metadata_sync(force_refresh=True)
             self._on_reservation_metadata_loaded(payload)
@@ -2962,7 +3718,7 @@ class PmsInsertDialog(QDialog):
 
         Args:
             query_text (str): Testo di ricerca.
-            customer_type (str): `'COMPANY'` o `'PERSON'`.
+            customer_type (str): `'COMPANY'` oppure `'PERSON'`.
 
         Returns:
             dict[str, Any]: Risposta con elenco `customers`.
@@ -3000,7 +3756,7 @@ class PmsInsertDialog(QDialog):
 
         Args:
             role (str): `'COMPANY'`, `'AGENCY'` oppure `'PERSON'`.
-            rec (dict[str, Any]): Record normalizzato da `search_customers`.
+            rec (dict[str, Any]): Record anagrafico normalizzato da `search_customers`.
         """
         cid = str(rec.get("id") or "").strip()
         cname = str(rec.get("name") or "").strip()
@@ -3012,32 +3768,29 @@ class PmsInsertDialog(QDialog):
                 parts = cname.split(None, 1)
                 ln = parts[0]
                 fn = parts[1] if len(parts) > 1 else ""
-            if hasattr(self, "main_guest_first_name_edit"):
-                self.main_guest_first_name_edit.setText(fn)
-            if hasattr(self, "main_guest_last_name_edit"):
-                self.main_guest_last_name_edit.setText(ln)
-            if hasattr(self, "main_guest_email_edit") and rec.get("email"):
+            self.main_guest_first_name_edit.setText(fn)
+            self.main_guest_last_name_edit.setText(ln)
+            if rec.get("email"):
                 self.main_guest_email_edit.setText(str(rec["email"]))
-            if hasattr(self, "main_guest_phone_edit") and rec.get("phone"):
+            if rec.get("phone"):
                 self.main_guest_phone_edit.setText(str(rec["phone"]))
         elif role == "AGENCY":
             self._selected_agency_id = cid
-            if hasattr(self, "agency_name_edit"):
-                self.agency_name_edit.setText(cname)
-            if hasattr(self, "agency_iata_edit") and rec.get("iata_code"):
+            self.agency_name_edit.setText(cname)
+            if rec.get("iata_code"):
                 self.agency_iata_edit.setText(str(rec["iata_code"]))
         else:
             self._selected_company_id = cid
-            if hasattr(self, "company_name_edit"):
-                self.company_name_edit.setText(cname)
+            self.company_name_edit.setText(cname)
 
-        # Precompila automaticamente i dati di fatturazione se l'anagrafica aziendale/agenzia ha dati fiscali
+        billing_prefilled = False
         if role in ("COMPANY", "AGENCY"):
             has_fiscal = any(
                 str(rec.get(k) or "").strip()
                 for k in ("vat_number", "fiscal_code", "sdi_code", "pec_email", "address", "city")
             )
             if has_fiscal and hasattr(self, "enable_billing_cb"):
+                billing_prefilled = True
                 self.enable_billing_cb.setChecked(True)
                 idx_t = self.billing_target_combo.findData(role)
                 if idx_t >= 0:
@@ -3055,14 +3808,31 @@ class PmsInsertDialog(QDialog):
                 self.billing_province_edit.setText(str(rec.get("province") or ""))
                 if rec.get("country_iso"):
                     self.billing_country_edit.setText(str(rec["country_iso"]))
-                self.billing_split_payment_cb.setChecked(bool(rec.get("split_payment", False)))
-                self.billing_physical_person_cb.setChecked(bool(rec.get("physical_person", False)))
+                split_val = bool(rec.get("split_payment", False))
+                phys_val = bool(rec.get("physical_person", False))
+                self.billing_split_payment_cb.setChecked(split_val)
+                self.billing_physical_person_cb.setChecked(phys_val)
+                if split_val or phys_val:
+                    self.fiscal_extras_toggle_btn.setChecked(True)
+
+        if hasattr(self, "party_search_status_lbl"):
+            extra_msg = (
+                self.tr(" — dati di fatturazione precompilati automaticamente")
+                if billing_prefilled
+                else ""
+            )
+            self.party_search_status_lbl.setText(
+                self.tr("Anagrafica PMS collegata: {name}{extra}").format(name=cname or cid, extra=extra_msg)
+            )
+            self.party_search_status_lbl.setStyleSheet("color: #166534; font-size: 12px; font-weight: 600;")
+            self.party_search_status_lbl.setVisible(True)
 
         self._update_party_link_badges()
-        self._update_advanced_parties_toggle_text()
+        self._update_billing_status_ui()
+        self._on_party_or_billing_changed()
 
     def _on_pms_customer_search_done(self, role: str, payload: Any) -> None:
-        """Presenta i risultati della ricerca anagrafiche PMS e applica la selezione dell'operatore (`_on_pms_customer_search_done`).
+        """Presenta i risultati della ricerca anagrafiche PMS e applica la selezione (`_on_pms_customer_search_done`).
 
         Args:
             role (str): `'COMPANY'`, `'AGENCY'` oppure `'PERSON'`.
@@ -3078,6 +3848,10 @@ class PmsInsertDialog(QDialog):
             warn = (payload.get("warning") if isinstance(payload, dict) else None) or self.tr(
                 "Nessuna anagrafica trovata su TeamSystem PMS per la ricerca inserita."
             )
+            if hasattr(self, "party_search_status_lbl"):
+                self.party_search_status_lbl.setText(str(warn))
+                self.party_search_status_lbl.setStyleSheet("color: #92400E; font-size: 12px; font-weight: 600;")
+                self.party_search_status_lbl.setVisible(True)
             QMessageBox.information(self, self.tr("Ricerca Anagrafiche PMS"), str(warn))
             return
         if len(customers) == 1:
@@ -3110,6 +3884,8 @@ class PmsInsertDialog(QDialog):
         )
         if ok and chosen_label in labels:
             self._apply_selected_pms_customer(role, customers[labels.index(chosen_label)])
+        elif hasattr(self, "party_search_status_lbl"):
+            self.party_search_status_lbl.setVisible(False)
 
     def search_pms_customer_for_role(self, role: str) -> None:
         """Avvia la ricerca live su TeamSystem di un'anagrafica Azienda, Agenzia o Ospite (`search_pms_customer_for_role`).
@@ -3140,6 +3916,13 @@ class PmsInsertDialog(QDialog):
             )
             return
 
+        if hasattr(self, "party_search_status_lbl"):
+            self.party_search_status_lbl.setText(
+                self.tr("Ricerca '{q}' su TeamSystem PMS in corso...").format(q=raw_q)
+            )
+            self.party_search_status_lbl.setStyleSheet("color: #0369A1; font-size: 12px; font-weight: 600;")
+            self.party_search_status_lbl.setVisible(True)
+
         if not self._run_async:
             payload = self._search_pms_customers_sync(raw_q, api_type)
             self._on_pms_customer_search_done(role, payload)
@@ -3160,13 +3943,13 @@ class PmsInsertDialog(QDialog):
         worker.start()
 
     def _fetch_time_resources_sync(self, *, force_refresh: bool = False) -> dict[str, Any]:
-        """Interroga il Server HTTP via Layer 1 per ottenere sale meeting fisiche, layout e segmenti mercato PMS (`_fetch_time_resources_sync`).
+        """Interroga il Server HTTP via Layer 1 per leggere sale meeting fisiche e layout PMS (`_fetch_time_resources_sync`).
 
         Args:
             force_refresh (bool): Se `True`, ignora eventuali cache lato Server.
 
         Returns:
-            dict[str, Any]: Dizionario con `meeting_rooms`, `layouts`, `market_segments` e `warning`.
+            dict[str, Any]: Dizionario con `meeting_rooms`, `layouts` e `warning`.
         """
         try:
             if hasattr(self.pms_service, "get_time_resources"):
@@ -3189,21 +3972,19 @@ class PmsInsertDialog(QDialog):
                     if isinstance(res, dict):
                         return res
         except Exception:
-            return {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []}
-        return {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []}
+            return {"ok": False, "meeting_rooms": [], "layouts": []}
+        return {"ok": False, "meeting_rooms": [], "layouts": []}
 
     def _populate_time_resources_controls(self, payload: dict[str, Any]) -> None:
-        """Popola i combobox di sale fisiche PMS, layout e segmenti mercato preservando le selezioni correnti (`_populate_time_resources_controls`).
+        """Popola i selettori di sale meeting fisiche e layout PMS preservando le scelte correnti (`_populate_time_resources_controls`).
 
         Args:
             payload (dict[str, Any]): Risposta normalizzata di `get_time_resources`.
         """
         rooms_raw = [r for r in (payload.get("meeting_rooms") or []) if isinstance(r, dict)]
         layouts_raw = [lay for lay in (payload.get("layouts") or []) if isinstance(lay, dict)]
-        segments_raw = [seg for seg in (payload.get("market_segments") or []) if isinstance(seg, dict)]
         self._pms_time_rooms = rooms_raw
         self._pms_layouts = layouts_raw
-        self._pms_market_segments = segments_raw
 
         for entry in getattr(self, "_meeting_row_widgets", ()):
             res_combo: QComboBox = entry["resource_combo"]
@@ -3289,41 +4070,18 @@ class PmsInsertDialog(QDialog):
             finally:
                 layout_combo.blockSignals(False)
 
-        if hasattr(self, "market_segment_combo") and segments_raw:
-            seg_combo: QComboBox = self.market_segment_combo
-            cur_seg = str(seg_combo.currentData() or getattr(self.request, "market_segment_id", None) or "").strip()
-            seg_combo.blockSignals(True)
-            try:
-                seg_combo.clear()
-                seg_combo.addItem(self.tr("Nessuno"), "")
-                sel_seg_idx = 0
-                for seg in segments_raw:
-                    s_id = str(seg.get("id") or "").strip()
-                    s_name = str(seg.get("name") or "").strip()
-                    if not s_id:
-                        continue
-                    seg_combo.addItem(s_name or s_id, s_id)
-                    if cur_seg and s_id == cur_seg:
-                        sel_seg_idx = seg_combo.count() - 1
-                if cur_seg and sel_seg_idx == 0:
-                    seg_combo.addItem(cur_seg, cur_seg)
-                    sel_seg_idx = seg_combo.count() - 1
-                seg_combo.setCurrentIndex(sel_seg_idx)
-            finally:
-                seg_combo.blockSignals(False)
-
         status_lbl = getattr(self, "meetings_pms_status_lbl", None)
         if status_lbl is not None:
             if rooms_raw:
                 status_lbl.setText(
-                    self.tr("✓ {count} sale meeting fisiche caricate da TeamSystem PMS.").format(
+                    self.tr("{count} sale meeting fisiche caricate da TeamSystem PMS.").format(
                         count=len(rooms_raw)
                     )
                 )
-                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #15803d;")
+                status_lbl.setStyleSheet("color: #166534; font-size: 12px; font-weight: 600;")
             elif payload.get("warning"):
-                status_lbl.setText(f"⚠️ {payload.get('warning')}")
-                status_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #b45309;")
+                status_lbl.setText(f"! {payload.get('warning')}")
+                status_lbl.setStyleSheet("color: #92400E; font-size: 12px; font-weight: 600;")
 
     def _on_time_resources_loaded(self, payload: Any) -> None:
         """Applica il catalogo risorse orarie caricato in background (`_on_time_resources_loaded`).
@@ -3343,7 +4101,7 @@ class PmsInsertDialog(QDialog):
         """Avvia il caricamento asincrono Layer 1 delle sale meeting e dei layout PMS (`_load_pms_time_resources_async`).
 
         Args:
-            force_refresh (bool): Se `True`, forza l'aggiornamento live bypassando la cache.
+            force_refresh (bool): Se `True`, forza il ricaricamento live.
         """
         if self._time_resources_worker is not None and self._time_resources_worker.isRunning():
             return
@@ -3353,7 +4111,7 @@ class PmsInsertDialog(QDialog):
             btn.setText(self.tr("… Caricamento"))
         worker = create_background_task(
             lambda: self._fetch_time_resources_sync(force_refresh=force_refresh),
-            error_fallback=lambda _exc: {"ok": False, "meeting_rooms": [], "layouts": [], "market_segments": []},
+            error_fallback=lambda _exc: {"ok": False, "meeting_rooms": [], "layouts": []},
             parent=self,
         )
         worker.result_ready.connect(self._on_time_resources_loaded)
@@ -3370,13 +4128,13 @@ class PmsInsertDialog(QDialog):
         self._load_pms_time_resources_async(force_refresh=True)
 
     def _check_meetings_availability_sync(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Esegue la verifica sincrona di disponibilità su TeamSystem per ogni riga sala meeting (`_check_meetings_availability_sync`).
+        """Esegue la verifica sincrona di disponibilità su TeamSystem per ogni sala meeting (`_check_meetings_availability_sync`).
 
         Args:
-            specs (list[dict[str, Any]]): Parametri per ciascuna riga (`start_date`, `end_date`, `start_time`, `end_time`, `resource_type_id`, `resource_id`).
+            specs (list[dict[str, Any]]): Parametri per ciascuna sala meeting.
 
         Returns:
-            list[dict[str, Any]]: Risultati ordinati per indice riga.
+            list[dict[str, Any]]: Esiti di disponibilità ordinati per riga.
         """
         results: list[dict[str, Any]] = []
         for sp in specs:
@@ -3400,16 +4158,16 @@ class PmsInsertDialog(QDialog):
         return results
 
     def _on_meetings_availability_checked(self, results: Any) -> None:
-        """Aggiorna i badge di disponibilità per ogni riga sala meeting (`_on_meetings_availability_checked`).
+        """Aggiorna i badge di disponibilità per ciascuna sala meeting (`_on_meetings_availability_checked`).
 
         Args:
-            results (Any): Elenco dizionari esito controllo disponibilità dal PMS.
+            results (Any): Elenco esiti dal PMS.
         """
         self._meeting_avail_worker = None
         btn = getattr(self, "check_meeting_avail_btn", None)
         if btn is not None:
             btn.setEnabled(not self.is_running())
-            btn.setText(self.tr("🔍 Verifica Disponibilità"))
+            btn.setText(self.tr("Verifica Disponibilità"))
         if not isinstance(results, list):
             return
         for entry, res in zip(getattr(self, "_meeting_row_widgets", ()), results):
@@ -3422,22 +4180,16 @@ class PmsInsertDialog(QDialog):
                 if isinstance(r, dict)
             ] if isinstance(res, dict) else []
             if checked and avail is True:
-                lbl.setText(self.tr("✓ Libera"))
-                lbl.setStyleSheet(
-                    "font-weight: bold; font-size: 11px; color: #166534; "
-                    "background-color: #dcfce7; border: 1px solid #86efac; border-radius: 4px; padding: 2px 6px;"
-                )
+                lbl.setText(self.tr("Libera"))
+                apply_status_pill_style(lbl, "success", compact=True)
                 lbl.setToolTip(
                     self.tr("Sale libere nella fascia: {rooms}").format(rooms=", ".join(free_list))
                     if free_list
                     else self.tr("Sala disponibile nella fascia richiesta")
                 )
             elif checked and avail is False:
-                lbl.setText(self.tr("⚠️ Occupata"))
-                lbl.setStyleSheet(
-                    "font-weight: bold; font-size: 11px; color: #991b1b; "
-                    "background-color: #fee2e2; border: 1px solid #fca5a5; border-radius: 4px; padding: 2px 6px;"
-                )
+                lbl.setText(self.tr("! Occupata"))
+                apply_status_pill_style(lbl, "danger", compact=True)
                 tip = (
                     self.tr("Sala già occupata! Alternative libere: {rooms}").format(rooms=", ".join(free_list))
                     if free_list
@@ -3446,10 +4198,7 @@ class PmsInsertDialog(QDialog):
                 lbl.setToolTip(tip)
             else:
                 lbl.setText(self.tr("? N/D"))
-                lbl.setStyleSheet(
-                    "font-weight: bold; font-size: 11px; color: #92400e; "
-                    "background-color: #fef3c7; border: 1px solid #fcd34d; border-radius: 4px; padding: 2px 6px;"
-                )
+                apply_status_pill_style(lbl, "warning", compact=True)
                 lbl.setToolTip(str((res or {}).get("warning") or self.tr("Verifica live non disponibile.")))
 
     def check_meetings_availability(self) -> None:
@@ -3515,23 +4264,27 @@ class PmsInsertDialog(QDialog):
         self._meeting_avail_worker = worker
         worker.start()
 
+    # ------------------------------------------------------------------
+    # Progress, Logging & Insertion Workflow
+    # ------------------------------------------------------------------
+
     def _set_progress_bar_color(self, hex_color: str) -> None:
-        """Imposta e aggiorna avanzamento barra colore (`_set_progress_bar_color`) di `PmsInsertDialog`.
+        """Aggiorna il colore di riempimento della progress bar (`_set_progress_bar_color`).
 
         Args:
-            hex_color (str): Parametro relativo a hex colore (`hex_color`).
+            hex_color (str): Colore esadecimale (es. `'#0284C7'`, `'#15803D'`, `'#DC2626'`).
         """
         self.progress_bar.setStyleSheet(
-            f"QProgressBar {{ border: 1px solid #cbd5e1; border-radius: 5px; "
-            f"text-align: center; background-color: #f1f5f9; font-weight: bold; color: #0f172a; }} "
-            f"QProgressBar::chunk {{ background-color: {hex_color}; border-radius: 4px; }}"
+            f"QProgressBar {{ border: 1px solid #CBD5E1; border-radius: 6px; "
+            f"text-align: center; background-color: #F1F5F9; font-weight: 700; color: #0F172A; min-height: 22px; }} "
+            f"QProgressBar::chunk {{ background-color: {hex_color}; border-radius: 5px; }}"
         )
 
     def _append_log(self, line: str) -> None:
-        """Esegue l'operazione di accodamento log (`_append_log`) di `PmsInsertDialog`.
+        """Accoda una riga con timestamp nel registro operativo live (`_append_log`).
 
         Args:
-            line (str): Parametro relativo a riga (`line`).
+            line (str): Testo dell'evento registrato.
         """
         ts = datetime.now().strftime("%H:%M:%S")
         self.step_log.appendPlainText(f"[{ts}] {line}")
@@ -3540,22 +4293,133 @@ class PmsInsertDialog(QDialog):
             sb.setValue(sb.maximum())
 
     def _on_tick_elapsed(self) -> None:
-        """Gestisce l'evento o il callback relativo a ciclo di controllo (tick) elapsed (`_on_tick_elapsed`) di `PmsInsertDialog`.
-        """
+        """Aggiorna il cronometro secondi trascorsi durante l'invio PMS (`_on_tick_elapsed`)."""
         self._elapsed_seconds += 1
         mins, secs = divmod(self._elapsed_seconds, 60)
-        self.elapsed_lbl.setText(f"⏱ {mins:02d}:{secs:02d}")
+        self.elapsed_lbl.setText(f"{mins:02d}:{secs:02d}")
 
     def is_running(self) -> bool:
-        """Verifica la condizione relativa a in esecuzione (`is_running`) di `PmsInsertDialog`.
+        """Indica se è attualmente in corso un inserimento PMS asincrono (`is_running`).
 
         Returns:
-            bool: `True` se la verifica o l'operazione ha avuto esito positivo, `False` altrimenti.
+            bool: `True` se il worker principale è attivo.
         """
         return self._worker is not None and self._worker.isRunning()
 
+    def _set_inputs_locked(self, locked: bool) -> None:
+        """Blocca o sblocca in modo coerente tutti i controlli editabili durante l'esecuzione PMS (`_set_inputs_locked`).
+
+        Args:
+            locked (bool): `True` durante l'esecuzione, `False` al termine.
+        """
+        enabled = not locked
+        self.start_btn.setEnabled(enabled)
+        self.close_btn.setEnabled(enabled)
+        self.note_edit.setReadOnly(locked)
+
+        for edits in getattr(self, "_room_note_edits", ()):
+            edits["stay"].setReadOnly(locked)
+            edits["cleaning"].setReadOnly(locked)
+            edits["meal"].setReadOnly(locked)
+        for pms_cb in getattr(self, "_room_pms_code_combos", ()):
+            pms_cb.setEnabled(enabled)
+        for m_entry in getattr(self, "_meeting_row_widgets", ()):
+            m_entry["resource_combo"].setEnabled(enabled)
+            m_entry["start_date_edit"].setEnabled(enabled)
+            m_entry["end_date_edit"].setEnabled(enabled)
+            m_entry["start_time_edit"].setEnabled(enabled)
+            m_entry["end_time_edit"].setEnabled(enabled)
+            m_entry["layout_combo"].setEnabled(enabled)
+            if m_entry.get("master_room_combo") is not None:
+                m_entry["master_room_combo"].setEnabled(enabled)
+            m_entry["stay"].setReadOnly(locked)
+            m_entry["cleaning"].setReadOnly(locked)
+            m_entry["meal"].setReadOnly(locked)
+
+        for attr_name in (
+            "booker_differs_cb",
+            "main_guest_row_widget",
+            "company_name_edit",
+            "search_company_btn",
+            "clear_company_btn",
+            "agency_name_edit",
+            "agency_iata_edit",
+            "search_agency_btn",
+            "clear_agency_btn",
+            "enable_billing_cb",
+            "billing_fields_container",
+            "clear_billing_btn",
+            "tags_list_widget",
+            "refresh_metadata_btn",
+            "refresh_time_resources_btn",
+            "check_meeting_avail_btn",
+            "allow_meeting_overbooking_cb",
+            "show_browser_cb",
+            "convert_option_cb",
+            "is_optioned_cb",
+            "status_indicator_combo",
+        ):
+            w = getattr(self, attr_name, None)
+            if w is not None:
+                w.setEnabled(enabled)
+
+        if hasattr(self, "pos_charges_table"):
+            self.pos_charges_table.setEnabled(enabled)
+
+        if locked:
+            for attr_name in (
+                "attach_existing_cb",
+                "attach_pms_code_edit",
+                "is_group_cb",
+                "group_name_edit",
+                "register_deposit_cb",
+                "auto_emit_deposit_cb",
+                "deposit_amount_spin",
+                "deposit_payment_method_combo",
+                "refresh_payment_methods_btn",
+                "opt_date_edit",
+                "opt_time_edit",
+            ):
+                w = getattr(self, attr_name, None)
+                if w is not None:
+                    w.setEnabled(False)
+            return
+
+        # Ripristino stato condizionale al termine
+        conv_cb_now = getattr(self, "convert_option_cb", None)
+        conv_checked = bool(conv_cb_now is not None and conv_cb_now.isChecked())
+        if hasattr(self, "attach_existing_cb"):
+            self.attach_existing_cb.setEnabled(not conv_checked)
+            if hasattr(self, "attach_pms_code_edit"):
+                self.attach_pms_code_edit.setEnabled(
+                    bool((not conv_checked) and self.attach_existing_cb.isChecked())
+                )
+        if hasattr(self, "is_group_cb"):
+            self.is_group_cb.setEnabled(True)
+            if hasattr(self, "group_name_edit"):
+                self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
+
+        is_opt_now = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
+        reg_dep_cb = getattr(self, "register_deposit_cb", None)
+        if reg_dep_cb is not None:
+            reg_dep_cb.setEnabled(not is_opt_now)
+        dep_enabled = bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked())
+        for attr_name in (
+            "deposit_amount_spin",
+            "deposit_payment_method_combo",
+            "refresh_payment_methods_btn",
+            "auto_emit_deposit_cb",
+        ):
+            w = getattr(self, attr_name, None)
+            if w is not None:
+                w.setEnabled(dep_enabled)
+        if hasattr(self, "opt_date_edit"):
+            self.opt_date_edit.setEnabled(is_opt_now)
+        if hasattr(self, "opt_time_edit"):
+            self.opt_time_edit.setEnabled(is_opt_now)
+
     def start_insertion(self) -> None:
-        """Avvia, configura o prepara inserimento (`start_insertion`) di `PmsInsertDialog`."""
+        """Valida i campi, applica le tutele fiscali e avvia l'inserimento in TeamSystem PMS (`start_insertion`)."""
         if self.is_running():
             return
 
@@ -3579,6 +4443,8 @@ class PmsInsertDialog(QDialog):
             if spin_amount > 0:
                 manual_deposit_amount = spin_amount
         if reg_dep and dep_spin is not None and manual_deposit_amount is None:
+            self._run_live_validation()
+            dep_spin.setFocus()
             QMessageBox.warning(
                 self,
                 self.tr("Importo Caparra Mancante"),
@@ -3588,10 +4454,12 @@ class PmsInsertDialog(QDialog):
                 ),
             )
             return
+
         selected_dep_method: Optional[str] = None
         selected_dep_method_id: Optional[str] = None
         if reg_dep:
             selected_dep_method, selected_dep_method_id = self.selected_deposit_payment_method()
+
         auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
         raw_auto_emit = (
             auto_emit_cb.isChecked()
@@ -3619,6 +4487,7 @@ class PmsInsertDialog(QDialog):
             )
             if confirm_fiscal != QMessageBox.StandardButton.Yes:
                 return
+
         conv_opt_cb = getattr(self, "convert_option_cb", None)
         conv_opt = (
             conv_opt_cb.isChecked()
@@ -3685,6 +4554,8 @@ class PmsInsertDialog(QDialog):
                 s_date = date(sd_q.year(), sd_q.month(), sd_q.day())
                 e_date = date(ed_q.year(), ed_q.month(), ed_q.day())
                 if e_date < s_date:
+                    self._run_live_validation()
+                    entry["end_date_edit"].setFocus()
                     QMessageBox.warning(
                         self,
                         self.tr("Date Sala Meeting Non Valide"),
@@ -3702,6 +4573,8 @@ class PmsInsertDialog(QDialog):
                 try:
                     norm_st, norm_et = normalize_pms_time_range(raw_st, raw_et)
                 except ValueError as exc:
+                    self._run_live_validation()
+                    entry["end_time_edit"].setFocus()
                     QMessageBox.warning(
                         self,
                         self.tr("Orario Sala Meeting Non Valido"),
@@ -3770,6 +4643,9 @@ class PmsInsertDialog(QDialog):
                 else str(self.request.existing_pms_code or "").strip()
             )
             if not attach_code:
+                self._run_live_validation()
+                if code_edit is not None:
+                    code_edit.setFocus()
                 QMessageBox.warning(
                     self,
                     self.tr("Codice Prenotazione PMS Mancante"),
@@ -3781,65 +4657,27 @@ class PmsInsertDialog(QDialog):
                 return
             eff_existing_code = attach_code
 
-        company_name_val = (
-            (self.company_name_edit.text().strip() or None)
-            if hasattr(self, "company_name_edit")
-            else getattr(self.request, "company_name", None)
-        )
-        company_id_val = (
-            (self._selected_company_id.strip() or None)
-            if hasattr(self, "_selected_company_id")
-            else getattr(self.request, "company_id", None)
-        )
-        agency_name_val = (
-            (self.agency_name_edit.text().strip() or None)
-            if hasattr(self, "agency_name_edit")
-            else getattr(self.request, "agency_name", None)
-        )
-        agency_id_val = (
-            (self._selected_agency_id.strip() or None)
-            if hasattr(self, "_selected_agency_id")
-            else getattr(self.request, "agency_id", None)
-        )
-        agency_iata_val = (
-            (self.agency_iata_edit.text().strip().upper() or None)
-            if hasattr(self, "agency_iata_edit")
-            else getattr(self.request, "agency_iata_code", None)
-        )
+        company_name_val = self.company_name_edit.text().strip() or None
+        company_id_val = self._selected_company_id.strip() or None
+        agency_name_val = self.agency_name_edit.text().strip() or None
+        agency_id_val = self._selected_agency_id.strip() or None
+        agency_iata_val = self.agency_iata_edit.text().strip().upper() or None
 
-        booker_differs = (
-            self.booker_differs_cb.isChecked()
-            if hasattr(self, "booker_differs_cb")
-            else bool(getattr(self.request, "booker_differs_from_guest", False))
-        )
+        booker_differs = self.booker_differs_cb.isChecked()
         mg_id_val: Optional[str] = None
         mg_first_val: Optional[str] = None
         mg_last_val: Optional[str] = None
         mg_email_val: Optional[str] = None
         mg_phone_val: Optional[str] = None
         if booker_differs:
-            mg_id_val = str(getattr(self, "_selected_main_guest_id", "") or "").strip() or None
-            mg_first_val = (
-                self.main_guest_first_name_edit.text().strip() or None
-                if hasattr(self, "main_guest_first_name_edit")
-                else getattr(self.request, "main_guest_first_name", None)
-            )
-            mg_last_val = (
-                self.main_guest_last_name_edit.text().strip() or None
-                if hasattr(self, "main_guest_last_name_edit")
-                else getattr(self.request, "main_guest_last_name", None)
-            )
-            mg_email_val = (
-                self.main_guest_email_edit.text().strip() or None
-                if hasattr(self, "main_guest_email_edit")
-                else getattr(self.request, "main_guest_email", None)
-            )
-            mg_phone_val = (
-                self.main_guest_phone_edit.text().strip() or None
-                if hasattr(self, "main_guest_phone_edit")
-                else getattr(self.request, "main_guest_phone", None)
-            )
+            mg_id_val = self._selected_main_guest_id.strip() or None
+            mg_first_val = self.main_guest_first_name_edit.text().strip() or None
+            mg_last_val = self.main_guest_last_name_edit.text().strip() or None
+            mg_email_val = self.main_guest_email_edit.text().strip() or None
+            mg_phone_val = self.main_guest_phone_edit.text().strip() or None
             if not (mg_id_val or (mg_first_val and mg_last_val)):
+                self._run_live_validation()
+                self.main_guest_first_name_edit.setFocus()
                 QMessageBox.warning(
                     self,
                     self.tr("Ospite Principale Mancante"),
@@ -3851,90 +4689,56 @@ class PmsInsertDialog(QDialog):
                 return
 
         billing_obj: Optional[PmsBillingInfo] = None
-        if hasattr(self, "enable_billing_cb"):
-            if self.enable_billing_cb.isChecked():
-                b_target = str(self.billing_target_combo.currentData() or "COMPANY").strip().upper()
-                b_name = self.billing_name_edit.text().strip()
-                if not b_name:
-                    if b_target == "COMPANY":
-                        b_name = company_name_val or ""
-                    elif b_target == "AGENCY":
-                        b_name = agency_name_val or ""
-                    else:
-                        b_name = self.request.pms_customer_full_name
-                try:
-                    candidate_billing = PmsBillingInfo(
-                        target=b_target,
-                        name=b_name,
-                        vat_number=self.billing_vat_edit.text().strip().upper().replace(" ", ""),
-                        fiscal_code=self.billing_cf_edit.text().strip().upper().replace(" ", ""),
-                        sdi_code=self.billing_sdi_edit.text().strip().upper(),
-                        pec_email=self.billing_pec_edit.text().strip(),
-                        email=self.billing_email_edit.text().strip(),
-                        phone=self.billing_phone_edit.text().strip(),
-                        address=self.billing_address_edit.text().strip(),
-                        postal_code=self.billing_postal_edit.text().strip(),
-                        city=self.billing_city_edit.text().strip(),
-                        province=self.billing_province_edit.text().strip().upper()[:2],
-                        country_iso=(self.billing_country_edit.text().strip().upper()[:2] or "IT"),
-                        split_payment=self.billing_split_payment_cb.isChecked(),
-                        physical_person=self.billing_physical_person_cb.isChecked(),
-                        default_fiscal_type="INVOICE",
-                        iata_code=agency_iata_val or "" if b_target == "AGENCY" else "",
-                    )
-                except ValueError as bill_exc:
-                    QMessageBox.warning(self, self.tr("Dati di Fatturazione Non Validi"), str(bill_exc))
-                    return
-                if candidate_billing.name or candidate_billing.has_any_fiscal_data:
-                    billing_obj = candidate_billing
-                    if b_target == "COMPANY" and not company_name_val and candidate_billing.name:
-                        company_name_val = candidate_billing.name
-                    elif b_target == "AGENCY" and not agency_name_val and candidate_billing.name:
-                        agency_name_val = candidate_billing.name
-        else:
-            billing_obj = getattr(self.request, "billing_info", None)
+        if self.enable_billing_cb.isChecked():
+            b_target = str(self.billing_target_combo.currentData() or "COMPANY").strip().upper()
+            b_name = self.billing_name_edit.text().strip()
+            if not b_name:
+                if b_target == "COMPANY":
+                    b_name = company_name_val or ""
+                elif b_target == "AGENCY":
+                    b_name = agency_name_val or ""
+                else:
+                    b_name = self.request.pms_customer_full_name
+            try:
+                candidate_billing = PmsBillingInfo(
+                    target=b_target,
+                    name=b_name,
+                    vat_number=self.billing_vat_edit.text().strip().upper().replace(" ", ""),
+                    fiscal_code=self.billing_cf_edit.text().strip().upper().replace(" ", ""),
+                    sdi_code=self.billing_sdi_edit.text().strip().upper(),
+                    pec_email=self.billing_pec_edit.text().strip(),
+                    email=self.billing_email_edit.text().strip(),
+                    phone=self.billing_phone_edit.text().strip(),
+                    address=self.billing_address_edit.text().strip(),
+                    postal_code=self.billing_postal_edit.text().strip(),
+                    city=self.billing_city_edit.text().strip(),
+                    province=self.billing_province_edit.text().strip().upper()[:2],
+                    country_iso=(self.billing_country_edit.text().strip().upper()[:2] or "IT"),
+                    split_payment=self.billing_split_payment_cb.isChecked(),
+                    physical_person=self.billing_physical_person_cb.isChecked(),
+                    default_fiscal_type="INVOICE",
+                    iata_code=agency_iata_val or "" if b_target == "AGENCY" else "",
+                )
+            except ValueError as bill_exc:
+                self._run_live_validation()
+                self.billing_sdi_edit.setFocus()
+                QMessageBox.warning(self, self.tr("Dati di Fatturazione Non Validi"), str(bill_exc))
+                return
+            if candidate_billing.name or candidate_billing.has_any_fiscal_data:
+                billing_obj = candidate_billing
+                if b_target == "COMPANY" and not company_name_val and candidate_billing.name:
+                    company_name_val = candidate_billing.name
+                elif b_target == "AGENCY" and not agency_name_val and candidate_billing.name:
+                    agency_name_val = candidate_billing.name
 
-        fiscal_adv_val = (
-            (str(self.fiscal_advances_combo.currentData() or "").strip().upper() or None)
-            if hasattr(self, "fiscal_advances_combo")
-            else getattr(self.request, "fiscal_type_for_advances", None)
-        )
-        market_segment_val = (
-            (str(self.market_segment_combo.currentData() or "").strip() or None)
-            if hasattr(self, "market_segment_combo")
-            else getattr(self.request, "market_segment_id", None)
-        )
+        fiscal_adv_val = str(self.fiscal_advances_combo.currentData() or "").strip().upper() or None
         tags_ids_val = tuple(self._get_selected_tag_ids())
-        voucher_val = (
-            (self.voucher_edit.text().strip() or None)
-            if hasattr(self, "voucher_edit")
-            else getattr(self.request, "voucher", None)
-        )
-        pa_enabled = (
-            self.pa_fields_cb.isChecked()
-            if hasattr(self, "pa_fields_cb")
-            else True
-        )
-        pa_cig_val = (
-            (self.pa_cig_edit.text().strip() or None)
-            if (pa_enabled and hasattr(self, "pa_cig_edit"))
-            else (getattr(self.request, "pa_cig", None) if not hasattr(self, "pa_fields_cb") else None)
-        )
-        pa_cup_val = (
-            (self.pa_cup_edit.text().strip() or None)
-            if (pa_enabled and hasattr(self, "pa_cup_edit"))
-            else (getattr(self.request, "pa_cup", None) if not hasattr(self, "pa_fields_cb") else None)
-        )
-        pa_order_val = (
-            (self.pa_order_edit.text().strip() or None)
-            if (pa_enabled and hasattr(self, "pa_order_edit"))
-            else (getattr(self.request, "pa_order", None) if not hasattr(self, "pa_fields_cb") else None)
-        )
-        pa_id_doc_val = (
-            (self.pa_id_doc_edit.text().strip() or None)
-            if (pa_enabled and hasattr(self, "pa_id_doc_edit"))
-            else (getattr(self.request, "pa_id_documento", None) if not hasattr(self, "pa_fields_cb") else None)
-        )
+        pa_enabled = self.pa_fields_cb.isChecked()
+        pa_cig_val = (self.pa_cig_edit.text().strip() or None) if pa_enabled else None
+        pa_cup_val = (self.pa_cup_edit.text().strip() or None) if pa_enabled else None
+        pa_order_val = (self.pa_order_edit.text().strip() or None) if pa_enabled else None
+        pa_id_doc_val = (self.pa_id_doc_edit.text().strip() or None) if pa_enabled else None
+
         allow_meeting_overbooking_val = (
             self.allow_meeting_overbooking_cb.isChecked()
             if hasattr(self, "allow_meeting_overbooking_cb")
@@ -3992,9 +4796,7 @@ class PmsInsertDialog(QDialog):
             main_guest_phone=mg_phone_val,
             billing_info=billing_obj,
             fiscal_type_for_advances=fiscal_adv_val,
-            market_segment_id=market_segment_val,
             tags_ids=tags_ids_val,
-            voucher=voucher_val,
             pa_cig=pa_cig_val,
             pa_cup=pa_cup_val,
             pa_order=pa_order_val,
@@ -4005,65 +4807,10 @@ class PmsInsertDialog(QDialog):
         self._active_request = active_request
         headless_mode = not self.show_browser_cb.isChecked()
 
-        # Lock inputs during execution
-        self.start_btn.setEnabled(False)
-        self.close_btn.setEnabled(False)
-        self.note_edit.setReadOnly(True)
-        for edits in self._room_note_edits:
-            edits["stay"].setReadOnly(True)
-            edits["cleaning"].setReadOnly(True)
-            edits["meal"].setReadOnly(True)
-        for pms_cb in getattr(self, "_room_pms_code_combos", ()):
-            pms_cb.setEnabled(False)
-        for m_entry in getattr(self, "_meeting_row_widgets", ()):
-            m_entry["resource_combo"].setEnabled(False)
-            m_entry["start_date_edit"].setEnabled(False)
-            m_entry["end_date_edit"].setEnabled(False)
-            m_entry["start_time_edit"].setEnabled(False)
-            m_entry["end_time_edit"].setEnabled(False)
-            m_entry["layout_combo"].setEnabled(False)
-            if m_entry.get("master_room_combo") is not None:
-                m_entry["master_room_combo"].setEnabled(False)
-            m_entry["stay"].setReadOnly(True)
-            m_entry["cleaning"].setReadOnly(True)
-            m_entry["meal"].setReadOnly(True)
-        for m_attr in (
-            "refresh_time_resources_btn",
-            "check_meeting_avail_btn",
-            "advanced_parties_container",
-            "company_name_edit",
-            "market_segment_combo",
-            "attach_existing_cb",
-            "attach_pms_code_edit",
-            "allow_meeting_overbooking_cb",
-        ):
-            mw = getattr(self, m_attr, None)
-            if mw is not None:
-                mw.setEnabled(False)
-        if hasattr(self, "is_group_cb"):
-            self.is_group_cb.setEnabled(False)
-        if hasattr(self, "group_name_edit"):
-            self.group_name_edit.setEnabled(False)
-        self.show_browser_cb.setEnabled(False)
-        for attr_name in (
-            "auto_emit_deposit_cb",
-            "register_deposit_cb",
-            "convert_option_cb",
-            "deposit_amount_spin",
-            "deposit_payment_method_combo",
-            "refresh_payment_methods_btn",
-        ):
-            w = getattr(self, attr_name, None)
-            if w is not None:
-                w.setEnabled(False)
-        if hasattr(self, "is_optioned_cb"):
-            self.is_optioned_cb.setEnabled(False)
-        if hasattr(self, "opt_date_edit"):
-            self.opt_date_edit.setEnabled(False)
-        if hasattr(self, "opt_time_edit"):
-            self.opt_time_edit.setEnabled(False)
-        if hasattr(self, "status_indicator_combo"):
-            self.status_indicator_combo.setEnabled(False)
+        # Blocca input ed espande automaticamente il log operativo
+        self._set_inputs_locked(True)
+        if hasattr(self, "log_toggle_btn") and not self.log_toggle_btn.isChecked():
+            self.log_toggle_btn.setChecked(True)
 
         has_room_notes = any(
             bool(r.stay_note.strip() or r.cleaning_note.strip() or r.meal_note.strip())
@@ -4087,10 +4834,10 @@ class PmsInsertDialog(QDialog):
         self.step_log.clear()
         self.progress_bar.setRange(0, total_steps)
         self.progress_bar.setValue(0)
-        self._set_progress_bar_color("#0284c7")
+        self._set_progress_bar_color("#0284C7")
 
         self._elapsed_seconds = 0
-        self.elapsed_lbl.setText("⏱ 00:00")
+        self.elapsed_lbl.setText("00:00")
         self._elapsed_timer.start()
 
         mode_desc = (
@@ -4099,18 +4846,19 @@ class PmsInsertDialog(QDialog):
             else self.tr("con finestra browser visibile")
         )
         self._append_log(
-            self.tr(
-                "Avvio inserimento Conferma #{ref} per {guest} ({mode})..."
-            ).format(
+            self.tr("Avvio inserimento #{ref} per {guest} ({mode})...").format(
                 ref=active_request.document_hash,
                 guest=active_request.pms_customer_full_name,
                 mode=mode_desc,
             )
         )
         self.current_step_lbl.setText(
-            self.tr("⏳ Inizializzazione automazione TeamSystem PMS (il PMS potrebbe richiedere 20-45 secondi)...")
+            self.tr("Inizializzazione automazione TeamSystem PMS in corso...")
         )
-        self.current_step_lbl.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 12px;")
+        self.current_step_lbl.setStyleSheet("color: #0369A1; font-weight: 700; font-size: 12.5px;")
+        if hasattr(self, "preflight_status_lbl"):
+            self.preflight_status_lbl.setText(self.tr("Invio verso TeamSystem PMS in corso..."))
+            apply_status_pill_style(self.preflight_status_lbl, "info")
 
         if hasattr(self.pms_service, "as_pms_client"):
             client = self.pms_service.as_pms_client(headless_override=headless_mode)
@@ -4153,12 +4901,12 @@ class PmsInsertDialog(QDialog):
         worker.start()
 
     def _on_step_progress(self, step: int, total: int, message: str) -> None:
-        """Gestisce l'evento o il callback relativo a passo avanzamento (`_on_step_progress`) di `PmsInsertDialog`.
+        """Aggiorna barra avanzamento, stato corrente e registro operativo per ogni fase PMS (`_on_step_progress`).
 
         Args:
-            step (int): Indice numerico del passo corrente nell'operazione multi-step.
-            total (int): Numero totale di passi previsti per l'operazione.
-            message (str): Testo del messaggio o descrizione dettagliata dell'evento/errore.
+            step (int): Indice numerico della fase corrente.
+            total (int): Numero totale di fasi stimate.
+            message (str): Descrizione della fase in corso.
         """
         effective_max, display_val = compute_clamped_step_progress(
             step, total, self.progress_bar.maximum()
@@ -4167,110 +4915,41 @@ class PmsInsertDialog(QDialog):
             self.progress_bar.setMaximum(effective_max)
         self.progress_bar.setValue(display_val)
         self.current_step_lbl.setText(
-            self.tr("⏳ Fase {step}/{total}: {msg}").format(
-                step=step, total=total, msg=message
-            )
+            self.tr("Fase {step}/{total}: {msg}").format(step=step, total=total, msg=message)
         )
         self._append_log(f"[Fase {step}/{total}] {message}")
 
     def _on_insertion_finished(self, result: PmsInsertionResult) -> None:
-        """Gestisce l'evento o il callback relativo a inserimento completato (`_on_insertion_finished`) di `PmsInsertDialog`.
+        """Gestisce il completamento o l'interruzione dell'inserimento PMS aggiornando UI e stato (`_on_insertion_finished`).
 
         Args:
-            result (PmsInsertionResult): Parametro relativo a risultato (`result`).
+            result (PmsInsertionResult): Risultato finale dell'operazione sul PMS.
         """
         self._elapsed_timer.stop()
         self._worker = None
         self.last_result = result
-        self.close_btn.setEnabled(True)
-        self.note_edit.setReadOnly(False)
-        for edits in getattr(self, "_room_note_edits", ()):
-            edits["stay"].setReadOnly(False)
-            edits["cleaning"].setReadOnly(False)
-            edits["meal"].setReadOnly(False)
-        for pms_cb in getattr(self, "_room_pms_code_combos", ()):
-            pms_cb.setEnabled(True)
-        for m_entry in getattr(self, "_meeting_row_widgets", ()):
-            m_entry["resource_combo"].setEnabled(True)
-            m_entry["start_date_edit"].setEnabled(True)
-            m_entry["end_date_edit"].setEnabled(True)
-            m_entry["start_time_edit"].setEnabled(True)
-            m_entry["end_time_edit"].setEnabled(True)
-            m_entry["layout_combo"].setEnabled(True)
-            if m_entry.get("master_room_combo") is not None:
-                m_entry["master_room_combo"].setEnabled(True)
-            m_entry["stay"].setReadOnly(False)
-            m_entry["cleaning"].setReadOnly(False)
-            m_entry["meal"].setReadOnly(False)
-        for m_attr in (
-            "refresh_time_resources_btn",
-            "check_meeting_avail_btn",
-            "advanced_parties_container",
-            "company_name_edit",
-            "market_segment_combo",
-            "allow_meeting_overbooking_cb",
-        ):
-            mw = getattr(self, m_attr, None)
-            if mw is not None:
-                mw.setEnabled(True)
-        conv_cb_now = getattr(self, "convert_option_cb", None)
-        conv_checked = bool(conv_cb_now is not None and conv_cb_now.isChecked())
-        if hasattr(self, "attach_existing_cb"):
-            self.attach_existing_cb.setEnabled(not conv_checked)
-            if hasattr(self, "attach_pms_code_edit"):
-                self.attach_pms_code_edit.setEnabled(
-                    bool((not conv_checked) and self.attach_existing_cb.isChecked())
-                )
-        if hasattr(self, "is_group_cb"):
-            self.is_group_cb.setEnabled(True)
-            if hasattr(self, "group_name_edit"):
-                self.group_name_edit.setEnabled(self.is_group_cb.isChecked())
-        self.show_browser_cb.setEnabled(True)
-        is_opt_now = self.is_optioned_cb.isChecked() if hasattr(self, "is_optioned_cb") else False
-        reg_dep_cb = getattr(self, "register_deposit_cb", None)
-        if reg_dep_cb is not None:
-            reg_dep_cb.setEnabled(not is_opt_now)
-        dep_spin = getattr(self, "deposit_amount_spin", None)
-        if dep_spin is not None:
-            dep_spin.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        dep_pm_combo = getattr(self, "deposit_payment_method_combo", None)
-        if dep_pm_combo is not None:
-            dep_pm_combo.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        dep_pm_refresh = getattr(self, "refresh_payment_methods_btn", None)
-        if dep_pm_refresh is not None:
-            dep_pm_refresh.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        auto_emit_cb = getattr(self, "auto_emit_deposit_cb", None)
-        if auto_emit_cb is not None:
-            auto_emit_cb.setEnabled(bool((not is_opt_now) and reg_dep_cb is not None and reg_dep_cb.isChecked()))
-        conv_cb = getattr(self, "convert_option_cb", None)
-        if conv_cb is not None:
-            conv_cb.setEnabled(True)
-        if hasattr(self, "is_optioned_cb"):
-            self.is_optioned_cb.setEnabled(True)
-        if hasattr(self, "opt_date_edit") and hasattr(self, "is_optioned_cb"):
-            self.opt_date_edit.setEnabled(is_opt_now)
-        if hasattr(self, "opt_time_edit") and hasattr(self, "is_optioned_cb"):
-            self.opt_time_edit.setEnabled(is_opt_now)
-        if hasattr(self, "status_indicator_combo"):
-            self.status_indicator_combo.setEnabled(True)
+        self._set_inputs_locked(False)
 
         if result.success:
             self.progress_bar.setValue(self.progress_bar.maximum())
-            self._set_progress_bar_color("#16a34a")
+            self._set_progress_bar_color("#15803D")
             self.current_step_lbl.setText(
-                self.tr("✅ Prenotazione inserita e salvata con successo in TeamSystem PMS!")
+                self.tr("Prenotazione inserita e salvata con successo in TeamSystem PMS.")
             )
-            self.current_step_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 12px;")
-            self._append_log(f"✅ COMPLETATO ({result.execution_time_sec:.1f}s): {result.message}")
+            self.current_step_lbl.setStyleSheet("color: #166534; font-weight: 700; font-size: 12.5px;")
+            if hasattr(self, "preflight_status_lbl"):
+                self.preflight_status_lbl.setText(self.tr("Inserimento completato con successo"))
+                apply_status_pill_style(self.preflight_status_lbl, "success")
+            self._append_log(f"COMPLETATO ({result.execution_time_sec:.1f}s): {result.message}")
             c_ins = int(getattr(result, "charges_inserted_count", 0) or 0)
             c_skip = int(getattr(result, "charges_skipped_count", 0) or 0)
             c_err = int(getattr(result, "charges_error_count", 0) or 0)
             if c_ins or c_skip or c_err:
                 self._append_log(
-                    f"🧾 Addebiti POS PMS: {c_ins} inseriti, {c_skip} già presenti/saltati, {c_err} errori."
+                    f"Addebiti POS PMS: {c_ins} inseriti, {c_skip} già presenti/saltati, {c_err} errori."
                 )
             for w in result.warnings:
-                self._append_log(f"⚠️ Avviso: {w}")
+                self._append_log(f"AVVISO: {w}")
 
             self.close_btn.setText(self.tr("Chiudi"))
             self.start_btn.setVisible(False)
@@ -4285,14 +4964,19 @@ class PmsInsertDialog(QDialog):
             )
             self.accept()
         else:
-            self._set_progress_bar_color("#dc2626")
+            self._set_progress_bar_color("#DC2626")
+            if hasattr(self, "log_toggle_btn") and not self.log_toggle_btn.isChecked():
+                self.log_toggle_btn.setChecked(True)
             self.current_step_lbl.setText(
-                self.tr("❌ Inserimento interrotto - consulta il registro qui sotto e riprova.")
+                self.tr("! Inserimento interrotto — consulta il registro qui sotto e riprova.")
             )
-            self.current_step_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 12px;")
-            self._append_log(f"❌ ERRORE: {result.message}")
+            self.current_step_lbl.setStyleSheet("color: #991B1B; font-weight: 700; font-size: 12.5px;")
+            if hasattr(self, "preflight_status_lbl"):
+                self.preflight_status_lbl.setText(self.tr("! Errore durante l'inserimento — verifica il registro"))
+                apply_status_pill_style(self.preflight_status_lbl, "danger")
+            self._append_log(f"ERRORE: {result.message}")
             for w in result.warnings:
-                self._append_log(f"⚠️ Avviso: {w}")
+                self._append_log(f"AVVISO: {w}")
 
             self.start_btn.setEnabled(True)
             self.start_btn.setText(self.tr("Riprova Inserimento in PMS"))
@@ -4304,14 +4988,14 @@ class PmsInsertDialog(QDialog):
             )
 
     def _stop_payment_methods_worker(self) -> None:
-        """Arresto pulito e non bloccante di un eventuale caricamento in background delle modalità di pagamento (`_stop_payment_methods_worker`)."""
+        """Arresta in modo pulito un eventuale worker di caricamento modalità di pagamento (`_stop_payment_methods_worker`)."""
         worker = getattr(self, "_payment_methods_worker", None)
         if worker is not None:
             stop_background_task(worker)
             self._payment_methods_worker = None
 
     def _stop_meeting_workers(self) -> None:
-        """Arresto pulito dei worker background ausiliari (sale meeting, disponibilità, metadati e ricerca anagrafiche) (`_stop_meeting_workers`)."""
+        """Arresta in modo pulito i worker background ausiliari (sale, disponibilità, tag, ricerca anagrafiche) (`_stop_meeting_workers`)."""
         for attr in ("_time_resources_worker", "_meeting_avail_worker", "_metadata_worker", "_customer_search_worker"):
             worker = getattr(self, attr, None)
             if worker is not None:
@@ -4319,7 +5003,7 @@ class PmsInsertDialog(QDialog):
                 setattr(self, attr, None)
 
     def reject(self) -> None:
-        """Esegue l'operazione di rifiuto (`reject`) di `PmsInsertDialog`."""
+        """Impedisce la chiusura durante un inserimento attivo o arresta i worker ausiliari prima di chiudere (`reject`)."""
         if self.is_running():
             QMessageBox.information(
                 self,
@@ -4335,10 +5019,10 @@ class PmsInsertDialog(QDialog):
         super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Gestisce l'evento di chiusura della finestra PyQt6 di `PmsInsertDialog` arrestando eventuali task attivi.
+        """Intercetta la chiusura finestra arrestando eventuali worker ausiliari o bloccandola se in corso (`closeEvent`).
 
         Args:
-            event (QCloseEvent): Evento PyQt6 ricevuto dal widget o dalla finestra.
+            event (QCloseEvent): Evento PyQt6 ricevuto dalla finestra.
         """
         if self.is_running():
             event.ignore()
