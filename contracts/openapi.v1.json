@@ -11094,13 +11094,58 @@
         }
       }
     },
+    "/api/v1/checkin/sessions/{session_id}/guarantee/status": {
+      "get": {
+        "tags": [
+          "Check-in Smartphone"
+        ],
+        "summary": "Get Guarantee Ocr Status",
+        "description": "Restituisce in tempo reale (<5ms) lo stato dell'OCR carta in background e i dati in RAM senza interrogare TeamSystem (`get_guarantee_ocr_status`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n\nReturns:\n    dict[str, Any]: Stato live OCR carta (`card_ocr_status`, `card_ocr_progress`, `card_data`, `guarantee_meta`, `guarantee_media`).",
+        "operationId": "get_guarantee_ocr_status_api_v1_checkin_sessions__session_id__guarantee_status_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Guarantee Ocr Status Api V1 Checkin Sessions  Session Id  Guarantee Status Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/checkin/sessions/{session_id}/guarantee/ocr": {
       "post": {
         "tags": [
           "Check-in Smartphone"
         ],
         "summary": "Retry Guarantee Card Ocr",
-        "description": "Riesegue l'OCR sulla carta di credito (`classic` o `ai`) usando le foto garanzia già salvate (`retry_guarantee_card_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (Optional[CreditCardOcrRequestSchema]): Motore OCR richiesto (`'classic'` o `'ai'`).\n\nReturns:\n    dict[str, Any]: Sessione aggiornata e dati carta estratti in RAM.",
+        "description": "Riesegue l'OCR sulla carta di credito (`classic` o `ai`) usando le foto garanzia già salvate (`retry_guarantee_card_ocr`).\n\nArgs:\n    request (Request): Richiesta HTTP autenticata.\n    session_id (str): UUID sessione.\n    body (Optional[CreditCardOcrRequestSchema]): Motore OCR richiesto (`'classic'` o `'ai'`) e modalità asincrona opzionale.\n\nReturns:\n    dict[str, Any]: Sessione aggiornata, avanzamento live e dati carta estratti in RAM.",
         "operationId": "retry_guarantee_card_ocr_api_v1_checkin_sessions__session_id__guarantee_ocr_post",
         "parameters": [
           {
@@ -13459,11 +13504,16 @@
             ],
             "title": "Ocr Mode",
             "default": "classic"
+          },
+          "async_ocr": {
+            "type": "boolean",
+            "title": "Async Ocr",
+            "default": false
           }
         },
         "type": "object",
         "title": "CreditCardOcrRequestSchema",
-        "description": "Richiesta di riesecuzione OCR sulla carta di credito salvata (`CreditCardOcrRequestSchema`).\n\nAttributes:\n    ocr_mode (Literal['classic', 'ai']): Motore OCR richiesto (`'classic'` o `'ai'`)."
+        "description": "Richiesta di riesecuzione OCR sulla carta di credito salvata (`CreditCardOcrRequestSchema`).\n\nAttributes:\n    ocr_mode (Literal['classic', 'ai']): Motore OCR richiesto (`'classic'` o `'ai'`).\n    async_ocr (bool): Se `True`, avvia la rilettura OCR carta in background con avanzamento live."
       },
       "CreditsAuditBatchItemEntrySchema": {
         "properties": {
@@ -14727,11 +14777,16 @@
             ],
             "title": "Ocr Mode",
             "default": "classic"
+          },
+          "async_ocr": {
+            "type": "boolean",
+            "title": "Async Ocr",
+            "default": false
           }
         },
         "type": "object",
         "title": "GuaranteeUploadRequestSchema",
-        "description": "Payload JSON con foto Base64 fronte e/o retro della garanzia Carta di Credito (`GuaranteeUploadRequestSchema`).\n\nAttributes:\n    front_image_b64 (Optional[str]): Foto fronte carta di credito in Base64.\n    back_image_b64 (Optional[str]): Foto retro carta di credito in Base64.\n    run_ocr (bool): Se `True` (default), esegue l'OCR locale sulla carta per precompilare il modulo.\n    ocr_mode (Literal['classic', 'ai']): Motore OCR da utilizzare (`'classic'` o `'ai'`)."
+        "description": "Payload JSON con foto Base64 fronte e/o retro della garanzia Carta di Credito (`GuaranteeUploadRequestSchema`).\n\nAttributes:\n    front_image_b64 (Optional[str]): Foto fronte carta di credito in Base64.\n    back_image_b64 (Optional[str]): Foto retro carta di credito in Base64.\n    run_ocr (bool): Se `True` (default), esegue l'OCR locale sulla carta per precompilare il modulo.\n    ocr_mode (Literal['classic', 'ai']): Motore OCR da utilizzare (`'classic'` o `'ai'`).\n    async_ocr (bool): Se `True`, salva subito la foto e avvia l'OCR carta in background con avanzamento live."
       },
       "GuestPatchRequestSchema": {
         "properties": {

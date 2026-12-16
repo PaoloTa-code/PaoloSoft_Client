@@ -652,6 +652,7 @@ class CreditCardExtractedData:
         cvv_candidates (list[str]): Eventuali codici di sicurezza candidati su carte multifunzione (solo RAM).
         is_bancomat_only (bool): `True` se la carta risulta solo Bancomat/PagoBANCOMAT senza circuito di credito/debito internazionale.
         holder_auto_filled (bool): `True` se l'intestatario è stato precompilato automaticamente dal firmatario/Ospite 1.
+        holder_source (str): Origine dell'intestatario (`'card_ocr'`, `'card_ai'`, `'guest_fallback'`, `'manual'`, `'none'`).
     """
 
     card_number: Optional[str] = None
@@ -666,6 +667,7 @@ class CreditCardExtractedData:
     cvv_candidates: list[str] = field(default_factory=list)
     is_bancomat_only: bool = False
     holder_auto_filled: bool = False
+    holder_source: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         """Serializza tutti i campi estratti della carta per uso esclusivo in RAM (`to_dict`).
@@ -693,6 +695,7 @@ class CreditCardExtractedData:
             "cvv_candidates_count": len(self.cvv_candidates),
             "is_bancomat_only": bool(self.is_bancomat_only),
             "holder_auto_filled": bool(self.holder_auto_filled),
+            "holder_source": str(self.holder_source or ("guest_fallback" if self.holder_auto_filled else ("card_ocr" if self.card_holder else "none"))),
             "warnings": list(self.warnings),
         }
 
@@ -710,9 +713,20 @@ class CreditCardExtractedData:
             return cls()
         raw_warnings = data.get("warnings")
         raw_cvv_cands = data.get("cvv_candidates")
+        holder_val = data.get("card_holder")
+        auto_val = bool(data.get("holder_auto_filled", False))
+        src_val = str(data.get("holder_source") or "").strip().lower()
+        if src_val not in ("card_ocr", "card_ai", "guest_fallback", "manual", "none"):
+            if auto_val and holder_val:
+                src_val = "guest_fallback"
+            elif holder_val:
+                eng = str(data.get("ocr_engine") or "classic").strip().lower()
+                src_val = "manual" if eng == "manual" else ("card_ai" if eng == "ai" else "card_ocr")
+            else:
+                src_val = "none"
         return cls(
             card_number=data.get("card_number"),
-            card_holder=data.get("card_holder"),
+            card_holder=holder_val,
             card_expiry=data.get("card_expiry"),
             card_cvv=data.get("card_cvv"),
             card_brand=data.get("card_brand"),
@@ -722,5 +736,6 @@ class CreditCardExtractedData:
             warnings=[str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else [],
             cvv_candidates=[str(c) for c in raw_cvv_cands if str(c).strip()] if isinstance(raw_cvv_cands, list) else [],
             is_bancomat_only=bool(data.get("is_bancomat_only", False)),
-            holder_auto_filled=bool(data.get("holder_auto_filled", False)),
+            holder_auto_filled=auto_val,
+            holder_source=src_val,
         )
