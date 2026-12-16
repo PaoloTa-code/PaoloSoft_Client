@@ -8,14 +8,12 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -25,14 +23,22 @@ from core.browser_headers import (
     normalize_and_validate_headers,
 )
 from core.exceptions import ConfigurationFormatError
-from ui.button_styles import apply_button_style
+from core.paths import resource_path
+from .theme import (
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    apply_status_pill_style,
+    configure_responsive_combo,
+    tinted_svg_icon,
+)
 
 
-class BrowserHeadersEditorWidget(QGroupBox):
-    """Pannello tabellare PyQt6 per gestire gli header HTTP personalizzati di un provider browser (`BrowserHeadersEditorWidget`).
+class BrowserHeadersEditorWidget(SettingsSectionCard):
+    """Pannello tabellare PyQt6 collassabile per gestire gli header HTTP personalizzati di un provider browser (`BrowserHeadersEditorWidget`).
 
     Attributes:
         provider_label (str): Nome leggibile del provider (es. `'TeamSystem PMS'` o `'Teya Business'`).
+        header_count_badge (QLabel): Pillola in testata con conteggio header attivi o stato default.
         headers_table (QTableWidget): Tabella editabile a due colonne (`Nome Header`, `Valore`).
         preset_combo (QComboBox): Menu a tendina con i preset di header più usati (`User-Agent`, `Accept-Language`, `Sec-CH-UA`, ...).
         add_btn (QPushButton): Pulsante per aggiungere una nuova riga header vuota.
@@ -56,10 +62,21 @@ class BrowserHeadersEditorWidget(QGroupBox):
             provider_label (str): Etichetta leggibile del provider target (es. `'TeamSystem PMS'` o `'Teya Business'`).
             parent (Optional[QWidget]): Widget genitore opzionale.
         """
-        super().__init__(parent)
         self.provider_label = str(provider_label or "Browser").strip()
-        self.setTitle(self.tr("Header HTTP Richieste Playwright & API ({provider})").format(provider=self.provider_label))
-        self.setStyleSheet("QGroupBox { font-weight: bold; }")
+        self.header_count_badge = QLabel("Default Playwright")
+        apply_status_pill_style(self.header_count_badge, "neutral", compact=True)
+        super().__init__(
+            f"Header HTTP Avanzati ({self.provider_label})",
+            accent_color="#475569",
+            subtitle=(
+                f"Opzioni avanzate Playwright e API per {self.provider_label}. "
+                "Lascia vuoto per usare il profilo browser predefinito."
+            ),
+            badge_widget=self.header_count_badge,
+            collapsible=True,
+            collapsed=True,
+            parent=parent,
+        )
 
         self._updating_table = False
         self._build_ui()
@@ -67,21 +84,17 @@ class BrowserHeadersEditorWidget(QGroupBox):
 
     def _build_ui(self) -> None:
         """Costruisce il layout della tabella, barra strumenti preset e stato validazione (`_build_ui`)."""
-        root = QVBoxLayout(self)
-        root.setSpacing(8)
-        root.setContentsMargins(12, 12, 12, 12)
+        root = self.body_layout
 
-        desc = QLabel(
+        desc_banner = SettingsInfoBanner(
             self.tr(
                 "Personalizza gli header HTTP inviati da Playwright (inclusi User-Agent e Accept-Language) e dalle "
-                "chiamate API dirette verso {provider}. Gli header di sessione e sicurezza (Cookie, Authorization, "
-                "Host, Content-Length) sono gestiti automaticamente dal motore di autenticazione. "
-                "Al cambio degli header la sessione viene riallineata automaticamente senza perdere i cookie SSO."
-            ).format(provider=self.provider_label)
+                "chiamate API dirette verso {provider}. Gli header di sessione (Cookie, Authorization, Host, Content-Length) "
+                "sono gestiti automaticamente senza perdere i cookie SSO."
+            ).format(provider=self.provider_label),
+            tone="neutral",
         )
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 11px; font-weight: normal; color: #475569;")
-        root.addWidget(desc)
+        root.addWidget(desc_banner)
 
         self.headers_table = QTableWidget(0, 2, self)
         self.headers_table.setHorizontalHeaderLabels([self.tr("Nome Header"), self.tr("Valore")])
@@ -89,79 +102,50 @@ class BrowserHeadersEditorWidget(QGroupBox):
         self.headers_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.headers_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.headers_table.verticalHeader().setVisible(False)
-        self.headers_table.setMinimumHeight(130)
-        self.headers_table.setMaximumHeight(230)
+        self.headers_table.verticalHeader().setDefaultSectionSize(32)
+        self.headers_table.setMinimumHeight(120)
+        self.headers_table.setMaximumHeight(220)
         hdr = self.headers_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.headers_table.setColumnWidth(0, 210)
-        self.headers_table.setStyleSheet(
-            "QTableWidget { font-weight: normal; font-size: 12px; background: #ffffff; "
-            "alternate-background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; }"
-        )
+        self.headers_table.setColumnWidth(0, 220)
         self.headers_table.itemChanged.connect(self._on_item_changed)
         root.addWidget(self.headers_table)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
 
-        self.add_btn = QPushButton(self.tr("+ Aggiungi Header"), self)
-        apply_button_style(
-            self.add_btn,
-            "#f1f5f9",
-            fg="#0f172a",
-            border="#cbd5e1",
-            padding_v=5,
-            padding_h=10,
-            radius=4,
-        )
+        self.add_btn = QPushButton(self.tr("Aggiungi Header"), self)
+        self.add_btn.setObjectName("settingsSecondaryBtn")
+        self.add_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/add.svg"), "#1E40AF", 13))
+        self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self.add_empty_row)
         toolbar.addWidget(self.add_btn)
 
         self.remove_btn = QPushButton(self.tr("Rimuovi"), self)
-        apply_button_style(
-            self.remove_btn,
-            "#fef2f2",
-            fg="#b91c1c",
-            border="#fecaca",
-            padding_v=5,
-            padding_h=10,
-            radius=4,
-        )
+        self.remove_btn.setObjectName("settingsDangerBtn")
+        self.remove_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/trash.svg"), "#B91C1C", 13))
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_btn.clicked.connect(self.remove_selected_rows)
         toolbar.addWidget(self.remove_btn)
 
         toolbar.addSpacing(8)
 
         self.preset_combo = QComboBox(self)
-        self.preset_combo.setStyleSheet("font-weight: normal; font-size: 11px;")
+        configure_responsive_combo(self.preset_combo, min_chars=12)
         for label, h_name, h_val in COMMON_HEADER_PRESETS:
             self.preset_combo.addItem(label, (h_name, h_val))
         toolbar.addWidget(self.preset_combo, 1)
 
         self.apply_preset_btn = QPushButton(self.tr("Inserisci Preset"), self)
-        apply_button_style(
-            self.apply_preset_btn,
-            "#eff6ff",
-            fg="#1d4ed8",
-            border="#bfdbfe",
-            padding_v=5,
-            padding_h=10,
-            radius=4,
-        )
+        self.apply_preset_btn.setObjectName("settingsGhostBtn")
+        self.apply_preset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.apply_preset_btn.clicked.connect(self._apply_selected_preset)
         toolbar.addWidget(self.apply_preset_btn)
 
         self.reset_btn = QPushButton(self.tr("Ripristina Default"), self)
-        apply_button_style(
-            self.reset_btn,
-            "#f8fafc",
-            fg="#475569",
-            border="#cbd5e1",
-            padding_v=5,
-            padding_h=10,
-            radius=4,
-        )
+        self.reset_btn.setObjectName("settingsGhostBtn")
+        self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_btn.clicked.connect(self.clear_headers)
         toolbar.addWidget(self.reset_btn)
 
@@ -169,7 +153,7 @@ class BrowserHeadersEditorWidget(QGroupBox):
 
         self.validation_lbl = QLabel(self)
         self.validation_lbl.setWordWrap(True)
-        self.validation_lbl.setStyleSheet("font-size: 11px; font-weight: normal; color: #475569;")
+        self.validation_lbl.setStyleSheet("font-size: 11.5px; font-weight: normal; color: #475569;")
         root.addWidget(self.validation_lbl)
 
     def _on_item_changed(self, _item: QTableWidgetItem) -> None:
@@ -204,6 +188,7 @@ class BrowserHeadersEditorWidget(QGroupBox):
         finally:
             self._updating_table = False
         self.headers_table.setCurrentCell(row, 0)
+        self.set_expanded(True)
         self._refresh_validation_label()
         self.headers_changed.emit()
         return row
@@ -232,6 +217,7 @@ class BrowserHeadersEditorWidget(QGroupBox):
                 self.headers_table.setItem(row, 1, QTableWidgetItem(str(value).strip()))
         finally:
             self._updating_table = False
+        self.set_expanded(True)
         self._refresh_validation_label()
         self.headers_changed.emit()
 
@@ -280,6 +266,8 @@ class BrowserHeadersEditorWidget(QGroupBox):
                     self.headers_table.setItem(row, 1, QTableWidgetItem("" if raw_v is None else str(raw_v)))
         finally:
             self._updating_table = False
+        if self.headers_table.rowCount() > 0:
+            self.set_expanded(True)
         self._refresh_validation_label()
 
     def get_raw_pairs(self) -> list[tuple[str, str]]:
@@ -321,19 +309,23 @@ class BrowserHeadersEditorWidget(QGroupBox):
         return normalize_and_validate_headers(pairs)
 
     def _refresh_validation_label(self) -> None:
-        """Aggiorna l'etichetta di stato live con conteggio, fingerprint o messaggio di errore (`_refresh_validation_label`)."""
+        """Aggiorna l'etichetta di stato live e la pillola in testata con conteggio, fingerprint o errore (`_refresh_validation_label`)."""
         try:
             clean = self.validate_and_get_headers()
         except ConfigurationFormatError as exc:
             self.validation_lbl.setText(f"❌ {exc}")
-            self.validation_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #dc2626;")
+            self.validation_lbl.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #B91C1C;")
+            self.header_count_badge.setText(self.tr("Errore header"))
+            apply_status_pill_style(self.header_count_badge, "danger", compact=True)
             return
 
         if not clean:
             self.validation_lbl.setText(
-                self.tr("ℹ️ Nessun header personalizzato attivo (verrà usato il profilo Chrome/Playwright predefinito).")
+                self.tr("Nessun header personalizzato attivo (verrà usato il profilo Chrome/Playwright predefinito).")
             )
-            self.validation_lbl.setStyleSheet("font-size: 11px; font-weight: normal; color: #64748b;")
+            self.validation_lbl.setStyleSheet("font-size: 11.5px; font-weight: normal; color: #64748B;")
+            self.header_count_badge.setText(self.tr("Default Playwright"))
+            apply_status_pill_style(self.header_count_badge, "neutral", compact=True)
             return
 
         fp = compute_headers_fingerprint(clean)
@@ -343,7 +335,11 @@ class BrowserHeadersEditorWidget(QGroupBox):
                 fp=fp,
             )
         )
-        self.validation_lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #15803d;")
+        self.validation_lbl.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #15803D;")
+        self.header_count_badge.setText(
+            self.tr("1 header attivo") if len(clean) == 1 else self.tr("{n} header attivi").format(n=len(clean))
+        )
+        apply_status_pill_style(self.header_count_badge, "success", compact=True)
 
 
 __all__ = ["BrowserHeadersEditorWidget"]

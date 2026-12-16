@@ -28,10 +28,18 @@ from PyQt6.QtWidgets import (
 )
 from api_sdk.client import get_shared_api_client
 from api_sdk.remote_catalogs import CatalogHttpCache, extract_item_translations
+from core.paths import resource_path
 from core.service_ports import get_pms_service_client
 from .common import _get_supported_languages
 from .layout_dialog import LayoutEditDialog
 from .registry import SettingsPageRegistry
+from .theme import (
+    build_dialog_header,
+    build_settings_dialog_stylesheet,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    tinted_svg_icon,
+)
 
 
 def _resolve_meeting_models():
@@ -83,13 +91,26 @@ class MeetingRoomDialog(QDialog):
         room_model, _layout_model = _resolve_meeting_models()
         self.model_class = model_class or room_model
         self.item_id = item_id or (item.id if item is not None else None)
-        self.setWindowTitle(
-            self.tr("Modifica Sala Meeting") if self.item_id else self.tr("Aggiungi Sala Meeting")
-        )
-        self.setMinimumWidth(680)
-        self.setMinimumHeight(520)
+        title_txt = self.tr("Modifica Sala Meeting") if self.item_id else self.tr("Nuova Sala Meeting")
+        self.setWindowTitle(title_txt)
+        self.setMinimumWidth(720)
+        self.setMinimumHeight(580)
+        self.setStyleSheet(build_settings_dialog_stylesheet())
 
-        main_layout = QVBoxLayout()
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(
+            build_dialog_header(
+                title_txt,
+                self.tr("Gestisci tariffa netta, capienza, risorsa oraria TeamSystem PMS, traduzioni e disposizioni sala."),
+            )
+        )
+
+        body_host = QWidget()
+        main_layout = QVBoxLayout(body_host)
+        main_layout.setContentsMargins(16, 14, 16, 16)
+        main_layout.setSpacing(12)
         self.tabs = QTabWidget()
 
         # Tab 1: Dati Sala
@@ -118,9 +139,11 @@ class MeetingRoomDialog(QDialog):
 
         # Collegamento Risorsa Oraria TeamSystem PMS (nativo)
         self.pms_time_resource_combo = QComboBox()
+        configure_responsive_combo(self.pms_time_resource_combo, min_chars=14)
         self.pms_time_resource_combo.addItem(self.tr("Auto (Abbinamento per nome sala)"), None)
-        self.refresh_pms_rooms_btn = QPushButton(self.tr("↻ Carica Sale PMS"))
-        self.refresh_pms_rooms_btn.setMaximumWidth(140)
+        self.refresh_pms_rooms_btn = QPushButton(self.tr("Carica Sale PMS"))
+        self.refresh_pms_rooms_btn.setObjectName("settingsSecondaryBtn")
+        self.refresh_pms_rooms_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
         self.refresh_pms_rooms_btn.clicked.connect(lambda: self._load_pms_time_resources(force_refresh=True))
         pms_tr_row = QHBoxLayout()
         pms_tr_row.setContentsMargins(0, 0, 0, 0)
@@ -151,6 +174,7 @@ class MeetingRoomDialog(QDialog):
             self.tr("Addebito POS legacy (solo se non inserita come Risorsa Oraria PMS)")
         )
         self.pms_product_combo = QComboBox()
+        configure_responsive_combo(self.pms_product_combo, min_chars=14)
         self.pms_product_combo.addItem(self.tr("-- Nessun articolo POS collegato --"), None)
         try:
             pos_cat = CatalogHttpCache.get_pos_catalog(force_refresh=False, allow_browser_refresh=False)
@@ -220,19 +244,33 @@ class MeetingRoomDialog(QDialog):
             self.tr("Capienza Max (Pax)"),
         ])
         self.layout_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.layout_table.verticalHeader().setVisible(False)
+        self.layout_table.verticalHeader().setDefaultSectionSize(34)
+        self.layout_table.setAlternatingRowColors(True)
         self.layout_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.layout_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.layout_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.layout_table.doubleClicked.connect(self.edit_layout)
+        self.layout_table.itemSelectionChanged.connect(self._update_layout_selection_buttons)
         tab_layouts_layout.addWidget(self.layout_table)
 
         lay_btn_layout = QHBoxLayout()
-        self.add_lay_btn = QPushButton(self.tr("➕ Aggiungi"))
-        self.edit_lay_btn = QPushButton(self.tr("✏️ Modifica"))
-        self.del_lay_btn = QPushButton(self.tr("🗑️ Elimina"))
-        self.def_lay_btn = QPushButton(self.tr("⭐ Imposta Predefinita"))
-        self.up_lay_btn = QPushButton(self.tr("▲ Sposta Su"))
-        self.down_lay_btn = QPushButton(self.tr("▼ Sposta Giù"))
+        lay_btn_layout.setSpacing(6)
+        self.add_lay_btn = QPushButton(self.tr("Aggiungi"))
+        self.add_lay_btn.setObjectName("settingsBlueBtn")
+        self.add_lay_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/add.svg"), "#FFFFFF", 13))
+        self.edit_lay_btn = QPushButton(self.tr("Modifica"))
+        self.edit_lay_btn.setObjectName("settingsSecondaryBtn")
+        self.edit_lay_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/edit.svg"), "#1E40AF", 13))
+        self.del_lay_btn = QPushButton(self.tr("Elimina"))
+        self.del_lay_btn.setObjectName("settingsDangerBtn")
+        self.del_lay_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/trash.svg"), "#B91C1C", 13))
+        self.def_lay_btn = QPushButton(self.tr("★ Predefinita"))
+        self.def_lay_btn.setObjectName("settingsGhostBtn")
+        self.up_lay_btn = QPushButton(self.tr("▲ Su"))
+        self.up_lay_btn.setObjectName("settingsGhostBtn")
+        self.down_lay_btn = QPushButton(self.tr("▼ Giù"))
+        self.down_lay_btn.setObjectName("settingsGhostBtn")
 
         self.add_lay_btn.clicked.connect(self.add_layout)
         self.edit_lay_btn.clicked.connect(self.edit_layout)
@@ -243,10 +281,11 @@ class MeetingRoomDialog(QDialog):
 
         lay_btn_layout.addWidget(self.add_lay_btn)
         lay_btn_layout.addWidget(self.edit_lay_btn)
-        lay_btn_layout.addWidget(self.del_lay_btn)
         lay_btn_layout.addWidget(self.def_lay_btn)
         lay_btn_layout.addWidget(self.up_lay_btn)
         lay_btn_layout.addWidget(self.down_lay_btn)
+        lay_btn_layout.addStretch(1)
+        lay_btn_layout.addWidget(self.del_lay_btn)
         tab_layouts_layout.addLayout(lay_btn_layout)
 
         self.tab_layouts.setLayout(tab_layouts_layout)
@@ -257,14 +296,34 @@ class MeetingRoomDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok_btn:
+            ok_btn.setText(self.tr("Salva Sala"))
+            ok_btn.setObjectName("settingsPrimaryBtn")
+        if cancel_btn:
+            cancel_btn.setText(self.tr("Annulla"))
+            cancel_btn.setObjectName("settingsGhostBtn")
         buttons.accepted.connect(self.save_and_accept)
         buttons.rejected.connect(self.reject)
         main_layout.addWidget(buttons)
 
-        self.setLayout(main_layout)
+        root_layout.addWidget(body_host, 1)
+        install_settings_wheel_guard(self)
 
         self.layouts_data = []
         self.load_data()
+
+    def _update_layout_selection_buttons(self) -> None:
+        """Aggiorna l'abilitazione dei pulsanti della tabella disposizioni in base alla selezione (`_update_layout_selection_buttons`)."""
+        selected = self.layout_table.selectedItems()
+        has_sel = bool(selected)
+        row = selected[0].row() if has_sel else -1
+        self.edit_lay_btn.setEnabled(has_sel)
+        self.del_lay_btn.setEnabled(has_sel)
+        self.def_lay_btn.setEnabled(has_sel)
+        self.up_lay_btn.setEnabled(has_sel and row > 0)
+        self.down_lay_btn.setEnabled(has_sel and 0 <= row < len(self.layouts_data) - 1)
 
     def load_data(self):
         """Carica i dati della sala meeting e dei relativi layout dal Server HTTP (`load_data`)."""
@@ -351,6 +410,7 @@ class MeetingRoomDialog(QDialog):
             pax_item = QTableWidgetItem(str(item.get("max_occupancy", "")))
             pax_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.layout_table.setItem(row, 3, pax_item)
+        self._update_layout_selection_buttons()
 
     def add_layout(self):
         """Esegue l'operazione di aggiunta allestimento / layout (`add_layout`) di `MeetingRoomDialog`."""

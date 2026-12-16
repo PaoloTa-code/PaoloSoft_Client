@@ -37,6 +37,7 @@ from .pms_subpages import (
     create_pms_footer_bar,
 )
 from .registry import PmsSettingsPort, SettingsPageRegistry
+from .theme import apply_status_pill_style
 
 logger = logging.getLogger(__name__)
 
@@ -141,19 +142,32 @@ class SettingsPmsMixin:
         )
 
     def _update_pms_status(self, text: str, style: str) -> None:
-        """Aggiorna e sincronizza PMS TeamSystem stato (`_update_pms_status`) di `SettingsPmsMixin`.
+        """Aggiorna e sincronizza la pillola stato su tutte le sottopagine TeamSystem PMS (`_update_pms_status`).
 
         Args:
-            text (str): Stringa di testo da analizzare, formattare o visualizzare.
-            style (str): Parametro relativo a stile grafico (`style`).
+            text (str): Messaggio di stato sintetico da mostrare.
+            style (str): Stringa stile CSS o colore indicativo del tono (`#16a34a`, `#dc2626`, `#0284c7`).
         """
-        if hasattr(self, "_pms_status_labels"):
-            for lbl in self._pms_status_labels:
-                lbl.setText(text)
-                lbl.setStyleSheet(style)
-        elif hasattr(self, "pms_status_lbl"):
-            self.pms_status_lbl.setText(text)
-            self.pms_status_lbl.setStyleSheet(style)
+        low_style = (style or "").lower()
+        if any(tok in low_style for tok in ("#dc2626", "#b91c1c", "red")):
+            tone = "danger"
+        elif any(tok in low_style for tok in ("#16a34a", "#15803d", "green")):
+            tone = "success"
+        elif any(tok in low_style for tok in ("#d97706", "#b45309", "amber", "orange")):
+            tone = "warning"
+        else:
+            tone = "info"
+        clean_text = (text or "").strip()
+        targets = getattr(self, "_pms_status_labels", None)
+        if not targets and hasattr(self, "pms_status_lbl"):
+            targets = [self.pms_status_lbl]
+        for lbl in targets or ():
+            lbl.setText(clean_text)
+            if clean_text:
+                apply_status_pill_style(lbl, tone, compact=True)
+                lbl.setVisible(True)
+            else:
+                lbl.setVisible(False)
 
     def _setup_pms_connection_page(self) -> QScrollArea:
         """Esegue l'operazione di configurazione PMS TeamSystem connessione pagina (`_setup_pms_connection_page`) di `SettingsPmsMixin`.

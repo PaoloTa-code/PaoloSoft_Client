@@ -4,23 +4,32 @@ from __future__ import annotations
 from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QScrollArea,
-    QWidget,
-    QVBoxLayout,
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QGroupBox,
-    QFormLayout,
     QLineEdit,
-    QSpinBox,
-    QComboBox,
-    QCheckBox,
     QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
+from core.paths import resource_path
 from microservices.clients.email_client import EmailServiceClient
 from services.email import EmailConfig
 from ui.shell.async_runner import BackgroundTask
+from .theme import (
+    SETTINGS_SECTION_META,
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 
 def _execute_email_diagnostic_check(
@@ -79,196 +88,224 @@ class SettingsEmailMixin:
         """Esegue l'operazione di configurazione email scheda UI (`setup_email_tab`) di `SettingsEmailMixin`.
         """
         self._email_diag_worker: Optional[BackgroundTask] = None
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setSpacing(14)
-        layout.setContentsMargins(16, 16, 16, 16)
+        meta = SETTINGS_SECTION_META.get("email")
 
-        # Top Action Bar: prominent save button always visible without scrolling
-        top_bar = QHBoxLayout()
-        header_title = QLabel(self.tr("<b>Configurazione Posta Elettronica (SMTP / IMAP)</b>"))
-        header_title.setStyleSheet("font-size: 13px; color: #0284c7;")
-        top_bar.addWidget(header_title)
-        top_bar.addStretch()
+        self.test_full_btn = QPushButton(self.tr("Verifica Completa"))
+        self.test_full_btn.setObjectName("settingsBlueBtn")
+        self.test_full_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#FFFFFF", 14))
+        self.test_full_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_full_btn.setToolTip(self.tr("Verifica connessione SMTP e accesso cartella IMAP Posta Inviata"))
+        self.test_full_btn.clicked.connect(self._on_test_full_clicked)
 
-        from ui.button_styles import apply_button_style
-
-        self.save_email_top_btn = QPushButton(self.tr("💾 Salva Impostazioni Email"))
-        apply_button_style(self.save_email_top_btn, "#16a34a", padding_v=6, padding_h=16, radius=4)
+        self.save_email_top_btn = QPushButton(self.tr("Salva Impostazioni Email"))
+        self.save_email_top_btn.setObjectName("settingsPrimaryBtn")
+        self.save_email_top_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.save_email_top_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_email_top_btn.clicked.connect(self.save_email_settings)
-        top_bar.addWidget(self.save_email_top_btn)
-        layout.addLayout(top_bar)
+        self.save_email_btn = self.save_email_top_btn
 
-        # 1. SMTP Group
-        smtp_group = QGroupBox(self.tr("Configurazione Server SMTP (Invio Email)"))
-        smtp_group.setStyleSheet("font-weight: bold;")
-        smtp_layout = QFormLayout(smtp_group)
-        smtp_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        page_shell, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Posta Elettronica (SMTP / IMAP)"),
+            meta.subtitle if meta else "",
+            accent_color=meta.accent_color if meta else "#0284C7",
+            actions=[self.test_full_btn, self.save_email_top_btn],
+            scrollable=True,
+        )
+
+        # Banner di stato diagnostica (nascosto finché vuoto)
+        self._email_status_banner = SettingsInfoBanner("", tone="info")
+        self._email_status_banner.setVisible(False)
+        self.email_status_lbl = self._email_status_banner.text_lbl
+        layout.addWidget(self._email_status_banner)
+
+        # 1. Card SMTP
+        self.test_smtp_btn = QPushButton(self.tr("Test Connessione SMTP"))
+        self.test_smtp_btn.setObjectName("settingsSecondaryBtn")
+        self.test_smtp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_smtp_btn.clicked.connect(self._on_test_smtp_clicked)
+
+        smtp_card = SettingsSectionCard(
+            self.tr("Server SMTP (Invio Email)"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Credenziali e parametri del server in uscita utilizzati per inviare preventivi, conferme e report."),
+            header_actions=[self.test_smtp_btn],
+        )
+        smtp_grid = QGridLayout()
+        smtp_grid.setHorizontalSpacing(14)
+        smtp_grid.setVerticalSpacing(10)
 
         self.smtp_host_input = QLineEdit()
         self.smtp_host_input.setPlaceholderText("es. mail.hotel.it oppure smtp.gmail.com")
-        smtp_layout.addRow(self.tr("Server SMTP:"), self.smtp_host_input)
 
         self.smtp_port_input = QSpinBox()
         self.smtp_port_input.setRange(1, 65535)
         self.smtp_port_input.setValue(587)
-        smtp_layout.addRow(self.tr("Porta SMTP:"), self.smtp_port_input)
 
-        self.smtp_encryption_combo = QComboBox()
+        self.smtp_encryption_combo = configure_responsive_combo(QComboBox(), min_chars=8)
         self.smtp_encryption_combo.addItem("STARTTLS", "STARTTLS")
         self.smtp_encryption_combo.addItem("SSL/TLS", "SSL/TLS")
         self.smtp_encryption_combo.addItem("Nessuna", "NONE")
         self.smtp_encryption_combo.currentIndexChanged.connect(self._on_smtp_encryption_changed)
-        smtp_layout.addRow(self.tr("Crittografia SMTP:"), self.smtp_encryption_combo)
 
         from core.property_profile import get_property_profile
 
         profile = get_property_profile()
         self.sender_name_input = QLineEdit()
         self.sender_name_input.setPlaceholderText(f"es. {profile.short_hotel_name}")
-        smtp_layout.addRow(self.tr("Nome Mittente:"), self.sender_name_input)
 
         self.sender_email_input = QLineEdit()
         self.sender_email_input.setPlaceholderText(f"es. {profile.info_email}")
-        smtp_layout.addRow(self.tr("Indirizzo Email Mittente:"), self.sender_email_input)
 
         self.smtp_username_input = QLineEdit()
         self.smtp_username_input.setPlaceholderText("Username o indirizzo email completo")
-        smtp_layout.addRow(self.tr("Nome Utente SMTP:"), self.smtp_username_input)
 
         self.smtp_password_input = QLineEdit()
         self.smtp_password_input.setEchoMode(QLineEdit.EchoMode.Password)
-        pwd_layout = QHBoxLayout()
-        pwd_layout.addWidget(self.smtp_password_input)
+        pwd_wrap = QWidget()
+        pwd_wrap.setObjectName("settingsTransparentBox")
+        pwd_layout = QHBoxLayout(pwd_wrap)
+        pwd_layout.setContentsMargins(0, 0, 0, 0)
+        pwd_layout.setSpacing(6)
+        pwd_layout.addWidget(self.smtp_password_input, 1)
         self.smtp_show_pwd_btn = QPushButton(self.tr("Mostra"))
+        self.smtp_show_pwd_btn.setObjectName("settingsGhostBtn")
         self.smtp_show_pwd_btn.setCheckable(True)
+        self.smtp_show_pwd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.smtp_show_pwd_btn.toggled.connect(
             lambda checked: self.smtp_password_input.setEchoMode(
                 QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
             )
         )
         pwd_layout.addWidget(self.smtp_show_pwd_btn)
-        smtp_layout.addRow(self.tr("Password SMTP:"), pwd_layout)
 
-        self.test_smtp_btn = QPushButton(self.tr("Verifica Connessione SMTP"))
-        apply_button_style(
-            self.test_smtp_btn,
-            "#ffffff",
-            fg="#1e293b",
-            border="#cbd5e1",
-            padding_v=6,
-            padding_h=14,
-            radius=4,
-            font_weight="normal",
+        smtp_grid.addWidget(make_field_block(self.tr("Server SMTP"), self.smtp_host_input), 0, 0, 1, 2)
+        smtp_grid.addWidget(make_field_block(self.tr("Porta"), self.smtp_port_input), 0, 2)
+        smtp_grid.addWidget(make_field_block(self.tr("Crittografia"), self.smtp_encryption_combo), 0, 3)
+
+        smtp_grid.addWidget(make_field_block(self.tr("Nome Mittente"), self.sender_name_input), 1, 0, 1, 2)
+        smtp_grid.addWidget(make_field_block(self.tr("Indirizzo Email Mittente"), self.sender_email_input), 1, 2, 1, 2)
+
+        smtp_grid.addWidget(make_field_block(self.tr("Nome Utente SMTP"), self.smtp_username_input), 2, 0, 1, 2)
+        smtp_grid.addWidget(make_field_block(self.tr("Password SMTP"), pwd_wrap), 2, 2, 1, 2)
+
+        smtp_grid.setColumnStretch(0, 2)
+        smtp_grid.setColumnStretch(1, 2)
+        smtp_grid.setColumnStretch(2, 1)
+        smtp_grid.setColumnStretch(3, 2)
+        smtp_card.body_layout.addLayout(smtp_grid)
+        layout.addWidget(smtp_card)
+
+        # 2. Card IMAP
+        self.detect_folders_btn = QPushButton(self.tr("Rileva Cartelle IMAP"))
+        self.detect_folders_btn.setObjectName("settingsSecondaryBtn")
+        self.detect_folders_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.detect_folders_btn.clicked.connect(self._on_detect_imap_folders_clicked)
+
+        self.imap_group = SettingsSectionCard(
+            self.tr("Server IMAP (Copia Posta Inviata)"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Salva automaticamente copia conforme di ogni email inviata nella cartella Posta Inviata della webmail."),
+            header_actions=[self.detect_folders_btn],
         )
-        self.test_smtp_btn.clicked.connect(self._on_test_smtp_clicked)
-        smtp_layout.addRow("", self.test_smtp_btn)
-
-        layout.addWidget(smtp_group)
-
-        # 2. IMAP Group
-        self.imap_group = QGroupBox(self.tr("Configurazione Server IMAP (Copia Posta Inviata)"))
-        self.imap_group.setStyleSheet("font-weight: bold;")
-        imap_layout = QFormLayout(self.imap_group)
-        imap_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.imap_append_sent_cb = QCheckBox(
             self.tr("Archivia copia conforme nella cartella Posta Inviata (IMAP)")
         )
         self.imap_append_sent_cb.setChecked(True)
         self.imap_append_sent_cb.toggled.connect(self._on_imap_append_toggled)
-        imap_layout.addRow("", self.imap_append_sent_cb)
 
         self.imap_same_as_smtp_cb = QCheckBox(self.tr("Usa stesse credenziali e host del server SMTP"))
         self.imap_same_as_smtp_cb.toggled.connect(self._on_imap_same_toggled)
-        imap_layout.addRow("", self.imap_same_as_smtp_cb)
+
+        imap_checks = QHBoxLayout()
+        imap_checks.setContentsMargins(0, 0, 0, 0)
+        imap_checks.setSpacing(20)
+        imap_checks.addWidget(self.imap_append_sent_cb)
+        imap_checks.addWidget(self.imap_same_as_smtp_cb)
+        imap_checks.addStretch(1)
+        self.imap_group.body_layout.addLayout(imap_checks)
+
+        imap_grid = QGridLayout()
+        imap_grid.setHorizontalSpacing(14)
+        imap_grid.setVerticalSpacing(10)
 
         self.imap_host_input = QLineEdit()
         self.imap_host_input.setPlaceholderText("es. imap.hotel.it oppure imap.gmail.com")
-        imap_layout.addRow(self.tr("Server IMAP:"), self.imap_host_input)
 
         self.imap_port_input = QSpinBox()
         self.imap_port_input.setRange(1, 65535)
         self.imap_port_input.setValue(993)
-        imap_layout.addRow(self.tr("Porta IMAP:"), self.imap_port_input)
 
-        self.imap_encryption_combo = QComboBox()
+        self.imap_encryption_combo = configure_responsive_combo(QComboBox(), min_chars=8)
         self.imap_encryption_combo.addItem("SSL/TLS", "SSL/TLS")
         self.imap_encryption_combo.addItem("STARTTLS", "STARTTLS")
         self.imap_encryption_combo.addItem("Nessuna", "NONE")
-        imap_layout.addRow(self.tr("Crittografia IMAP:"), self.imap_encryption_combo)
 
         self.imap_username_input = QLineEdit()
         self.imap_username_input.setPlaceholderText("Username o indirizzo email IMAP")
-        imap_layout.addRow(self.tr("Nome Utente IMAP:"), self.imap_username_input)
 
         self.imap_password_input = QLineEdit()
         self.imap_password_input.setEchoMode(QLineEdit.EchoMode.Password)
-        imap_pwd_layout = QHBoxLayout()
-        imap_pwd_layout.addWidget(self.imap_password_input)
+        imap_pwd_wrap = QWidget()
+        imap_pwd_wrap.setObjectName("settingsTransparentBox")
+        imap_pwd_layout = QHBoxLayout(imap_pwd_wrap)
+        imap_pwd_layout.setContentsMargins(0, 0, 0, 0)
+        imap_pwd_layout.setSpacing(6)
+        imap_pwd_layout.addWidget(self.imap_password_input, 1)
         self.imap_show_pwd_btn = QPushButton(self.tr("Mostra"))
+        self.imap_show_pwd_btn.setObjectName("settingsGhostBtn")
         self.imap_show_pwd_btn.setCheckable(True)
+        self.imap_show_pwd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.imap_show_pwd_btn.toggled.connect(
             lambda checked: self.imap_password_input.setEchoMode(
                 QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
             )
         )
         imap_pwd_layout.addWidget(self.imap_show_pwd_btn)
-        imap_layout.addRow(self.tr("Password IMAP:"), imap_pwd_layout)
 
-        folder_layout = QHBoxLayout()
         self.imap_sent_folder_input = QLineEdit("Sent")
         self.imap_sent_folder_input.setPlaceholderText("Sent oppure Posta inviata")
-        folder_layout.addWidget(self.imap_sent_folder_input)
-        self.detect_folders_btn = QPushButton(self.tr("Rileva Cartelle dal Server"))
-        apply_button_style(
-            self.detect_folders_btn,
-            "#ffffff",
-            fg="#1e293b",
-            border="#cbd5e1",
-            padding_v=6,
-            padding_h=12,
-            radius=4,
-            font_weight="normal",
-        )
-        self.detect_folders_btn.clicked.connect(self._on_detect_imap_folders_clicked)
-        folder_layout.addWidget(self.detect_folders_btn)
-        imap_layout.addRow(self.tr("Cartella Posta Inviata:"), folder_layout)
 
         self.email_bcc_self_cb = QCheckBox(
-            self.tr("Invia sempre una copia nascosta (Bcc) all'indirizzo mittente (ulteriore garanzia)")
+            self.tr("Invia sempre copia nascosta (Bcc) all'indirizzo mittente")
         )
-        imap_layout.addRow("", self.email_bcc_self_cb)
 
-        self.test_full_btn = QPushButton(self.tr("Verifica Completa (SMTP + IMAP Sent)"))
-        apply_button_style(self.test_full_btn, "#0284c7", padding_v=8, padding_h=16, radius=4)
-        self.test_full_btn.clicked.connect(self._on_test_full_clicked)
-        imap_layout.addRow("", self.test_full_btn)
+        imap_grid.addWidget(make_field_block(self.tr("Server IMAP"), self.imap_host_input), 0, 0, 1, 2)
+        imap_grid.addWidget(make_field_block(self.tr("Porta"), self.imap_port_input), 0, 2)
+        imap_grid.addWidget(make_field_block(self.tr("Crittografia"), self.imap_encryption_combo), 0, 3)
 
+        imap_grid.addWidget(make_field_block(self.tr("Nome Utente IMAP"), self.imap_username_input), 1, 0, 1, 2)
+        imap_grid.addWidget(make_field_block(self.tr("Password IMAP"), imap_pwd_wrap), 1, 2, 1, 2)
+
+        imap_grid.addWidget(make_field_block(self.tr("Cartella Posta Inviata"), self.imap_sent_folder_input), 2, 0, 1, 2)
+        imap_grid.addWidget(self.email_bcc_self_cb, 2, 2, 1, 2, Qt.AlignmentFlag.AlignVCenter)
+
+        imap_grid.setColumnStretch(0, 2)
+        imap_grid.setColumnStretch(1, 2)
+        imap_grid.setColumnStretch(2, 1)
+        imap_grid.setColumnStretch(3, 2)
+        self.imap_group.body_layout.addLayout(imap_grid)
         layout.addWidget(self.imap_group)
+        layout.addStretch(1)
 
-        # Status & Action
-        self.email_status_lbl = QLabel()
-        self.email_status_lbl.setWordWrap(True)
-        self.email_status_lbl.setStyleSheet("font-size: 11px;")
-        layout.addWidget(self.email_status_lbl)
-
-        btn_layout = QHBoxLayout()
-        btn_layout.addStretch()
-        self.save_email_btn = QPushButton(self.tr("Salva Impostazioni Email"))
-        apply_button_style(self.save_email_btn, "#16a34a", padding_v=10, padding_h=24, radius=4)
-        self.save_email_btn.clicked.connect(self.save_email_settings)
-        btn_layout.addWidget(self.save_email_btn)
-        layout.addLayout(btn_layout)
-
-        scroll.setWidget(container)
         tab_layout = QVBoxLayout(self.email_tab)
         tab_layout.setContentsMargins(0, 0, 0, 0)
-        tab_layout.addWidget(scroll)
+        tab_layout.addWidget(page_shell)
 
+        install_settings_wheel_guard(page_shell)
         self._on_imap_append_toggled(self.imap_append_sent_cb.isChecked())
+
+    def _set_email_status_message(self, message: str, tone: str = "info") -> None:
+        """Aggiorna il banner diagnostico Email con messaggio e tono semantico (`_set_email_status_message`).
+
+        Args:
+            message (str): Testo dello stato da mostrare all'operatore.
+            tone (str): Tono semantico (`'info'`, `'success'`, `'danger'`).
+        """
+        self.email_status_lbl.setText(message)
+        if hasattr(self, "_email_status_banner"):
+            self._email_status_banner.set_tone(tone)
+            self._email_status_banner.setVisible(bool(message))
 
     def _on_smtp_encryption_changed(self, idx: int):
         """Gestisce l'evento o il callback relativo a SMTP cifratura modificato (`_on_smtp_encryption_changed`) di `SettingsEmailMixin`.
@@ -390,8 +427,7 @@ class SettingsEmailMixin:
             getattr(self, "_has_saved_smtp_password", False)
             or getattr(self, "_has_saved_imap_password", False)
         )
-        self.email_status_lbl.setText(status_message)
-        self.email_status_lbl.setStyleSheet("color: #0284c7; font-size: 11px;")
+        self._set_email_status_message(status_message, "info")
         self._set_diag_buttons_enabled(False)
 
         if not self._run_diagnostics_async:
@@ -424,21 +460,19 @@ class SettingsEmailMixin:
         self._set_diag_buttons_enabled(True)
         if mode == "smtp":
             if ok:
-                self.email_status_lbl.setText(f"✅ {msg}")
-                self.email_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
+                self._set_email_status_message(f"✅ {msg}", "success")
                 QMessageBox.information(self, self.tr("Test SMTP Riuscito"), msg)
             else:
-                self.email_status_lbl.setText(f"❌ {msg}")
-                self.email_status_lbl.setStyleSheet("color: #dc2626; font-size: 11px;")
+                self._set_email_status_message(f"❌ {msg}", "danger")
                 QMessageBox.warning(self, self.tr("Errore Test SMTP"), msg)
             return
 
         if mode == "imap_folders":
             if ok and folders:
-                self.email_status_lbl.setText(
-                    self.tr("✅ Cartelle IMAP trovate: {count}").format(count=len(folders))
+                self._set_email_status_message(
+                    self.tr("✅ Cartelle IMAP trovate: {count}").format(count=len(folders)),
+                    "success",
                 )
-                self.email_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
                 for f in folders:
                     if f.lower() in ["sent", "posta inviata", "inbox.sent", "sent messages", "sent items"]:
                         self.imap_sent_folder_input.setText(f)
@@ -454,15 +488,13 @@ class SettingsEmailMixin:
                     ),
                 )
             else:
-                self.email_status_lbl.setText(f"❌ {msg}")
-                self.email_status_lbl.setStyleSheet("color: #dc2626; font-size: 11px;")
+                self._set_email_status_message(f"❌ {msg}", "danger")
                 QMessageBox.warning(self, self.tr("Errore IMAP"), msg)
             return
 
         if mode == "full":
             if not ok:
-                self.email_status_lbl.setText(f"❌ {msg}")
-                self.email_status_lbl.setStyleSheet("color: #dc2626; font-size: 11px;")
+                self._set_email_status_message(f"❌ {msg}", "danger")
                 if msg.startswith("SMTP: "):
                     QMessageBox.warning(self, self.tr("Verifica Fallita (SMTP)"), msg[6:])
                 elif msg.startswith("IMAP: "):
@@ -472,10 +504,10 @@ class SettingsEmailMixin:
                 return
 
             if msg == "SMTP_ONLY":
-                self.email_status_lbl.setText(
-                    self.tr("✅ Verifica SMTP Superata (copia IMAP Posta Inviata disattivata).")
+                self._set_email_status_message(
+                    self.tr("✅ Verifica SMTP Superata (copia IMAP Posta Inviata disattivata)."),
+                    "success",
                 )
-                self.email_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
                 QMessageBox.information(
                     self,
                     self.tr("Verifica Riuscita (Solo SMTP)"),
@@ -486,10 +518,10 @@ class SettingsEmailMixin:
                 )
                 return
 
-            self.email_status_lbl.setText(
-                self.tr("✅ Verifica Completa Superata: sia SMTP che IMAP sono operativi!")
+            self._set_email_status_message(
+                self.tr("✅ Verifica Completa Superata: sia SMTP che IMAP sono operativi!"),
+                "success",
             )
-            self.email_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
             QMessageBox.information(
                 self,
                 self.tr("Verifica Completa Riuscita"),

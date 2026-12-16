@@ -13,6 +13,12 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 from .common import _get_supported_languages
+from .theme import (
+    SettingsSectionCard,
+    build_dialog_header,
+    build_settings_dialog_stylesheet,
+    install_settings_wheel_guard,
+)
 
 
 class LayoutEditDialog(QDialog):
@@ -31,15 +37,35 @@ class LayoutEditDialog(QDialog):
             parent: Widget o finestra PyQt6 genitore nella gerarchia dell'interfaccia grafica.
         """
         super().__init__(parent)
-        self.setWindowTitle(
-            self.tr("Modifica Disposizione") if layout_data else self.tr("Aggiungi Disposizione")
-        )
-        self.setMinimumWidth(440)
+        title_txt = self.tr("Modifica Disposizione") if layout_data else self.tr("Nuova Disposizione")
+        self.setWindowTitle(title_txt)
+        self.setMinimumWidth(480)
+        self.setStyleSheet(build_settings_dialog_stylesheet())
 
-        layout = QVBoxLayout()
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(
+            build_dialog_header(
+                title_txt,
+                self.tr("Definisci nome multilingua e capienza massima per la disposizione della sala."),
+            )
+        )
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(12)
+
+        card = SettingsSectionCard(
+            self.tr("Dettagli Disposizione"),
+            accent_color="#0F766E",
+        )
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(8)
 
         self.name_inputs: dict[str, QLineEdit] = {}
         existing_trans = (
@@ -55,8 +81,13 @@ class LayoutEditDialog(QDialog):
                 inp.setPlaceholderText(self.tr("e.g. Theater, U-Shape"))
             inp.setText(existing_trans.get(lang_code, "") or "")
             self.name_inputs[lang_code] = inp
-            req_mark = "*" if lang_code == "IT" else ""
-            form.addRow(self.tr("Layout Name ({lang_name} - {lang_code}){req}:").format(lang_name=lang_name, lang_code=lang_code, req=req_mark), inp)
+            req_mark = " *" if lang_code == "IT" else ""
+            form.addRow(
+                self.tr("Nome ({lang_name} - {lang_code}){req}:").format(
+                    lang_name=lang_name, lang_code=lang_code, req=req_mark
+                ),
+                inp,
+            )
 
         self.pax_input = QSpinBox()
         self.pax_input.setRange(1, 9999)
@@ -70,19 +101,28 @@ class LayoutEditDialog(QDialog):
             self.pax_input.setValue(layout_data.get("max_occupancy", 30) or 30)
             self.is_default_check.setChecked(bool(layout_data.get("is_default", False)))
 
-        form.addRow(self.tr("Capienza Max (Pax)*:"), self.pax_input)
+        form.addRow(self.tr("Capienza Max (Pax) *:"), self.pax_input)
         form.addRow("", self.is_default_check)
-
-        layout.addLayout(form)
+        card.body_layout.addLayout(form)
+        layout.addWidget(card)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok_btn:
+            ok_btn.setText(self.tr("Salva Disposizione"))
+            ok_btn.setObjectName("settingsPrimaryBtn")
+        if cancel_btn:
+            cancel_btn.setText(self.tr("Annulla"))
+            cancel_btn.setObjectName("settingsGhostBtn")
         buttons.accepted.connect(self.validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-        self.setLayout(layout)
+        root_layout.addWidget(content, 1)
+        install_settings_wheel_guard(self)
 
     def validate_and_accept(self):
         """Verifica e valida e accept (`validate_and_accept`) di `LayoutEditDialog`."""

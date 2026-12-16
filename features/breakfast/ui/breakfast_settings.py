@@ -1,24 +1,25 @@
 """Modulo `features/breakfast/ui/breakfast_settings.py` dedicato a colazioni impostazioni (del modulo Report Colazioni)."""
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from core.paths import resource_path
 from features.breakfast.config import (
     DEFAULT_BREAKFAST_EMAIL_TEMPLATE,
     DEFAULT_BREAKFAST_ROOM_SERVICE_PRICE,
@@ -26,344 +27,335 @@ from features.breakfast.config import (
     load_breakfast_settings,
     save_breakfast_settings_batch,
 )
+from features.settings_ui_kit import (
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    apply_status_pill_style,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 
 class SettingsBreakfastMixin:
     """Mixin funzionale `SettingsBreakfastMixin` per la gestione di impostazioni colazioni mixin (del modulo Report Colazioni).
     """
 
-    def setup_breakfast_tab(self) -> QScrollArea:
+    def setup_breakfast_tab(self) -> QWidget:
         """Esegue l'operazione di configurazione colazioni scheda UI (`setup_breakfast_tab`) di `SettingsBreakfastMixin`.
 
         Returns:
-            QScrollArea: Istanza di `QScrollArea` risultante dall'esecuzione.
+            QWidget: Pagina shell configurata con barra azioni superiore fissa e card sezioni colazioni.
         """
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setSpacing(14)
-        layout.setContentsMargins(16, 16, 16, 16)
+        self.breakfast_status_lbl = QLabel("")
+        self.breakfast_status_lbl.setVisible(False)
 
-        header_box = QVBoxLayout()
-        header_title = QLabel(self.tr("<b>🥐 Configurazione Report Colazioni & Pasti</b>"))
-        header_title.setStyleSheet("font-size: 14px; color: #0f172a;")
-        header_desc = QLabel(
+        self.save_breakfast_btn = QPushButton(self.tr("Salva Impostazioni Colazioni"))
+        self.save_breakfast_btn.setObjectName("settingsPrimaryBtn")
+        self.save_breakfast_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.save_breakfast_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_breakfast_btn.clicked.connect(lambda: self.save_breakfast_settings(silent=False))
+
+        page, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Report Colazioni e Pasti"),
             self.tr(
-                "Configura il percorso del file Excel settimanale (supporta cartelle condivise di rete), "
-                "gli indirizzi email dei destinatari, le fasce d'età e le tariffe unitarie per le colazioni."
-            )
+                "Percorso Excel settimanale, destinatari Email/WhatsApp, fasce d'età, tariffe unitarie, articoli POS e modelli email."
+            ),
+            accent_color="#0F766E",
+            badge_widget=self.breakfast_status_lbl,
+            actions=[self.save_breakfast_btn],
+            scrollable=True,
         )
-        header_desc.setWordWrap(True)
-        header_desc.setStyleSheet("font-size: 11px; color: #64748b;")
-        header_box.addWidget(header_title)
-        header_box.addWidget(header_desc)
-        layout.addLayout(header_box)
 
-        # File & Email / WhatsApp Group
-        files_group = QGroupBox(self.tr("File Settimanale, Destinatari & Canale Predefinito"))
-        files_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
-        files_layout = QFormLayout(files_group)
-        files_layout.setSpacing(10)
+        from core.property_profile import get_property_profile
 
-        excel_row = QHBoxLayout()
+        profile = get_property_profile()
+
+        # Card 1: File Settimanale e Canali di Consegna
+        files_card = SettingsSectionCard(
+            self.tr("File Settimanale e Canali di Consegna"),
+            accent_color="#0F766E",
+            subtitle=self.tr("Supporta cartelle condivise LAN per l'Excel settimanale e recapiti distinti per invio giornaliero e chiusura domenica."),
+        )
+
+        excel_wrap = QWidget()
+        excel_wrap.setObjectName("settingsTransparentBox")
+        excel_row = QHBoxLayout(excel_wrap)
+        excel_row.setContentsMargins(0, 0, 0, 0)
+        excel_row.setSpacing(8)
         self.pms_breakfast_excel_input = QLineEdit()
         self.pms_breakfast_excel_input.setPlaceholderText(
             r"es. C:\hotel\Copia di Colazionii.xlsx o \\server\condivisa\Colazioni.xlsx"
         )
         browse_btn = QPushButton(self.tr("Sfoglia..."))
+        browse_btn.setObjectName("settingsGhostBtn")
+        browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         browse_btn.clicked.connect(self._on_browse_breakfast_excel_file)
         excel_row.addWidget(self.pms_breakfast_excel_input, 1)
         excel_row.addWidget(browse_btn)
-        files_layout.addRow(self.tr("Percorso File Excel/CSV:"), excel_row)
+        files_card.body_layout.addWidget(make_field_block(self.tr("Percorso File Excel / CSV Settimanale"), excel_wrap))
 
-        from core.property_profile import get_property_profile
+        delivery_grid = QGridLayout()
+        delivery_grid.setHorizontalSpacing(14)
+        delivery_grid.setVerticalSpacing(0)
 
-        profile = get_property_profile()
-        self.pms_breakfast_delivery_channel_combo = QComboBox()
+        daily_box = QFrame()
+        daily_box.setObjectName("settingsSubCard")
+        daily_lay = QVBoxLayout(daily_box)
+        daily_lay.setContentsMargins(14, 12, 14, 12)
+        daily_lay.setSpacing(8)
+        daily_hdr = QLabel(self.tr("Report Giornaliero"))
+        daily_hdr.setStyleSheet(
+            "color: #0F2942; font-size: 12.5px; font-weight: 700; "
+            "border-bottom: 1px solid #E2E8F0; padding-bottom: 5px; background-color: transparent;"
+        )
+        daily_lay.addWidget(daily_hdr)
+
+        self.pms_breakfast_delivery_channel_combo = configure_responsive_combo(QComboBox(), min_chars=10)
         self.pms_breakfast_delivery_channel_combo.addItem(self.tr("Email"), "email")
         self.pms_breakfast_delivery_channel_combo.addItem(self.tr("WhatsApp"), "whatsapp")
         self.pms_breakfast_delivery_channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
-        files_layout.addRow(
-            self.tr("Canale Predefinito Report Giornaliero:"),
-            self.pms_breakfast_delivery_channel_combo,
-        )
 
         self.pms_breakfast_email_input = QLineEdit()
         self.pms_breakfast_email_input.setPlaceholderText(profile.restaurant_email_placeholder)
-        files_layout.addRow(self.tr("Destinatari Email Report:"), self.pms_breakfast_email_input)
 
         self.pms_breakfast_whatsapp_input = QLineEdit()
-        self.pms_breakfast_whatsapp_input.setPlaceholderText(
-            "+39 333 1111111, +39 334 2222222, +39 335 3333333 (separati da virgola — nessun limite)"
-        )
+        self.pms_breakfast_whatsapp_input.setPlaceholderText("+39 333 1111111, +39 334 2222222")
         self.pms_breakfast_whatsapp_input.setToolTip(
-            self.tr("Inserisci uno, due, tre o più numeri WhatsApp separati da virgola o punto e virgola.")
+            self.tr("Inserisci uno o più numeri WhatsApp separati da virgola o punto e virgola.")
         )
-        files_layout.addRow(self.tr("Destinatari WhatsApp Report:"), self.pms_breakfast_whatsapp_input)
 
-        self.pms_breakfast_weekly_delivery_channel_combo = QComboBox()
+        daily_lay.addWidget(make_field_block(self.tr("Canale Predefinito"), self.pms_breakfast_delivery_channel_combo))
+        daily_lay.addWidget(make_field_block(self.tr("Destinatari Email"), self.pms_breakfast_email_input))
+        daily_lay.addWidget(make_field_block(self.tr("Destinatari WhatsApp"), self.pms_breakfast_whatsapp_input))
+
+        weekly_box = QFrame()
+        weekly_box.setObjectName("settingsSubCard")
+        weekly_lay = QVBoxLayout(weekly_box)
+        weekly_lay.setContentsMargins(14, 12, 14, 12)
+        weekly_lay.setSpacing(8)
+        weekly_hdr = QLabel(self.tr("Chiusura Settimanale (Domenica)"))
+        weekly_hdr.setStyleSheet(
+            "color: #0F2942; font-size: 12.5px; font-weight: 700; "
+            "border-bottom: 1px solid #E2E8F0; padding-bottom: 5px; background-color: transparent;"
+        )
+        weekly_lay.addWidget(weekly_hdr)
+
+        self.pms_breakfast_weekly_delivery_channel_combo = configure_responsive_combo(QComboBox(), min_chars=10)
         self.pms_breakfast_weekly_delivery_channel_combo.addItem(self.tr("Email"), "email")
         self.pms_breakfast_weekly_delivery_channel_combo.addItem(self.tr("WhatsApp"), "whatsapp")
         self.pms_breakfast_weekly_delivery_channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
-        files_layout.addRow(
-            self.tr("Canale Predefinito Chiusura Settimanale:"),
-            self.pms_breakfast_weekly_delivery_channel_combo,
-        )
 
         self.pms_breakfast_weekly_summary_email_input = QLineEdit()
         self.pms_breakfast_weekly_summary_email_input.setPlaceholderText(profile.admin_email_placeholder)
-        files_layout.addRow(
-            self.tr("Email Chiusura Settimanale (Screenshot Domenica):"),
-            self.pms_breakfast_weekly_summary_email_input,
-        )
 
         self.pms_breakfast_weekly_whatsapp_input = QLineEdit()
-        self.pms_breakfast_weekly_whatsapp_input.setPlaceholderText(
-            "+39 333 1111111, +39 334 2222222, +39 335 3333333 (separati da virgola — nessun limite)"
-        )
+        self.pms_breakfast_weekly_whatsapp_input.setPlaceholderText("+39 333 1111111, +39 334 2222222")
         self.pms_breakfast_weekly_whatsapp_input.setToolTip(
-            self.tr("Inserisci uno, due, tre o più numeri WhatsApp separati da virgola o punto e virgola.")
-        )
-        files_layout.addRow(
-            self.tr("WhatsApp Chiusura Settimanale:"),
-            self.pms_breakfast_weekly_whatsapp_input,
+            self.tr("Inserisci uno o più numeri WhatsApp separati da virgola o punto e virgola.")
         )
 
-        layout.addWidget(files_group)
+        weekly_lay.addWidget(
+            make_field_block(self.tr("Canale Predefinito"), self.pms_breakfast_weekly_delivery_channel_combo)
+        )
+        weekly_lay.addWidget(
+            make_field_block(self.tr("Destinatari Email (Screenshot)"), self.pms_breakfast_weekly_summary_email_input)
+        )
+        weekly_lay.addWidget(make_field_block(self.tr("Destinatari WhatsApp"), self.pms_breakfast_weekly_whatsapp_input))
 
-        # Rules Group (Age & Prices)
-        rules_group = QGroupBox(self.tr("Fasce d'Età & Tariffe Colazioni"))
-        rules_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
-        rules_layout = QFormLayout(rules_group)
-        rules_layout.setSpacing(10)
+        delivery_grid.addWidget(daily_box, 0, 0)
+        delivery_grid.addWidget(weekly_box, 0, 1)
+        delivery_grid.setColumnStretch(0, 1)
+        delivery_grid.setColumnStretch(1, 1)
+        files_card.body_layout.addLayout(delivery_grid)
+        layout.addWidget(files_card)
+
+        # Card 2: Fasce d'Età e Tariffe Unitari
+        rules_card = SettingsSectionCard(
+            self.tr("Fasce d'Età e Tariffe Unitarie"),
+            accent_color="#0F766E",
+            subtitle=self.tr("Gli ospiti con età ≤ alla soglia bambini sono considerati infant ed esclusi dal conteggio (0,00 €)."),
+        )
+        age_grid = QGridLayout()
+        age_grid.setHorizontalSpacing(14)
+        age_grid.setVerticalSpacing(10)
 
         self.pms_breakfast_adult_age_spin = QSpinBox()
         self.pms_breakfast_adult_age_spin.setRange(1, 100)
         self.pms_breakfast_adult_age_spin.setValue(10)
         self.pms_breakfast_adult_age_spin.setSuffix(self.tr(" anni"))
-        rules_layout.addRow(self.tr("Età Minima Adulti (>=):"), self.pms_breakfast_adult_age_spin)
 
         self.pms_breakfast_child_age_spin = QSpinBox()
         self.pms_breakfast_child_age_spin.setRange(0, 50)
         self.pms_breakfast_child_age_spin.setValue(3)
         self.pms_breakfast_child_age_spin.setSuffix(self.tr(" anni"))
-        rules_layout.addRow(self.tr("Età Minima Bambini (>):"), self.pms_breakfast_child_age_spin)
 
-        note_infant = QLabel(
-            self.tr(
-                "<i>Nota: Gli ospiti con età ≤ alla soglia minima bambini sono considerati neonati/infant "
-                "e vengono completamente esclusi dal conteggio presenze e dal computo economico (0,00 €).</i>"
-            )
-        )
-        note_infant.setStyleSheet("color: #64748b; font-size: 10px;")
-        rules_layout.addRow("", note_infant)
+        age_grid.addWidget(make_field_block(self.tr("Età Minima Adulti (≥)"), self.pms_breakfast_adult_age_spin), 0, 0)
+        age_grid.addWidget(make_field_block(self.tr("Età Minima Bambini (>)"), self.pms_breakfast_child_age_spin), 0, 1)
+        age_grid.setColumnStretch(0, 1)
+        age_grid.setColumnStretch(1, 1)
+        rules_card.body_layout.addLayout(age_grid)
+
+        price_grid = QGridLayout()
+        price_grid.setHorizontalSpacing(14)
+        price_grid.setVerticalSpacing(10)
 
         self.pms_breakfast_adult_price_spin = QDoubleSpinBox()
         self.pms_breakfast_adult_price_spin.setRange(0.0, 1000.0)
         self.pms_breakfast_adult_price_spin.setDecimals(2)
         self.pms_breakfast_adult_price_spin.setValue(12.0)
         self.pms_breakfast_adult_price_spin.setPrefix("€ ")
-        rules_layout.addRow(self.tr("Quota Adulto:"), self.pms_breakfast_adult_price_spin)
 
         self.pms_breakfast_child_price_spin = QDoubleSpinBox()
         self.pms_breakfast_child_price_spin.setRange(0.0, 1000.0)
         self.pms_breakfast_child_price_spin.setDecimals(2)
         self.pms_breakfast_child_price_spin.setValue(6.0)
         self.pms_breakfast_child_price_spin.setPrefix("€ ")
-        rules_layout.addRow(self.tr("Quota Bambino:"), self.pms_breakfast_child_price_spin)
 
         self.pms_breakfast_box_price_spin = QDoubleSpinBox()
         self.pms_breakfast_box_price_spin.setRange(0.0, 1000.0)
         self.pms_breakfast_box_price_spin.setDecimals(2)
         self.pms_breakfast_box_price_spin.setValue(6.0)
         self.pms_breakfast_box_price_spin.setPrefix("€ ")
-        rules_layout.addRow(self.tr("Quota Box Colazione:"), self.pms_breakfast_box_price_spin)
 
         self.pms_breakfast_room_service_price_spin = QDoubleSpinBox()
         self.pms_breakfast_room_service_price_spin.setRange(0.0, 1000.0)
         self.pms_breakfast_room_service_price_spin.setDecimals(2)
         self.pms_breakfast_room_service_price_spin.setValue(DEFAULT_BREAKFAST_ROOM_SERVICE_PRICE)
         self.pms_breakfast_room_service_price_spin.setPrefix("€ ")
-        rules_layout.addRow(self.tr("Quota Room Service:"), self.pms_breakfast_room_service_price_spin)
 
-        note_rs = QLabel(
-            self.tr(
-                "<i>Nota: Il Room Service è un supplemento per servizio in camera applicabile solo alle camere "
-                "con almeno una colazione attiva (B&amp;B o extra aggiunta). È possibile sovrascrivere la tariffa "
-                "nella finestra del Report Colazioni &amp; Pasti (a livello di report o per singola camera).</i>"
+        price_grid.addWidget(make_field_block(self.tr("Quota Adulto"), self.pms_breakfast_adult_price_spin), 0, 0)
+        price_grid.addWidget(make_field_block(self.tr("Quota Bambino"), self.pms_breakfast_child_price_spin), 0, 1)
+        price_grid.addWidget(make_field_block(self.tr("Quota Box Colazione"), self.pms_breakfast_box_price_spin), 0, 2)
+        price_grid.addWidget(
+            make_field_block(self.tr("Quota Room Service"), self.pms_breakfast_room_service_price_spin),
+            0,
+            3,
+        )
+        for col_i in range(4):
+            price_grid.setColumnStretch(col_i, 1)
+        rules_card.body_layout.addLayout(price_grid)
+
+        rules_card.body_layout.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "Il <b>Room Service</b> è un supplemento applicabile solo alle camere con almeno una colazione attiva "
+                    "(B&amp;B o extra aggiunta) e resta sempre sovrascrivibile nel Report Colazioni."
+                ),
+                tone="neutral",
             )
         )
-        note_rs.setWordWrap(True)
-        note_rs.setStyleSheet("color: #64748b; font-size: 10px;")
-        rules_layout.addRow("", note_rs)
+        layout.addWidget(rules_card)
 
-        layout.addWidget(rules_group)
+        # Card 3: Collegamento Articoli POS TeamSystem
+        pos_card = SettingsSectionCard(
+            self.tr("Collegamento Articoli POS TeamSystem"),
+            accent_color="#1D4ED8",
+            subtitle=self.tr("Se non collegato, PaoloSoft utilizza il fallback automatico per reparto ('Colazione Extra' / 'Servizi')."),
+        )
+        pos_grid = QGridLayout()
+        pos_grid.setHorizontalSpacing(14)
+        pos_grid.setVerticalSpacing(10)
 
-        # TeamSystem POS Mapping Group
-        pos_group = QGroupBox(self.tr("Collegamento Articoli POS TeamSystem"))
-        pos_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
-        pos_layout = QFormLayout(pos_group)
-        pos_layout.setSpacing(10)
-
-        extra_row = QHBoxLayout()
-        self.pms_extra_breakfast_pos_combo = QComboBox()
+        extra_wrap = QWidget()
+        extra_wrap.setObjectName("settingsTransparentBox")
+        extra_row = QHBoxLayout(extra_wrap)
+        extra_row.setContentsMargins(0, 0, 0, 0)
+        extra_row.setSpacing(6)
+        self.pms_extra_breakfast_pos_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         extra_apply_btn = QPushButton(self.tr("Applica tariffa"))
+        extra_apply_btn.setObjectName("settingsGhostBtn")
+        extra_apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         extra_apply_btn.clicked.connect(self._apply_extra_breakfast_pos_price)
         extra_row.addWidget(self.pms_extra_breakfast_pos_combo, 1)
         extra_row.addWidget(extra_apply_btn)
-        pos_layout.addRow(self.tr("Articolo POS Colazione Extra:"), extra_row)
 
-        rs_row = QHBoxLayout()
-        self.pms_room_service_pos_combo = QComboBox()
+        rs_wrap = QWidget()
+        rs_wrap.setObjectName("settingsTransparentBox")
+        rs_row = QHBoxLayout(rs_wrap)
+        rs_row.setContentsMargins(0, 0, 0, 0)
+        rs_row.setSpacing(6)
+        self.pms_room_service_pos_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         rs_apply_btn = QPushButton(self.tr("Applica tariffa"))
+        rs_apply_btn.setObjectName("settingsGhostBtn")
+        rs_apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         rs_apply_btn.clicked.connect(self._apply_room_service_pos_price)
         rs_row.addWidget(self.pms_room_service_pos_combo, 1)
         rs_row.addWidget(rs_apply_btn)
-        pos_layout.addRow(self.tr("Articolo POS Room Service:"), rs_row)
 
-        note_pos = QLabel(
-            self.tr(
-                "<i>Se non collegato, PaoloSoft usa il fallback automatico per reparto "
-                "('Colazione Extra' / 'Servizi'). La tariffa effettiva resta sempre modificabile nella tabella colazioni.</i>"
+        pos_grid.addWidget(make_field_block(self.tr("Articolo POS Colazione Extra"), extra_wrap), 0, 0)
+        pos_grid.addWidget(make_field_block(self.tr("Articolo POS Room Service"), rs_wrap), 0, 1)
+        pos_grid.setColumnStretch(0, 1)
+        pos_grid.setColumnStretch(1, 1)
+        pos_card.body_layout.addLayout(pos_grid)
+        layout.addWidget(pos_card)
+
+        # Card 4 (Collassabile): Modello Email Colazioni Giornaliero
+        reset_tpl_btn = QPushButton(self.tr("Ripristina Predefinito"))
+        reset_tpl_btn.setObjectName("settingsGhostBtn")
+        reset_tpl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_tpl_btn.clicked.connect(self._reset_breakfast_email_template)
+
+        template_card = SettingsSectionCard(
+            self.tr("Modello Email Report Colazioni (Giornaliero)"),
+            accent_color="#475569",
+            subtitle=self.tr("Personalizza testo e segnaposto del messaggio di trasmissione del report giornaliero."),
+            header_actions=[reset_tpl_btn],
+            collapsible=True,
+            collapsed=True,
+        )
+        template_card.body_layout.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "<b>Segnaposto:</b> {data_colazione}, {data_rilevazione}, {camere_in_attesa}, "
+                    "{elenco_camere_in_attesa}, {totale_camere}, {totale_pax}, {forecast_7_giorni}, {nome_hotel}. "
+                    "La firma operatore viene aggiunta automaticamente dal selettore nel dialogo d'invio."
+                ),
+                tone="neutral",
             )
         )
-        note_pos.setWordWrap(True)
-        note_pos.setStyleSheet("color: #64748b; font-size: 10px;")
-        pos_layout.addRow("", note_pos)
-
-        layout.addWidget(pos_group)
-
-        # Email Template Group
-        template_group = QGroupBox(self.tr("Modello Testo Email Colazioni & Segnaposto"))
-        template_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
-        template_layout = QVBoxLayout(template_group)
-        template_layout.setSpacing(8)
-
-        tpl_desc = QLabel(
-            self.tr(
-                "Personalizza il testo del messaggio email con cui viene trasmesso il report colazioni. "
-                "I seguenti segnaposto verranno sostituiti automaticamente con i dati reali del giorno:\n"
-                "• <b>{data_colazione}</b> : Data della colazione (es. martedì 10/11/2026)\n"
-                "• <b>{data_rilevazione}</b> : Data odierna di rilevazione/estrazione del report\n"
-                "• <b>{camere_in_attesa}</b> : Dicitura automatica sulle camere che devono ancora effettuare il check-in\n"
-                "• <b>{elenco_camere_in_attesa}</b> : Elenco sintetico delle sole camere senza check-in (es. '#102, #305')\n"
-                "• <b>{totale_camere}</b> : Totale camere con colazione\n"
-                "• <b>{totale_pax}</b> : Totale persone/coperti colazione\n"
-                "• <b>{forecast_7_giorni}</b> : Riepilogo colazioni prossimi 7 giorni senza Room Only (aggiunto in automatico se omesso)\n"
-                "• <b>{nome_hotel}</b> : Nome della struttura ricettiva\n"
-                "<i>Nota: La firma dell'operatore viene aggiunta dinamicamente in calce tramite il selettore 'Firma Operatore' nel dialogo d'invio.</i>"
-            )
-        )
-        tpl_desc.setStyleSheet("color: #475569; font-size: 11px;")
-        tpl_desc.setWordWrap(True)
-        template_layout.addWidget(tpl_desc)
-
         self.pms_breakfast_email_template_edit = QTextEdit()
         self.pms_breakfast_email_template_edit.setAcceptRichText(False)
-        self.pms_breakfast_email_template_edit.setMinimumHeight(120)
-        self.pms_breakfast_email_template_edit.setStyleSheet(
-            "padding: 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px;"
+        self.pms_breakfast_email_template_edit.setMinimumHeight(130)
+        template_card.body_layout.addWidget(self.pms_breakfast_email_template_edit)
+        layout.addWidget(template_card)
+
+        # Card 5 (Collassabile): Modello Aggiornamento Mattutino (05:00)
+        reset_upd_btn = QPushButton(self.tr("Ripristina Predefinito"))
+        reset_upd_btn.setObjectName("settingsGhostBtn")
+        reset_upd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_upd_btn.clicked.connect(self._reset_breakfast_update_email_template)
+
+        update_tpl_card = SettingsSectionCard(
+            self.tr("Modello Messaggio Aggiornamento / Variazioni (es. ore 05:00)"),
+            accent_color="#475569",
+            subtitle=self.tr("Messaggio automatico inviato dal task mattutino in caso di variazioni rispetto al giorno precedente."),
+            header_actions=[reset_upd_btn],
+            collapsible=True,
+            collapsed=True,
         )
-        template_layout.addWidget(self.pms_breakfast_email_template_edit)
-
-        tpl_btns = QHBoxLayout()
-        from core.ui_ports import apply_button_style
-
-        reset_tpl_btn = QPushButton(self.tr("Ripristina Testo Predefinito"))
-        apply_button_style(
-            reset_tpl_btn,
-            "#f1f5f9",
-            fg="#334155",
-            border="#cbd5e1",
-            padding_v=5,
-            padding_h=12,
-            radius=4,
-            font_weight="normal",
-            font_size=11,
-        )
-        reset_tpl_btn.clicked.connect(self._reset_breakfast_email_template)
-        tpl_btns.addWidget(reset_tpl_btn)
-        tpl_btns.addStretch()
-        template_layout.addLayout(tpl_btns)
-
-        layout.addWidget(template_group)
-
-        # Morning Update / Delta Template Group (05:00 AM scheduled alert)
-        update_tpl_group = QGroupBox(self.tr("Modello Messaggio Aggiornamento / Variazioni (es. ore 05:00)"))
-        update_tpl_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 12px; color: #0f172a; }")
-        upd_layout = QVBoxLayout(update_tpl_group)
-        upd_layout.setSpacing(8)
-
-        upd_desc = QLabel(
-            self.tr(
-                "Testo personalizzabile inviato automaticamente dal task mattutino (es. 05:00) quando vengono rilevate "
-                "variazioni rispetto al report del pomeriggio precedente (es. puoi aggiungere: "
-                "<i>\"Troverai il nuovo Report Colazioni cartaceo sul desk del bar.\"</i>).\n"
-                "Segnaposto supportati:\n"
-                "• <b>{data_colazione}</b>, <b>{ora_invio}</b>, <b>{ora_precedente}</b>, <b>{nome_hotel}</b>\n"
-                "• <b>{riepilogo_variazioni}</b> : Blocco completo con camere aggiunte, modificate e rimosse\n"
-                "• <b>{camere_aggiunte}</b> : Elenco sintetico camere nuove con numero e pax (es. #104 (2A), #208 (1A))\n"
-                "• <b>{camere_modificate}</b>, <b>{camere_rimosse}</b> : Elenco camere modificate o rimosse/escluse\n"
-                "• <b>{totale_precedente}</b>, <b>{totale_attuale}</b>, <b>{totale_camere}</b>, <b>{totale_pax}</b>, <b>{delta_camere}</b>, <b>{delta_pax}</b>\n"
-                "• <b>{forecast_7_giorni}</b> : Riepilogo colazioni prossimi 7 giorni senza Room Only (aggiunto in automatico se omesso)\n"
-                "• <b>{note_escluse}</b> : Nota separata su eventuali no-show o partenze anticipate senza BOX"
+        update_tpl_card.body_layout.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "<b>Segnaposto:</b> {data_colazione}, {ora_invio}, {ora_precedente}, {nome_hotel}, "
+                    "{riepilogo_variazioni}, {camere_aggiunte}, {camere_modificate}, {camere_rimosse}, "
+                    "{totale_precedente}, {totale_attuale}, {totale_camere}, {totale_pax}, {delta_camere}, {delta_pax}, "
+                    "{forecast_7_giorni}, {note_escluse}."
+                ),
+                tone="neutral",
             )
         )
-        upd_desc.setStyleSheet("color: #475569; font-size: 11px;")
-        upd_desc.setWordWrap(True)
-        upd_layout.addWidget(upd_desc)
-
         self.pms_breakfast_update_email_template_edit = QTextEdit()
         self.pms_breakfast_update_email_template_edit.setAcceptRichText(False)
         self.pms_breakfast_update_email_template_edit.setMinimumHeight(140)
-        self.pms_breakfast_update_email_template_edit.setStyleSheet(
-            "padding: 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px;"
-        )
-        upd_layout.addWidget(self.pms_breakfast_update_email_template_edit)
+        update_tpl_card.body_layout.addWidget(self.pms_breakfast_update_email_template_edit)
+        layout.addWidget(update_tpl_card)
+        layout.addStretch(1)
 
-        upd_btns = QHBoxLayout()
-        reset_upd_btn = QPushButton(self.tr("Ripristina Testo Predefinito Aggiornamento"))
-        apply_button_style(
-            reset_upd_btn,
-            "#f1f5f9",
-            fg="#334155",
-            border="#cbd5e1",
-            padding_v=5,
-            padding_h=12,
-            radius=4,
-            font_weight="normal",
-            font_size=11,
-        )
-        reset_upd_btn.clicked.connect(self._reset_breakfast_update_email_template)
-        upd_btns.addWidget(reset_upd_btn)
-        upd_btns.addStretch()
-        upd_layout.addLayout(upd_btns)
-
-        layout.addWidget(update_tpl_group)
-        layout.addStretch()
-
-        # Standalone save footer bar for Breakfast Settings
-        footer_bar = QHBoxLayout()
-        self.save_breakfast_btn = QPushButton(self.tr("💾 Salva Impostazioni Colazioni"))
-        apply_button_style(
-            self.save_breakfast_btn,
-            "#16a34a",
-            padding_v=8,
-            padding_h=18,
-            radius=5,
-            font_size=12,
-        )
-        self.save_breakfast_btn.clicked.connect(lambda: self.save_breakfast_settings(silent=False))
-        footer_bar.addWidget(self.save_breakfast_btn)
-
-        self.breakfast_status_lbl = QLabel("")
-        self.breakfast_status_lbl.setStyleSheet("color: #64748b; font-size: 11px;")
-        footer_bar.addWidget(self.breakfast_status_lbl, stretch=1)
-        layout.addLayout(footer_bar)
-
-        scroll.setWidget(container)
-        return scroll
+        install_settings_wheel_guard(page)
+        return page
 
     def _reset_breakfast_email_template(self) -> None:
         """Rimuove o azzera colazioni email modello (template) (`_reset_breakfast_email_template`) di `SettingsBreakfastMixin`.
@@ -588,10 +580,9 @@ class SettingsBreakfastMixin:
             save_breakfast_settings_batch(payload)
 
         if hasattr(self, "breakfast_status_lbl"):
-            self.breakfast_status_lbl.setText(self.tr("✅ Impostazioni Colazioni salvate!"))
-            self.breakfast_status_lbl.setStyleSheet(
-                "color: #16a34a; font-weight: bold; font-size: 11px;"
-            )
+            self.breakfast_status_lbl.setText(self.tr("Impostazioni salvate"))
+            apply_status_pill_style(self.breakfast_status_lbl, "success", compact=True)
+            self.breakfast_status_lbl.setVisible(True)
         if not silent:
             QMessageBox.information(
                 self,

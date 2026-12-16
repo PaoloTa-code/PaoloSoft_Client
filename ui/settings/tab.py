@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 from typing import Callable
-from PyQt6.QtCore import Qt, QEvent
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QEvent, QSize
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
+    QFrame,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QPushButton,
     QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QLineEdit,
     QLabel,
 )
+from api_sdk.client_config import get_active_server_profile
+from core.paths import resource_path
 from .basic_crud_widget import BasicCrudWidget
 from .meeting_dialog import MeetingRoomDialog
 from .registry import SettingsPageRegistry
@@ -25,6 +29,12 @@ from .microservices_widget import MicroservicesSettingsWidget
 from .pms_mixin import SettingsPmsMixin
 from .scheduler_widget import SchedulerSettingsWidget
 from .checkin_ai_widget import CheckinAiSettingsWidget
+from .theme import (
+    SETTINGS_SECTION_META,
+    apply_status_pill_style,
+    build_settings_stylesheet,
+    tinted_svg_icon,
+)
 from ui.shell.async_runner import stop_background_task
 
 
@@ -52,89 +62,157 @@ class SettingsTab(
         _built_sections (set[str]): Parametro relativo a built sezioni documento (`_built_sections`).
     """
     def __init__(self):
-        """Inizializza una nuova istanza di `SettingsTab` configurando lo stato interno e le dipendenze."""
+        """Inizializza una nuova istanza di `SettingsTab` configurando la shell Hospitality Navy, la sidebar categorizzata e il caricamento lazy."""
         super().__init__()
         self._is_syncing_nav = False
+        self._all_categories_expanded = True
+        self.setObjectName("SettingsTab")
+        self.setStyleSheet(build_settings_stylesheet())
 
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(12)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
         # -------------------------------------------------------------
-        # Left Panel: Categorized Navigation Sidebar with Quick Search
+        # Master Header Bar (Hospitality Navy — coerente con GeneratorTab & PmsInsertDialog)
         # -------------------------------------------------------------
-        sidebar_widget = QWidget()
+        master_header = QFrame()
+        master_header.setObjectName("settingsMasterHeader")
+        hdr_lay = QHBoxLayout(master_header)
+        hdr_lay.setContentsMargins(18, 9, 18, 9)
+        hdr_lay.setSpacing(12)
+
+        hdr_left = QVBoxLayout()
+        hdr_left.setContentsMargins(0, 0, 0, 0)
+        hdr_left.setSpacing(0)
+
+        hdr_top_line = QHBoxLayout()
+        hdr_top_line.setContentsMargins(0, 0, 0, 0)
+        hdr_top_line.setSpacing(10)
+
+        self.header_category_badge = QLabel(self.tr("GENERALE E SISTEMA"))
+        apply_status_pill_style(self.header_category_badge, "navy", compact=True)
+        hdr_top_line.addWidget(self.header_category_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.breadcrumb_lbl = QLabel(self.tr("Impostazioni di Sistema"))
+        self.breadcrumb_lbl.setStyleSheet("font-size: 14.5px; font-weight: 700; color: #FFFFFF; background-color: transparent;")
+        hdr_top_line.addWidget(self.breadcrumb_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        hdr_top_line.addStretch(1)
+        hdr_left.addLayout(hdr_top_line)
+
+        self.header_subtitle_lbl = QLabel("")
+        self.header_subtitle_lbl.setVisible(False)
+        hdr_left.addWidget(self.header_subtitle_lbl)
+        hdr_lay.addLayout(hdr_left, 1)
+
+        srv_lbl_txt = self.tr("Server HTTP attivo")
+        try:
+            srv_url = (get_active_server_profile().server_url or "").strip()
+            if srv_url:
+                srv_lbl_txt = f"Server · {srv_url.replace('http://', '').replace('https://', '')}"
+        except Exception:
+            pass
+        self.header_server_badge = QLabel(srv_lbl_txt)
+        apply_status_pill_style(self.header_server_badge, "navy", compact=True)
+        hdr_lay.addWidget(self.header_server_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.toggle_tree_btn = QPushButton(self.tr("Comprimi Categorie"))
+        self.toggle_tree_btn.setObjectName("settingsHeaderGhostBtn")
+        self.toggle_tree_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_tree_btn.setToolTip(self.tr("Espandi o comprimi tutti i gruppi nella barra laterale"))
+        self.toggle_tree_btn.clicked.connect(self._toggle_all_categories)
+        hdr_lay.addWidget(self.toggle_tree_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        root_layout.addWidget(master_header)
+
+        # -------------------------------------------------------------
+        # Workspace Body: Categorized Sidebar + Active Section Pane
+        # -------------------------------------------------------------
+        main_layout = QHBoxLayout()
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        sidebar_widget = QFrame()
+        sidebar_widget.setObjectName("settingsSidebar")
+        sidebar_widget.setFixedWidth(276)
         sidebar_layout = QVBoxLayout(sidebar_widget)
-        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.setContentsMargins(12, 14, 12, 12)
         sidebar_layout.setSpacing(8)
 
-        sidebar_title = QLabel(self.tr("<b>Pannello Impostazioni</b>"))
-        sidebar_title.setStyleSheet("font-size: 13px; color: #0f172a;")
-        sidebar_layout.addWidget(sidebar_title)
+        sidebar_title_row = QHBoxLayout()
+        sidebar_title_row.setContentsMargins(2, 0, 2, 0)
+        sidebar_title = QLabel(self.tr("SEZIONI IMPOSTAZIONI"))
+        sidebar_title.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #64748B; letter-spacing: 0.6px;")
+        sidebar_title_row.addWidget(sidebar_title)
+        sidebar_title_row.addStretch(1)
+        self.section_count_badge = QLabel("27")
+        apply_status_pill_style(self.section_count_badge, "neutral", compact=True)
+        sidebar_title_row.addWidget(self.section_count_badge)
+        sidebar_layout.addLayout(sidebar_title_row)
 
         self.search_filter = QLineEdit()
-        self.search_filter.setPlaceholderText(self.tr("🔍 Cerca impostazione..."))
+        self.search_filter.setObjectName("settingsSearchInput")
+        self.search_filter.setPlaceholderText(self.tr("Cerca opzione, modulo o parola chiave..."))
         self.search_filter.setClearButtonEnabled(True)
-        self.search_filter.setStyleSheet(
-            "padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px;"
+        self.search_filter.setAccessibleName(self.tr("Cerca nelle impostazioni"))
+        self.search_filter.setToolTip(
+            self.tr("Cerca per nome sezione o parola chiave (es. tassa soggiorno, smtp, teya, ollama, colazioni, backup, pos)")
         )
         self.search_filter.textChanged.connect(self._filter_navigation)
+        self.search_filter.returnPressed.connect(self._select_first_visible_nav_item)
         sidebar_layout.addWidget(self.search_filter)
 
+        self.search_status_lbl = QLabel("")
+        self.search_status_lbl.setStyleSheet("font-size: 11px; color: #0369A1; font-weight: 600; padding: 0 2px;")
+        self.search_status_lbl.setVisible(False)
+        sidebar_layout.addWidget(self.search_status_lbl)
+
         self.nav_tree = QTreeWidget()
+        self.nav_tree.setObjectName("settingsNavTree")
         self.nav_tree.setHeaderHidden(True)
-        self.nav_tree.setIndentation(14)
+        self.nav_tree.setIndentation(6)
         self.nav_tree.setAnimated(True)
-        self.nav_tree.setFixedWidth(240)
-        self.nav_tree.setStyleSheet(
-            """
-            QTreeWidget {
-                background-color: #f8fafc;
-                border: 1px solid #e2e8f0;
-                border-radius: 6px;
-                padding: 4px;
-                font-size: 12px;
-            }
-            QTreeWidget::item {
-                padding: 6px 8px;
-                border-radius: 4px;
-                margin: 1px 2px;
-            }
-            QTreeWidget::item:selected {
-                background-color: #0284c7;
-                color: white;
-                font-weight: bold;
-            }
-            QTreeWidget::item:hover:!selected {
-                background-color: #e0f2fe;
-                color: #0369a1;
-            }
-            """
-        )
+        self.nav_tree.setIconSize(QSize(15, 15))
+        self.nav_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_tree.setRootIsDecorated(False)
         self.nav_tree.itemClicked.connect(self._on_nav_item_clicked)
         self.nav_tree.currentItemChanged.connect(self._on_nav_current_changed)
-        sidebar_layout.addWidget(self.nav_tree)
+        sidebar_layout.addWidget(self.nav_tree, 1)
+
+        # Stato vuoto ricerca con pulsante rapido reset
+        self.search_empty_frame = QFrame()
+        self.search_empty_frame.setObjectName("settingsSubCard")
+        empty_lay = QVBoxLayout(self.search_empty_frame)
+        empty_lay.setContentsMargins(10, 12, 10, 12)
+        empty_lay.setSpacing(6)
+        empty_lbl = QLabel(self.tr("Nessuna impostazione trovata per questo termine."))
+        empty_lbl.setWordWrap(True)
+        empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_lbl.setStyleSheet("color: #475569; font-size: 11.5px; background-color: transparent;")
+        empty_lay.addWidget(empty_lbl)
+        reset_search_btn = QPushButton(self.tr("Mostra tutte le sezioni"))
+        reset_search_btn.setObjectName("settingsSecondaryBtn")
+        reset_search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_search_btn.clicked.connect(self.search_filter.clear)
+        empty_lay.addWidget(reset_search_btn)
+        self.search_empty_frame.setVisible(False)
+        sidebar_layout.addWidget(self.search_empty_frame)
 
         main_layout.addWidget(sidebar_widget)
 
         # -------------------------------------------------------------
-        # Right Panel: Active Subtab Content & Breadcrumb Header
+        # Right Panel: Active Subtab Content
         # -------------------------------------------------------------
         content_widget = QWidget()
+        content_widget.setObjectName("settingsPageCanvas")
         content_layout = QVBoxLayout(content_widget)
         content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(6)
-
-        self.breadcrumb_lbl = QLabel()
-        self.breadcrumb_lbl.setStyleSheet(
-            "font-size: 14px; font-weight: bold; color: #0f172a; padding: 2px 4px 6px 4px;"
-        )
-        content_layout.addWidget(self.breadcrumb_lbl)
+        content_layout.setSpacing(0)
 
         # The underlying master QTabWidget (100% test-compatible)
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("settingsMasterTabs")
         self.tabs.tabBar().setVisible(False)  # TabBar hidden in favor of category sidebar
-        self.tabs.setStyleSheet("QTabWidget::pane { border: 1px solid #e2e8f0; border-radius: 6px; }")
 
         self.general_tab = QWidget()
         self.setup_general_tab()
@@ -236,6 +314,7 @@ class SettingsTab(
 
         content_layout.addWidget(self.tabs)
         main_layout.addWidget(content_widget, 1)
+        root_layout.addLayout(main_layout, 1)
 
         # Build Sidebar Navigation Structure
         self._build_sidebar_navigation()
@@ -474,86 +553,124 @@ class SettingsTab(
         return None
 
     def _build_sidebar_navigation(self):
-        """Costruisce e restituisce barra laterale navigazione (`_build_sidebar_navigation`) di `SettingsTab`.
-        """
+        """Costruisce la barra laterale categorizzata con icone SVG tinte e ricerca semantica (`_build_sidebar_navigation`)."""
         self.nav_tree.clear()
         categories = [
             (
-                self.tr("🏢 GENERALE & SISTEMA"),
+                self.tr("GENERALE E SISTEMA"),
                 [
-                    ("general", self.tr("⚙️ Generale & Predefiniti")),
-                    ("languages", self.tr("🌐 Lingue Supportate")),
+                    ("general", self.tr("Generale & Predefiniti")),
+                    ("languages", self.tr("Lingue Supportate")),
                 ],
             ),
             (
-                self.tr("🛎️ CATALOGO & LISTINI"),
+                self.tr("CATALOGO E LISTINI"),
                 [
-                    ("rooms", self.tr("🛏️ Tipologie Camere")),
-                    ("meeting_rooms", self.tr("🏛️ Sale Meeting")),
-                    ("board_bases", self.tr("🍽️ Trattamenti (Board Basis)")),
-                    ("rate_plans", self.tr("🏷️ Piani Tariffari")),
-                    ("supplements", self.tr("✨ Supplementi")),
-                    ("payments", self.tr("💳 Metodi di Pagamento")),
+                    ("rooms", self.tr("Tipologie Camere")),
+                    ("meeting_rooms", self.tr("Sale Meeting")),
+                    ("board_bases", self.tr("Trattamenti (Board Basis)")),
+                    ("rate_plans", self.tr("Piani Tariffari")),
+                    ("supplements", self.tr("Supplementi")),
+                    ("payments", self.tr("Metodi di Pagamento")),
                 ],
             ),
             (
-                self.tr("📝 MODELLI & CONTENUTI"),
+                self.tr("MODELLI E CONTENUTI"),
                 [
-                    ("sections", self.tr("📑 Sezioni Documento")),
-                    ("endings", self.tr("✍️ Testi di Chiusura")),
-                    ("statuses", self.tr("🏷️ Stati Documento")),
+                    ("sections", self.tr("Sezioni Documento")),
+                    ("endings", self.tr("Testi di Chiusura")),
+                    ("statuses", self.tr("Stati Documento")),
                 ],
             ),
             (
-                self.tr("🔌 INTEGRAZIONI ESTERNE"),
+                self.tr("INTEGRAZIONI ESTERNE"),
                 [
-                    ("email", self.tr("✉️ Posta Elettronica (SMTP / IMAP)")),
-                    ("signatures", self.tr("🖋️ Firme Email Operatori")),
-                    ("gateway", self.tr("💳 Gateway Pagamento (Teya)")),
+                    ("email", self.tr("Posta Elettronica (SMTP / IMAP)")),
+                    ("signatures", self.tr("Firme Email Operatori")),
+                    ("gateway", self.tr("Gateway Pagamento (Teya)")),
                 ],
             ),
             (
-                self.tr("🏨 PMS TEAMSYSTEM"),
+                self.tr("PMS TEAMSYSTEM"),
                 [
-                    ("pms", self.tr("🔑 Connessione & Credenziali")),
-                    ("pms_notes", self.tr("📝 Note Prenotazione")),
-                    ("pms_rooms", self.tr("🛏️ Note Alloggi & Servizi")),
-                    ("pms_pos", self.tr("🏪 Catalogo POS & Mappature")),
-                    ("pms_expiration", self.tr("⏱️ Gestione Scadenze Opzioni")),
-                    ("pms_notify", self.tr("📬 Notifiche Rilascio")),
-                    ("breakfast", self.tr("🥐 Report Colazioni & Pasti")),
-                    ("housekeeping", self.tr("🧹 Situazione Governante")),
-                    ("night_audit", self.tr("🌙 Controllo Addebiti (Night Audit)")),
-                    ("credits_audit", self.tr("💳 Controllo Accrediti & Incassi")),
+                    ("pms", self.tr("Connessione & Credenziali")),
+                    ("pms_notes", self.tr("Note Prenotazione")),
+                    ("pms_rooms", self.tr("Note Alloggi & Mappatura")),
+                    ("pms_pos", self.tr("Catalogo POS & Veicoli")),
+                    ("pms_expiration", self.tr("Scadenze Opzioni")),
+                    ("pms_notify", self.tr("Notifiche Rilascio")),
+                    ("breakfast", self.tr("Report Colazioni & Pasti")),
+                    ("housekeeping", self.tr("Situazione Governante")),
+                    ("night_audit", self.tr("Controllo Addebiti (Night Audit)")),
+                    ("credits_audit", self.tr("Controllo Accrediti & Incassi")),
                 ],
             ),
             (
-                self.tr("🤖 AUTOMAZIONI & MICROSERVIZI"),
+                self.tr("AUTOMAZIONI E SERVIZI"),
                 [
-                    ("scheduler", self.tr("🗓️ Task Schedulati (Windows)")),
-                    ("microservices", self.tr("🔌 Microservizi & Cronologia Job")),
-                    ("checkin_ai", self.tr("🧠 AI & OCR Check-in (Ollama)")),
+                    ("scheduler", self.tr("Task Schedulati (Server)")),
+                    ("microservices", self.tr("Microservizi & Cronologia Job")),
+                    ("checkin_ai", self.tr("AI & OCR Check-in (Ollama)")),
                 ],
             ),
         ]
 
-        bold_font = QFont()
-        bold_font.setBold(True)
+        cat_font = QFont()
+        cat_font.setBold(True)
+        cat_font.setPointSize(8)
 
+        total_sections = 0
         for cat_title, items in categories:
             cat_item = QTreeWidgetItem(self.nav_tree)
             cat_item.setText(0, cat_title)
             cat_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            cat_item.setFont(0, bold_font)
-            cat_item.setForeground(0, Qt.GlobalColor.darkGray)
+            cat_item.setFont(0, cat_font)
+            cat_item.setForeground(0, QColor("#64748B"))
 
             for section_key, item_title in items:
+                total_sections += 1
                 child = QTreeWidgetItem(cat_item)
                 child.setText(0, item_title)
                 child.setData(0, Qt.ItemDataRole.UserRole, section_key)
                 child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                meta = SETTINGS_SECTION_META.get(section_key)
+                if meta is not None:
+                    child.setToolTip(0, meta.subtitle)
+                    ico = tinted_svg_icon(resource_path(meta.icon_relpath), meta.accent_color, 15)
+                    if not ico.isNull():
+                        child.setIcon(0, ico)
 
+        if hasattr(self, "section_count_badge"):
+            self.section_count_badge.setText(str(total_sections))
         self.nav_tree.expandAll()
+        self._all_categories_expanded = True
+
+    def _toggle_all_categories(self) -> None:
+        """Alterna espansione e compressione di tutte le categorie nella barra laterale (`_toggle_all_categories`)."""
+        if self._all_categories_expanded:
+            self.nav_tree.collapseAll()
+            self._all_categories_expanded = False
+            self.toggle_tree_btn.setText(self.tr("Espandi Categorie"))
+        else:
+            self.nav_tree.expandAll()
+            self._all_categories_expanded = True
+            self.toggle_tree_btn.setText(self.tr("Comprimi Categorie"))
+
+    def _select_first_visible_nav_item(self) -> None:
+        """Attiva la prima sezione visibile risultante dal filtro di ricerca alla pressione di Invio (`_select_first_visible_nav_item`)."""
+        for i in range(self.nav_tree.topLevelItemCount()):
+            cat = self.nav_tree.topLevelItem(i)
+            if cat.isHidden():
+                continue
+            for j in range(cat.childCount()):
+                child = cat.child(j)
+                if not child.isHidden():
+                    self.nav_tree.setCurrentItem(child)
+                    section_key = child.data(0, Qt.ItemDataRole.UserRole)
+                    tab_idx = self._resolve_section_index(section_key)
+                    if tab_idx is not None:
+                        self.tabs.setCurrentIndex(tab_idx)
+                    return
 
     def _on_nav_item_clicked(self, item: QTreeWidgetItem, column: int):
         """Gestisce l'evento o il callback relativo a navigazione elemento cliccato (`_on_nav_item_clicked`) di `SettingsTab`.
@@ -617,51 +734,73 @@ class SettingsTab(
             self._is_syncing_nav = False
 
     def _update_header_breadcrumb(self, idx: int):
-        """Aggiorna e sincronizza intestazione breadcrumb (`_update_header_breadcrumb`) di `SettingsTab`.
+        """Aggiorna la barra Hospitality Navy con categoria, titolo e sottotitolo della sezione attiva (`_update_header_breadcrumb`).
 
         Args:
-            idx (int): Parametro relativo a idx (`idx`).
+            idx (int): Indice della scheda corrente nel `QTabWidget` master.
         """
         target_key = self._section_key_for_index(idx)
+        meta = SETTINGS_SECTION_META.get(target_key or "")
         for i in range(self.nav_tree.topLevelItemCount()):
             cat = self.nav_tree.topLevelItem(i)
             for j in range(cat.childCount()):
                 child = cat.child(j)
                 data = child.data(0, Qt.ItemDataRole.UserRole)
                 if (target_key is not None and data == target_key) or data == idx:
-                    cat_clean = (
-                        cat.text(0)
-                        .replace("🏢 ", "")
-                        .replace("🛎️ ", "")
-                        .replace("📝 ", "")
-                        .replace("🔌 ", "")
-                        .replace("🏨 ", "")
-                        .replace("🤖 ", "")
-                    )
-                    self.breadcrumb_lbl.setText(f"{cat_clean}  ›  {child.text(0)}")
+                    if hasattr(self, "header_category_badge"):
+                        self.header_category_badge.setText(cat.text(0))
+                    self.breadcrumb_lbl.setText(child.text(0))
+                    if hasattr(self, "header_subtitle_lbl"):
+                        self.header_subtitle_lbl.setText(meta.subtitle if meta is not None else "")
                     return
         if idx < self.tabs.count():
             self.breadcrumb_lbl.setText(self.tabs.tabText(idx))
+            if hasattr(self, "header_subtitle_lbl"):
+                self.header_subtitle_lbl.setText(meta.subtitle if meta is not None else "")
 
     def _filter_navigation(self, query: str):
-        """Normalizza e trasforma navigazione (`_filter_navigation`) di `SettingsTab`.
+        """Filtra la barra laterale per titolo, categoria, descrizione e parole chiave semantiche (`_filter_navigation`).
 
         Args:
-            query (str): Oggetto query contenente i criteri di ricerca, importo o stato pagamento.
+            query (str): Testo digitato nella casella di ricerca rapida.
         """
-        query = query.strip().lower()
+        tokens = [tok for tok in (query or "").strip().lower().split() if tok]
+        visible_count = 0
         for i in range(self.nav_tree.topLevelItemCount()):
             cat = self.nav_tree.topLevelItem(i)
-            cat_matches = query in cat.text(0).lower()
+            cat_text = cat.text(0).lower()
             cat_has_visible_child = False
             for j in range(cat.childCount()):
                 child = cat.child(j)
-                txt = child.text(0).lower()
-                matches = not query or cat_matches or query in txt
+                sec_key = str(child.data(0, Qt.ItemDataRole.UserRole) or "")
+                meta = SETTINGS_SECTION_META.get(sec_key)
+                haystack_parts = [cat_text, child.text(0).lower(), sec_key.lower()]
+                if meta is not None:
+                    haystack_parts.append(meta.subtitle.lower())
+                    haystack_parts.extend(k.lower() for k in meta.keywords)
+                haystack = " ".join(haystack_parts)
+                matches = not tokens or all(tok in haystack for tok in tokens)
                 child.setHidden(not matches)
                 if matches:
                     cat_has_visible_child = True
-            cat.setHidden(not cat_has_visible_child and bool(query))
+                    visible_count += 1
+            cat.setHidden(not cat_has_visible_child and bool(tokens))
+            if tokens and cat_has_visible_child:
+                cat.setExpanded(True)
+
+        if hasattr(self, "search_status_lbl"):
+            if tokens:
+                self.search_status_lbl.setText(
+                    self.tr("{n} sezioni trovate").format(n=visible_count)
+                    if visible_count != 1
+                    else self.tr("1 sezione trovata")
+                )
+                self.search_status_lbl.setVisible(True)
+            else:
+                self.search_status_lbl.setVisible(False)
+        if hasattr(self, "search_empty_frame"):
+            self.search_empty_frame.setVisible(bool(tokens) and visible_count == 0)
+            self.nav_tree.setVisible(not (bool(tokens) and visible_count == 0))
 
     def on_tab_changed(self, idx: int):
         """Gestisce l'evento o il callback relativo a scheda UI modificato (`on_tab_changed`) di `SettingsTab`.

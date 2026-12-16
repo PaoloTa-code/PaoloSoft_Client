@@ -6,11 +6,9 @@ from typing import Any, Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
-    QFormLayout,
+    QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -18,12 +16,13 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
-    QScrollArea,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from core.paths import resource_path
 from core.service_ports import get_core_service_client, get_pms_service_client
 from core.ui_ports import create_background_task, stop_background_task
 from features.night_audit.domain import (
@@ -41,6 +40,15 @@ from features.night_audit.message_formatter import (
     DEFAULT_NIGHT_AUDIT_SUMMARY_EMAIL_TEMPLATE,
     DEFAULT_NIGHT_AUDIT_SUMMARY_WHATSAPP_TEMPLATE,
     DEFAULT_NIGHT_AUDIT_WHATSAPP_TEMPLATE,
+)
+from features.settings_ui_kit import (
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
 )
 
 logger = logging.getLogger(__name__)
@@ -192,213 +200,258 @@ class NightAuditSettingsPanel:
         Returns:
             QWidget: Contenitore principale della sezione Impostazioni `"night_audit"`.
         """
-        outer = QWidget()
-        outer_lay = QVBoxLayout(outer)
-        outer_lay.setContentsMargins(0, 0, 0, 0)
+        self.btn_save = QPushButton(self.tr("Salva Impostazioni Addebiti"))
+        self.btn_save.setObjectName("settingsPrimaryBtn")
+        self.btn_save.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.clicked.connect(lambda: self.save_night_audit_settings(silent=False))
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(14)
-
-        # ------------------------------------------------------------------
-        # 1. Mappatura dei 4 reparti target verso le ChargeCategories PMS
-        # ------------------------------------------------------------------
-        grp_depts = QGroupBox(self.tr("1. Associazione dei 4 Reparti Target (TeamSystem POS / ChargeCategories)"))
-        depts_vlay = QVBoxLayout(grp_depts)
-        depts_vlay.setSpacing(8)
-
-        depts_info = QLabel(
-            self.tr(
-                "Seleziona uno o più reparti reali di TeamSystem per ciascuna categoria monitorata dal portiere di notte. "
-                "Gli addebiti in altri reparti extra (es. Servizi) saranno comunque controllati per rilevare voci fuori posto."
-            )
+        page, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Controllo Addebiti (Night Audit)"),
+            self.tr("Mappatura 4 reparti POS, regole parole chiave, simulatore live e modelli riepilogo giornaliero/periodo."),
+            accent_color="#7C3AED",
+            actions=[self.btn_save],
+            scrollable=True,
         )
-        depts_info.setWordWrap(True)
-        depts_info.setStyleSheet("color: #475569; font-size: 11px;")
-        depts_vlay.addWidget(depts_info)
 
-        dept_btns = QHBoxLayout()
-        self.btn_auto_detect = QPushButton(self.tr("✨ Rileva automaticamente dai reparti PMS"))
+        # Card 1: Associazione dei 4 Reparti Target
+        self.btn_auto_detect = QPushButton(self.tr("Rileva automaticamente"))
+        self.btn_auto_detect.setObjectName("settingsSecondaryBtn")
+        self.btn_auto_detect.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_auto_detect.clicked.connect(self._on_auto_detect_clicked)
-        self.btn_sync_pos = QPushButton(self.tr("🔄 Aggiorna Catalogo POS da TeamSystem"))
+
+        self.btn_sync_pos = QPushButton(self.tr("Aggiorna Catalogo POS"))
+        self.btn_sync_pos.setObjectName("settingsGhostBtn")
+        self.btn_sync_pos.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 13))
+        self.btn_sync_pos.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sync_pos.clicked.connect(self._on_sync_pos_clicked)
+
+        depts_card = SettingsSectionCard(
+            self.tr("Associazione 4 Reparti Target (TeamSystem POS)"),
+            accent_color="#7C3AED",
+            subtitle=self.tr(
+                "Seleziona uno o più reparti TeamSystem per ogni categoria monitorata; gli altri reparti restano controllati per anomalie."
+            ),
+            header_actions=[self.btn_auto_detect, self.btn_sync_pos],
+        )
+
         self.pos_status_lbl = QLabel("")
-        self.pos_status_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
-        dept_btns.addWidget(self.btn_auto_detect)
-        dept_btns.addWidget(self.btn_sync_pos)
-        dept_btns.addWidget(self.pos_status_lbl, 1)
-        depts_vlay.addLayout(dept_btns)
+        self.pos_status_lbl.setWordWrap(True)
+        self.pos_status_lbl.setObjectName("settingsFieldHint")
+        depts_card.body_layout.addWidget(self.pos_status_lbl)
 
         grid = QGridLayout()
-        grid.setSpacing(10)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
         for idx, dept_key in enumerate(TARGET_DEPT_KEYS):
             row = idx // 2
             col = idx % 2
-            box = QGroupBox(DEPT_LABELS_IT[dept_key])
-            box_lay = QVBoxLayout(box)
-            box_lay.setSpacing(4)
+            sub_box = QFrame()
+            sub_box.setObjectName("settingsSubCard")
+            box_lay = QVBoxLayout(sub_box)
+            box_lay.setContentsMargins(12, 10, 12, 10)
+            box_lay.setSpacing(6)
+
+            dept_hdr = QLabel(DEPT_LABELS_IT[dept_key])
+            dept_hdr.setStyleSheet("color: #0F2942; font-size: 12px; font-weight: 700; background-color: transparent;")
+            box_lay.addWidget(dept_hdr)
 
             lst = QListWidget()
-            lst.setMaximumHeight(110)
+            lst.setMaximumHeight(112)
             self._dept_lists[dept_key] = lst
             box_lay.addWidget(lst)
 
             fb = QLineEdit()
-            fb.setPlaceholderText(self.tr("Nomi reparto separati da virgola (fallback)"))
+            fb.setPlaceholderText(self.tr("Nomi reparto fallback separati da virgola"))
             self._dept_fallback_edits[dept_key] = fb
             box_lay.addWidget(fb)
-            grid.addWidget(box, row, col)
-        depts_vlay.addLayout(grid)
-        layout.addWidget(grp_depts)
+            grid.addWidget(sub_box, row, col)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        depts_card.body_layout.addLayout(grid)
+        layout.addWidget(depts_card)
 
-        # ------------------------------------------------------------------
-        # 2. Regole Parole Chiave & Test Descrizione Live
-        # ------------------------------------------------------------------
-        grp_kw = QGroupBox(self.tr("2. Regole di Controllo Descrizione ↔ Reparto"))
-        kw_lay = QVBoxLayout(grp_kw)
-        kw_lay.setSpacing(8)
+        # Card 2: Regole Parole Chiave e Simulatore Live
+        self.btn_reset_kw = QPushButton(self.tr("Ripristina parole chiave"))
+        self.btn_reset_kw.setObjectName("settingsGhostBtn")
+        self.btn_reset_kw.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_kw.clicked.connect(self._reset_default_keywords)
 
-        kw_hint = QLabel(
-            self.tr(
-                "Livello 1: confronto automatico con gli articoli ufficiali del Catalogo POS di TeamSystem. "
-                "Livello 2: parole chiave qui sotto (priorità: Colazioni Extra → Bar Piscina → Ristorante → Bar)."
-            )
+        kw_card = SettingsSectionCard(
+            self.tr("Regole di Controllo Descrizione ↔ Reparto"),
+            accent_color="#7C3AED",
+            subtitle=self.tr("Livello 1: catalogo POS ufficiale · Livello 2: parole chiave (priorità Colazioni Extra → Bar Piscina → Ristorante → Bar)."),
+            header_actions=[self.btn_reset_kw],
         )
-        kw_hint.setWordWrap(True)
-        kw_hint.setStyleSheet("color: #475569; font-size: 11px;")
-        kw_lay.addWidget(kw_hint)
 
-        kw_form = QFormLayout()
-        kw_form.setSpacing(8)
-        for dept_key in (DEPT_EXTRA_BREAKFAST, DEPT_POOL_BAR, DEPT_RESTAURANT, DEPT_BAR):
+        kw_grid = QGridLayout()
+        kw_grid.setHorizontalSpacing(14)
+        kw_grid.setVerticalSpacing(10)
+        ordered_depts = (DEPT_EXTRA_BREAKFAST, DEPT_POOL_BAR, DEPT_RESTAURANT, DEPT_BAR)
+        for i, dept_key in enumerate(ordered_depts):
             edit = QLineEdit()
             edit.setPlaceholderText(self.tr("Parole chiave separate da virgola..."))
             self._kw_edits[dept_key] = edit
-            kw_form.addRow(f"{DEPT_LABELS_IT[dept_key]}:", edit)
+            kw_grid.addWidget(make_field_block(DEPT_LABELS_IT[dept_key], edit), i // 2, i % 2)
 
         self.excluded_kw_edit = QLineEdit()
         self.excluded_kw_edit.setPlaceholderText(self.tr("Descrizioni neutre da non segnalare (separate da virgola)"))
-        kw_form.addRow(self.tr("Esclusioni / Neutre:"), self.excluded_kw_edit)
-        kw_lay.addLayout(kw_form)
+        kw_grid.addWidget(make_field_block(self.tr("Esclusioni / Descrizioni Neutre"), self.excluded_kw_edit), 2, 0, 1, 2)
+        kw_grid.setColumnStretch(0, 1)
+        kw_grid.setColumnStretch(1, 1)
+        kw_card.body_layout.addLayout(kw_grid)
 
-        kw_actions = QHBoxLayout()
-        self.btn_reset_kw = QPushButton(self.tr("↺ Ripristina parole chiave predefinite"))
-        self.btn_reset_kw.clicked.connect(self._reset_default_keywords)
-        kw_actions.addWidget(self.btn_reset_kw)
-        kw_actions.addStretch()
-        kw_lay.addLayout(kw_actions)
-
-        # Box interattivo "Testa una descrizione"
-        test_box = QGroupBox(self.tr("🧪 Testa una descrizione in tempo reale"))
+        # Box interattivo "Simulatore Live"
+        test_box = QFrame()
+        test_box.setObjectName("settingsSubCard")
         test_lay = QVBoxLayout(test_box)
+        test_lay.setContentsMargins(12, 10, 12, 10)
+        test_lay.setSpacing(8)
+
+        test_hdr = QLabel(self.tr("Simulatore Live — Testa una descrizione"))
+        test_hdr.setStyleSheet("color: #0F2942; font-size: 12px; font-weight: 700; background-color: transparent;")
+        test_lay.addWidget(test_hdr)
+
         test_row = QHBoxLayout()
+        test_row.setSpacing(8)
         self.test_desc_edit = QLineEdit()
         self.test_desc_edit.setPlaceholderText(self.tr("Es. Colazione extra 2 pax, Spritz, Cena menu..."))
-        self.test_cat_combo = QComboBox()
+        self.test_cat_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         self.test_cat_combo.setEditable(True)
-        self.test_cat_combo.setMinimumWidth(160)
         for sample_cat in ("Bar", "Ristorante", "Bar Piscina", "Colazione Extra", "Servizi", "Minibar", "Piscina"):
             self.test_cat_combo.addItem(sample_cat, "")
         self.btn_test_desc = QPushButton(self.tr("Verifica"))
+        self.btn_test_desc.setObjectName("settingsBlueBtn")
+        self.btn_test_desc.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test_desc.clicked.connect(self._on_test_description_clicked)
-        test_row.addWidget(QLabel(self.tr("Descrizione:")))
+
         test_row.addWidget(self.test_desc_edit, 2)
-        test_row.addWidget(QLabel(self.tr("Reparto PMS:")))
         test_row.addWidget(self.test_cat_combo, 1)
         test_row.addWidget(self.btn_test_desc)
         test_lay.addLayout(test_row)
 
         self.test_result_lbl = QLabel(self.tr("Inserisci una descrizione e premi Verifica per testare le regole attive."))
         self.test_result_lbl.setWordWrap(True)
-        self.test_result_lbl.setStyleSheet("color: #475569; font-size: 11px; padding: 4px;")
+        self.test_result_lbl.setStyleSheet("color: #475569; font-size: 11.5px; padding: 4px; background-color: transparent;")
         test_lay.addWidget(self.test_result_lbl)
-        kw_lay.addWidget(test_box)
-        layout.addWidget(grp_kw)
+        kw_card.body_layout.addWidget(test_box)
+        layout.addWidget(kw_card)
 
-        # ------------------------------------------------------------------
-        # 3. Invio Riepilogo / Consegne (Manuale & Scheduler)
-        # ------------------------------------------------------------------
-        grp_msg = QGroupBox(self.tr("3. Destinatari, Canale Predefinito e Modelli Riepilogo (Email / WhatsApp)"))
-        msg_form = QFormLayout(grp_msg)
-        msg_form.setSpacing(8)
+        # Card 3: Destinatari e Modelli (Tab Giornaliero vs Periodo)
+        msg_card = SettingsSectionCard(
+            self.tr("Destinatari e Modelli Riepilogo (Email / WhatsApp)"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Configura canale predefinito, destinatari e modelli di testo divisi per report giornaliero e riepilogo periodo."),
+        )
+        rec_grid = QGridLayout()
+        rec_grid.setHorizontalSpacing(14)
+        rec_grid.setVerticalSpacing(10)
 
-        self.na_default_channel_combo = QComboBox()
+        self.na_default_channel_combo = configure_responsive_combo(QComboBox(), min_chars=10)
         self.na_default_channel_combo.addItem(self.tr("Solo Email"), "email")
         self.na_default_channel_combo.addItem(self.tr("Solo WhatsApp"), "whatsapp")
         self.na_default_channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
-        msg_form.addRow(self.tr("Canale Predefinito Scheduler:"), self.na_default_channel_combo)
 
         self.na_email_recipients_edit = QLineEdit()
         self.na_email_recipients_edit.setPlaceholderText("direzione@hotel.it, reception@hotel.it")
-        msg_form.addRow(self.tr("Destinatari Email:"), self.na_email_recipients_edit)
 
         self.na_wa_recipients_edit = QLineEdit()
         self.na_wa_recipients_edit.setPlaceholderText("+393331234567, +393339876543")
-        msg_form.addRow(self.tr("Destinatari WhatsApp:"), self.na_wa_recipients_edit)
+
+        rec_grid.addWidget(make_field_block(self.tr("Canale Predefinito Scheduler"), self.na_default_channel_combo), 0, 0)
+        rec_grid.addWidget(make_field_block(self.tr("Destinatari Email"), self.na_email_recipients_edit), 0, 1)
+        rec_grid.addWidget(make_field_block(self.tr("Destinatari WhatsApp"), self.na_wa_recipients_edit), 0, 2)
+        rec_grid.setColumnStretch(0, 1)
+        rec_grid.setColumnStretch(1, 2)
+        rec_grid.setColumnStretch(2, 2)
+        msg_card.body_layout.addLayout(rec_grid)
+
+        tpl_tabs = QTabWidget()
+
+        # Tab 1: Giornaliero
+        daily_tab = QWidget()
+        daily_tab.setObjectName("settingsTransparentBox")
+        daily_lay = QVBoxLayout(daily_tab)
+        daily_lay.setContentsMargins(12, 12, 12, 12)
+        daily_lay.setSpacing(10)
 
         self.na_email_subject_edit = QLineEdit()
-        msg_form.addRow(self.tr("Oggetto Email (Giornaliero):"), self.na_email_subject_edit)
-
         self.na_email_template_edit = QTextEdit()
         self.na_email_template_edit.setAcceptRichText(False)
-        self.na_email_template_edit.setMaximumHeight(100)
-        msg_form.addRow(self.tr("Modello Email (Giornaliero):"), self.na_email_template_edit)
-
+        self.na_email_template_edit.setMaximumHeight(105)
         self.na_wa_template_edit = QTextEdit()
         self.na_wa_template_edit.setAcceptRichText(False)
-        self.na_wa_template_edit.setMaximumHeight(85)
-        msg_form.addRow(self.tr("Modello WhatsApp (Giornaliero):"), self.na_wa_template_edit)
+        self.na_wa_template_edit.setMaximumHeight(105)
+
+        daily_lay.addWidget(make_field_block(self.tr("Oggetto Email Giornaliera"), self.na_email_subject_edit))
+        daily_tpl_grid = QGridLayout()
+        daily_tpl_grid.setHorizontalSpacing(14)
+        daily_tpl_grid.addWidget(make_field_block(self.tr("Modello Email Giornaliera"), self.na_email_template_edit), 0, 0)
+        daily_tpl_grid.addWidget(make_field_block(self.tr("Modello WhatsApp Giornaliero"), self.na_wa_template_edit), 0, 1)
+        daily_tpl_grid.setColumnStretch(0, 1)
+        daily_tpl_grid.setColumnStretch(1, 1)
+        daily_lay.addLayout(daily_tpl_grid)
+        daily_lay.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "<b>Segnaposto Giornaliero:</b> {data}, {reparti_inclusi}, {totale_post_it}, {totale_pms}, "
+                    "{delta}, {spuntati}, {subtotali_reparti}, {blocco_anomalie}, {note_turno}, {nome_hotel}."
+                ),
+                tone="neutral",
+            )
+        )
+        tpl_tabs.addTab(daily_tab, self.tr("Riepilogo Giornaliero"))
+
+        # Tab 2: Periodo
+        period_tab = QWidget()
+        period_tab.setObjectName("settingsTransparentBox")
+        period_lay = QVBoxLayout(period_tab)
+        period_lay.setContentsMargins(12, 12, 12, 12)
+        period_lay.setSpacing(10)
 
         self.na_summary_email_subject_edit = QLineEdit()
-        msg_form.addRow(self.tr("Oggetto Email (Riepilogo Periodo):"), self.na_summary_email_subject_edit)
-
         self.na_summary_email_template_edit = QTextEdit()
         self.na_summary_email_template_edit.setAcceptRichText(False)
         self.na_summary_email_template_edit.setMaximumHeight(110)
-        msg_form.addRow(self.tr("Modello Email (Riepilogo Periodo):"), self.na_summary_email_template_edit)
-
         self.na_summary_wa_template_edit = QTextEdit()
         self.na_summary_wa_template_edit.setAcceptRichText(False)
-        self.na_summary_wa_template_edit.setMaximumHeight(90)
-        msg_form.addRow(self.tr("Modello WhatsApp (Riepilogo Periodo):"), self.na_summary_wa_template_edit)
+        self.na_summary_wa_template_edit.setMaximumHeight(110)
 
-        ph_lbl = QLabel(
-            self.tr(
-                "Segnaposto Giornaliero: {data}, {reparti_inclusi}, {totale_post_it}, {totale_pms}, {delta}, {spuntati}, "
-                "{subtotali_reparti}, {blocco_anomalie}, {note_turno}, {nome_hotel}\n"
-                "Segnaposto Riepilogo Periodo: {periodo}, {dal}, {al}, {reparti_inclusi}, {giornate_chiuse}, "
-                "{giornate_nel_periodo}, {giornate_mancanti}, {totale_post_it}, {totale_pms}, {delta}, "
-                "{subtotali_reparti}, {riepilogo_giorni}, {blocco_anomalie}, {nome_hotel}"
+        period_lay.addWidget(make_field_block(self.tr("Oggetto Email Riepilogo Periodo"), self.na_summary_email_subject_edit))
+        period_tpl_grid = QGridLayout()
+        period_tpl_grid.setHorizontalSpacing(14)
+        period_tpl_grid.addWidget(
+            make_field_block(self.tr("Modello Email Periodo"), self.na_summary_email_template_edit),
+            0,
+            0,
+        )
+        period_tpl_grid.addWidget(
+            make_field_block(self.tr("Modello WhatsApp Periodo"), self.na_summary_wa_template_edit),
+            0,
+            1,
+        )
+        period_tpl_grid.setColumnStretch(0, 1)
+        period_tpl_grid.setColumnStretch(1, 1)
+        period_lay.addLayout(period_tpl_grid)
+        period_lay.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "<b>Segnaposto Periodo:</b> {periodo}, {dal}, {al}, {reparti_inclusi}, {giornate_chiuse}, "
+                    "{giornate_nel_periodo}, {giornate_mancanti}, {totale_post_it}, {totale_pms}, {delta}, "
+                    "{subtotali_reparti}, {riepilogo_giorni}, {blocco_anomalie}, {nome_hotel}."
+                ),
+                tone="neutral",
             )
         )
-        ph_lbl.setWordWrap(True)
-        ph_lbl.setStyleSheet("color: #64748B; font-size: 10.5px;")
-        msg_form.addRow("", ph_lbl)
-        layout.addWidget(grp_msg)
+        tpl_tabs.addTab(period_tab, self.tr("Riepilogo Periodo"))
 
-        # Barra salvataggio
-        save_bar = QHBoxLayout()
-        save_bar.addStretch()
-        self.btn_save = QPushButton(self.tr("💾 Salva Impostazioni Controllo Addebiti"))
-        self.btn_save.setStyleSheet(
-            "QPushButton { background-color: #0284C7; color: white; font-weight: 600; "
-            "padding: 7px 16px; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background-color: #0369A1; }"
-        )
-        self.btn_save.clicked.connect(lambda: self.save_night_audit_settings(silent=False))
-        save_bar.addWidget(self.btn_save)
-        layout.addLayout(save_bar)
-        layout.addStretch()
+        msg_card.body_layout.addWidget(tpl_tabs)
+        layout.addWidget(msg_card)
+        layout.addStretch(1)
 
-        scroll.setWidget(content)
-        outer_lay.addWidget(scroll)
-        self._widget = outer
-        return outer
+        install_settings_wheel_guard(page)
+        self._widget = page
+        return page
 
     def _populate_department_lists(
         self,

@@ -11,16 +11,14 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFormLayout,
     QFrame,
-    QGroupBox,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -37,9 +35,18 @@ from core.config import (
     save_microservices_config,
     save_tray_notifications_config,
 )
+from core.paths import resource_path
 from microservices.clients import CoreApiClient
-from ui.button_styles import apply_button_style
 from ui.shell.async_runner import BackgroundTask, TaskManager, stop_background_task
+from .theme import (
+    SETTINGS_SECTION_META,
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -150,52 +157,70 @@ class MicroservicesSettingsWidget(QWidget):
         self._setup_ui()
 
     def _setup_ui(self) -> None:
-        """Esegue l'operazione di configurazione interfaccia utente (UI) (`_setup_ui`) di `MicroservicesSettingsWidget`.
-        """
+        """Costruisce la pagina Microservizi con barra azioni fissa e card elevate (`_setup_ui`)."""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        meta = SETTINGS_SECTION_META.get("microservices")
+
+        self.check_health_btn = QPushButton(self.tr("Verifica Salute (/health)"))
+        self.check_health_btn.setObjectName("settingsSecondaryBtn")
+        self.check_health_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
+        self.check_health_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_health_btn.clicked.connect(self.check_health_async)
+
+        self.save_ms_btn = QPushButton(self.tr("Salva Impostazioni"))
+        self.save_ms_btn.setObjectName("settingsPrimaryBtn")
+        self.save_ms_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.save_ms_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_ms_btn.clicked.connect(self._on_save_config)
+
+        page, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Microservizi, Server e Notifiche Tray"),
+            meta.subtitle if meta else "",
+            accent_color=meta.accent_color if meta else "#D97706",
+            actions=[self.check_health_btn, self.save_ms_btn],
+            scrollable=True,
+        )
 
         # Card 1: Microservices Mode & Endpoints
-        self._ms_group = QGroupBox(
+        self._ms_group = SettingsSectionCard(
             self.tr("Architettura Consolidata: Server Unificato (:{core_port}) + Desktop Agent (:{msg_port})").format(
                 core_port=MICROSERVICE_PORT_DEFAULTS["core_api"],
                 msg_port=MICROSERVICE_PORT_DEFAULTS["messaging"],
-            )
+            ),
+            accent_color="#D97706",
+            subtitle=self.tr("Configura gli endpoint HTTP del Server PaoloSoft e del Desktop Agent WhatsApp."),
         )
-        self._ms_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-        ms_layout = QVBoxLayout(self._ms_group)
-        ms_layout.setSpacing(8)
+        ms_layout = self._ms_group.body_layout
 
-        top_form = QFormLayout()
-        top_form.setHorizontalSpacing(14)
-        self.global_mode_combo = QComboBox()
+        top_grid = QGridLayout()
+        top_grid.setHorizontalSpacing(14)
+        top_grid.setVerticalSpacing(8)
+        self.global_mode_combo = configure_responsive_combo(QComboBox(), min_chars=14)
         self.global_mode_combo.addItem(self.tr("Microservizi HTTP / LAN (http — client/server)"), "http")
         self.bind_host_edit = QLineEdit()
         self.bind_host_edit.setPlaceholderText("127.0.0.1 oppure 0.0.0.0 per LAN")
-        top_form.addRow(self.tr("Modalità Client Globale:"), self.global_mode_combo)
-        top_form.addRow(self.tr("Bind Host Server Locale:"), self.bind_host_edit)
-        ms_layout.addLayout(top_form)
+        top_grid.addWidget(make_field_block(self.tr("Modalità Client Globale"), self.global_mode_combo), 0, 0)
+        top_grid.addWidget(make_field_block(self.tr("Bind Host Server Locale"), self.bind_host_edit), 0, 1)
+        top_grid.setColumnStretch(0, 1)
+        top_grid.setColumnStretch(1, 1)
+        ms_layout.addLayout(top_grid)
 
         self.services_table = QTableWidget(len(_ACTIVE_RUNTIME_SPECS), 5)
-        self.services_table.setHorizontalHeaderLabels(
-            [
-                self.tr("Servizio"),
-                self.tr("Modalità"),
-                self.tr("Endpoint URL"),
-                self.tr("Stato Live"),
-                self.tr("API Docs"),
-            ]
-        )
+        self.services_table.setHorizontalHeaderLabels([
+            self.tr("Servizio"),
+            self.tr("Modalità"),
+            self.tr("Endpoint URL"),
+            self.tr("Stato Live"),
+            self.tr("API Docs"),
+        ])
         self.services_table.verticalHeader().setVisible(False)
-        self.services_table.setMinimumHeight(110)
+        self.services_table.verticalHeader().setDefaultSectionSize(38)
+        self.services_table.setAlternatingRowColors(True)
+        self.services_table.setMinimumHeight(114)
+        self.services_table.setMaximumHeight(130)
         hdr = self.services_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -215,7 +240,7 @@ class MicroservicesSettingsWidget(QWidget):
             self.services_table.setItem(row_idx, 0, lbl_item)
             self._service_label_items[spec.key] = lbl_item
 
-            mode_cmb = QComboBox()
+            mode_cmb = configure_responsive_combo(QComboBox(), min_chars=8)
             mode_cmb.addItem(self.tr("Globale (http)"), "")
             mode_cmb.addItem("http", "http")
             self.services_table.setCellWidget(row_idx, 1, mode_cmb)
@@ -226,10 +251,11 @@ class MicroservicesSettingsWidget(QWidget):
 
             status_lbl = QLabel(self.tr("Non verificato"))
             status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            status_lbl.setStyleSheet("color: #64748b; padding: 2px 6px;")
+            status_lbl.setStyleSheet("color: #64748B; padding: 2px 8px; font-weight: 600;")
             self.services_table.setCellWidget(row_idx, 3, status_lbl)
 
             docs_btn = QPushButton("Swagger /docs")
+            docs_btn.setObjectName("settingsGhostBtn")
             docs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             docs_btn.clicked.connect(lambda _chk=False, k=spec.key: self._open_swagger(k))
             self.services_table.setCellWidget(row_idx, 4, docs_btn)
@@ -239,58 +265,54 @@ class MicroservicesSettingsWidget(QWidget):
         ms_layout.addWidget(self.services_table)
 
         btn_row = QHBoxLayout()
-        self.save_ms_btn = QPushButton(self.tr("💾 Salva Impostazioni"))
-        apply_button_style(self.save_ms_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
-        self.save_ms_btn.clicked.connect(self._on_save_config)
-        btn_row.addWidget(self.save_ms_btn)
-
-        self.check_health_btn = QPushButton(self.tr("🔄 Verifica Salute (/health)"))
-        self.check_health_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.check_health_btn.clicked.connect(self.check_health_async)
-        btn_row.addWidget(self.check_health_btn)
-
-        self.start_local_btn = QPushButton(self.tr("▶ Avvia Servizi Locali"))
+        btn_row.setSpacing(8)
+        self.start_local_btn = QPushButton(self.tr("Avvia Servizi Locali"))
+        self.start_local_btn.setObjectName("settingsGhostBtn")
         self.start_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_local_btn.clicked.connect(self._on_start_local)
         btn_row.addWidget(self.start_local_btn)
 
-        self.stop_local_btn = QPushButton(self.tr("⏹ Ferma Servizi Locali"))
+        self.stop_local_btn = QPushButton(self.tr("Ferma Servizi Locali"))
+        self.stop_local_btn.setObjectName("settingsGhostBtn")
         self.stop_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.stop_local_btn.clicked.connect(self._on_stop_local)
         btn_row.addWidget(self.stop_local_btn)
 
-        self.gen_scripts_btn = QPushButton(self.tr("📜 Script Windows Services..."))
+        self.gen_scripts_btn = QPushButton(self.tr("Script Windows Services..."))
+        self.gen_scripts_btn.setObjectName("settingsGhostBtn")
         self.gen_scripts_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gen_scripts_btn.clicked.connect(self._on_generate_scripts)
         btn_row.addWidget(self.gen_scripts_btn)
         btn_row.addStretch(1)
         ms_layout.addLayout(btn_row)
 
-        # Auto-Start at Windows Reboot / Logon Panel
+        # Auto-Start status sub-card
         auto_box = QFrame()
-        auto_box.setStyleSheet(
-            "QFrame { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; }"
-        )
+        auto_box.setObjectName("settingsSubCard")
         auto_lay = QVBoxLayout(auto_box)
+        auto_lay.setContentsMargins(12, 10, 12, 10)
         auto_lay.setSpacing(6)
 
         auto_top = QHBoxLayout()
         auto_title = QLabel(self.tr("Auto-Avvio al Riavvio Windows:"))
-        auto_title.setStyleSheet("font-weight: bold; border: none; color: #0f172a;")
+        auto_title.setStyleSheet("font-weight: 700; color: #0F2942; background-color: transparent;")
         self.autostart_status_lbl = QLabel(self.tr("Verifica in corso..."))
-        self.autostart_status_lbl.setStyleSheet("border: none; color: #64748b; font-weight: bold;")
+        self.autostart_status_lbl.setStyleSheet("color: #64748B; font-weight: 700; background-color: transparent;")
         auto_top.addWidget(auto_title)
         auto_top.addWidget(self.autostart_status_lbl, 1)
         auto_lay.addLayout(auto_top)
 
         auto_actions = QHBoxLayout()
+        auto_actions.setSpacing(8)
         self.autostart_boot_chk = QCheckBox(
             self.tr("Includi avvio al Boot prima del login (richiede Amministratore)")
         )
-        self.install_autostart_btn = QPushButton(self.tr("🚀 Attiva Auto-Avvio al Riavvio"))
-        apply_button_style(self.install_autostart_btn, "#0284c7", padding_v=5, padding_h=10, radius=4)
+        self.install_autostart_btn = QPushButton(self.tr("Attiva Auto-Avvio"))
+        self.install_autostart_btn.setObjectName("settingsSecondaryBtn")
+        self.install_autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.install_autostart_btn.clicked.connect(self._on_install_autostart)
         self.remove_autostart_btn = QPushButton(self.tr("Rimuovi Auto-Avvio"))
+        self.remove_autostart_btn.setObjectName("settingsGhostBtn")
         self.remove_autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_autostart_btn.clicked.connect(self._on_remove_autostart)
         auto_actions.addWidget(self.install_autostart_btn)
@@ -302,58 +324,70 @@ class MicroservicesSettingsWidget(QWidget):
         layout.addWidget(self._ms_group)
 
         # Card 2: Tray Notifications & Job Runs History
-        hist_group = QGroupBox(self.tr("Notifiche System Tray (vicino orologio) & Cronologia Job"))
-        hist_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-        hist_layout = QVBoxLayout(hist_group)
-        hist_layout.setSpacing(8)
+        self.refresh_runs_btn = QPushButton(self.tr("Aggiorna Cronologia"))
+        self.refresh_runs_btn.setObjectName("settingsGhostBtn")
+        self.refresh_runs_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 13))
+        self.refresh_runs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_runs_btn.clicked.connect(self.refresh_job_runs)
 
-        notif_row = QHBoxLayout()
-        self.tray_enabled_chk = QCheckBox(self.tr("Mostra notifiche Windows in basso a destra (vicino all'orologio)"))
-        self.tray_success_chk = QCheckBox(self.tr("Notifica anche i job completati con successo"))
+        self.ack_all_btn = QPushButton(self.tr("Segna Tutte Lette"))
+        self.ack_all_btn.setObjectName("settingsSecondaryBtn")
+        self.ack_all_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/check.svg"), "#1E40AF", 13))
+        self.ack_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ack_all_btn.clicked.connect(self._on_ack_all)
+
+        hist_card = SettingsSectionCard(
+            self.tr("Notifiche System Tray e Cronologia Job"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Notifiche Windows vicino all'orologio e registro delle ultime esecuzioni job sul Server."),
+            header_actions=[self.refresh_runs_btn, self.ack_all_btn],
+        )
+
+        notif_box = QFrame()
+        notif_box.setObjectName("settingsSubCard")
+        notif_row = QHBoxLayout(notif_box)
+        notif_row.setContentsMargins(12, 8, 12, 8)
+        notif_row.setSpacing(14)
+        self.tray_enabled_chk = QCheckBox(self.tr("Notifiche System Tray attive"))
+        self.tray_success_chk = QCheckBox(self.tr("Notifica anche i job riusciti"))
         self.tray_poll_spin = QSpinBox()
         self.tray_poll_spin.setRange(5, 3600)
         self.tray_poll_spin.setSuffix(" s")
         notif_row.addWidget(self.tray_enabled_chk)
         notif_row.addWidget(self.tray_success_chk)
+        notif_row.addStretch(1)
         notif_row.addWidget(QLabel(self.tr("Controllo ogni:")))
         notif_row.addWidget(self.tray_poll_spin)
-        notif_row.addStretch(1)
-        hist_layout.addLayout(notif_row)
+        hist_card.body_layout.addWidget(notif_box)
 
         filter_row = QHBoxLayout()
-        self.runs_filter_combo = QComboBox()
+        filter_row.setSpacing(8)
+        self.runs_filter_combo = configure_responsive_combo(QComboBox(), min_chars=14)
+        self.runs_filter_combo.setMaximumWidth(220)
         self.runs_filter_combo.addItem(self.tr("Tutte le esecuzioni"), "all")
         self.runs_filter_combo.addItem(self.tr("Solo Errori"), "ERROR")
         self.runs_filter_combo.addItem(self.tr("Solo Non Lette"), "unack")
         self.runs_filter_combo.currentIndexChanged.connect(self.refresh_job_runs)
-        filter_row.addWidget(QLabel(self.tr("Filtro:")))
+        filter_row.addWidget(QLabel(self.tr("Filtro cronologia:")))
         filter_row.addWidget(self.runs_filter_combo)
-
-        self.refresh_runs_btn = QPushButton(self.tr("🔄 Aggiorna Cronologia"))
-        self.refresh_runs_btn.clicked.connect(self.refresh_job_runs)
-        filter_row.addWidget(self.refresh_runs_btn)
-
-        self.ack_all_btn = QPushButton(self.tr("✓ Segna Tutte come Lette"))
-        self.ack_all_btn.clicked.connect(self._on_ack_all)
-        filter_row.addWidget(self.ack_all_btn)
         filter_row.addStretch(1)
-        hist_layout.addLayout(filter_row)
+        hist_card.body_layout.addLayout(filter_row)
 
         self.runs_table = QTableWidget(0, 6)
-        self.runs_table.setHorizontalHeaderLabels(
-            [
-                self.tr("Data/Ora"),
-                self.tr("Job"),
-                self.tr("Origine"),
-                self.tr("Stato"),
-                self.tr("Riepilogo"),
-                self.tr("Letta"),
-            ]
-        )
+        self.runs_table.setHorizontalHeaderLabels([
+            self.tr("Data/Ora"),
+            self.tr("Job"),
+            self.tr("Origine"),
+            self.tr("Stato"),
+            self.tr("Riepilogo"),
+            self.tr("Letta"),
+        ])
+        self.runs_table.setAlternatingRowColors(True)
         self.runs_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.runs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.runs_table.verticalHeader().setVisible(False)
-        self.runs_table.setMinimumHeight(190)
+        self.runs_table.verticalHeader().setDefaultSectionSize(32)
+        self.runs_table.setMinimumHeight(200)
         r_hdr = self.runs_table.horizontalHeader()
         r_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         r_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -362,12 +396,12 @@ class MicroservicesSettingsWidget(QWidget):
         r_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         r_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.runs_table.doubleClicked.connect(self._on_run_double_clicked)
-        hist_layout.addWidget(self.runs_table)
+        hist_card.body_layout.addWidget(self.runs_table)
 
-        layout.addWidget(hist_group)
+        layout.addWidget(hist_card)
         layout.addStretch(1)
-        scroll.setWidget(container)
-        outer.addWidget(scroll)
+        outer.addWidget(page)
+        install_settings_wheel_guard(page)
 
     def _refresh_service_port_labels(self) -> None:
         """Aggiorna le etichette porta nella tabella servizi e nel titolo sezione dagli Endpoint URL attivi (`_refresh_service_port_labels`)."""

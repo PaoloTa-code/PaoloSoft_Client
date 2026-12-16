@@ -1,25 +1,33 @@
 """Modulo `features/housekeeping/ui/housekeeping_settings.py` dedicato a Situazione Governante impostazioni (del modulo Situazione Governante)."""
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QFormLayout,
-    QGroupBox,
+    QGridLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QTextEdit,
-    QVBoxLayout,
     QWidget,
 )
 
+from core.paths import resource_path
 from features.housekeeping.config import (
     load_housekeeping_settings,
     save_housekeeping_settings_batch,
+)
+from features.settings_ui_kit import (
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
 )
 
 
@@ -31,111 +39,132 @@ class SettingsHousekeepingMixin:
         """Esegue l'operazione di configurazione Situazione Governante scheda UI (`setup_housekeeping_tab`) di `SettingsHousekeepingMixin`.
 
         Returns:
-            QWidget: Istanza di `QWidget` risultante dall'esecuzione.
+            QWidget: Pagina shell scorrevole con barra azioni fissa superiore.
         """
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        btn_save = QPushButton(self.tr("Salva Impostazioni Governante"))
+        btn_save.setObjectName("settingsPrimaryBtn")
+        btn_save.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_save.clicked.connect(lambda: self.save_housekeeping_settings(silent=False))
 
-        grp_print = QGroupBox(self.tr("Opzioni Foglio Governante & Esportazioni"))
-        print_lay = QVBoxLayout(grp_print)
-        print_lay.setSpacing(8)
+        page, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Situazione Governante (Housekeeping)"),
+            self.tr("Opzioni foglio governante, cartella esportazioni PDF/Excel e recapiti Email/WhatsApp reparto piani."),
+            accent_color="#0F766E",
+            actions=[btn_save],
+            scrollable=True,
+        )
 
+        # Card 1: Opzioni Foglio ed Esportazioni
+        card_print = SettingsSectionCard(
+            self.tr("Opzioni Foglio Governante ed Esportazioni"),
+            accent_color="#0F766E",
+        )
         self.hk_chk_maintenance = QCheckBox(
             self.tr("Includi sezione 'Camere Fuori Servizio / Blocchi Lunghi' in fondo al report")
         )
-        print_lay.addWidget(self.hk_chk_maintenance)
+        card_print.body_layout.addWidget(self.hk_chk_maintenance)
 
-        dir_row = QHBoxLayout()
-        dir_lbl = QLabel(self.tr("Cartella esportazioni PDF/Excel:"))
+        print_grid = QGridLayout()
+        print_grid.setHorizontalSpacing(14)
+        print_grid.setVerticalSpacing(10)
+
+        dir_wrap = QWidget()
+        dir_wrap.setObjectName("settingsTransparentBox")
+        dir_row = QHBoxLayout(dir_wrap)
+        dir_row.setContentsMargins(0, 0, 0, 0)
+        dir_row.setSpacing(6)
         self.hk_export_dir_edit = QLineEdit()
         self.hk_export_dir_edit.setPlaceholderText(self.tr("Lascia vuoto per usare la cartella corrente"))
         btn_browse = QPushButton(self.tr("Sfoglia..."))
+        btn_browse.setObjectName("settingsGhostBtn")
+        btn_browse.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_browse.clicked.connect(self._browse_hk_export_dir)
-        dir_row.addWidget(dir_lbl)
         dir_row.addWidget(self.hk_export_dir_edit, 1)
         dir_row.addWidget(btn_browse)
-        print_lay.addLayout(dir_row)
 
-        channel_row = QHBoxLayout()
-        channel_lbl = QLabel(self.tr("Canale invio automatico predefinito:"))
-        self.hk_delivery_channel_combo = QComboBox()
+        self.hk_delivery_channel_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         self.hk_delivery_channel_combo.addItem(self.tr("Email"), "email")
         self.hk_delivery_channel_combo.addItem(self.tr("WhatsApp"), "whatsapp")
         self.hk_delivery_channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
-        channel_row.addWidget(channel_lbl)
-        channel_row.addWidget(self.hk_delivery_channel_combo)
-        channel_row.addStretch()
-        print_lay.addLayout(channel_row)
 
-        layout.addWidget(grp_print)
+        print_grid.addWidget(make_field_block(self.tr("Cartella Esportazioni PDF / Excel"), dir_wrap), 0, 0)
+        print_grid.addWidget(
+            make_field_block(self.tr("Canale Invio Automatico Predefinito"), self.hk_delivery_channel_combo),
+            0,
+            1,
+        )
+        print_grid.setColumnStretch(0, 2)
+        print_grid.setColumnStretch(1, 1)
+        card_print.body_layout.addLayout(print_grid)
+        layout.addWidget(card_print)
 
-        grp_mail = QGroupBox(self.tr("Invio Email Reparto Piani / Governante"))
-        form = QFormLayout(grp_mail)
-        form.setSpacing(8)
+        # Card 2: Email Reparto Piani
+        card_mail = SettingsSectionCard(
+            self.tr("Invio Email Reparto Piani / Governante"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Destinatari e modello del riepilogo email inviato al reparto Housekeeping."),
+        )
+        mail_grid = QGridLayout()
+        mail_grid.setHorizontalSpacing(14)
+        mail_grid.setVerticalSpacing(10)
 
         self.hk_email_recipients_edit = QLineEdit()
         self.hk_email_recipients_edit.setPlaceholderText("governante@hotel.it, piani@hotel.it")
-        form.addRow(self.tr("Destinatari predefiniti:"), self.hk_email_recipients_edit)
-
         self.hk_email_subject_edit = QLineEdit()
-        form.addRow(self.tr("Oggetto email:"), self.hk_email_subject_edit)
-
         self.hk_email_body_edit = QTextEdit()
         self.hk_email_body_edit.setAcceptRichText(False)
-        self.hk_email_body_edit.setMinimumHeight(130)
-        form.addRow(self.tr("Modello testo email:"), self.hk_email_body_edit)
+        self.hk_email_body_edit.setMinimumHeight(120)
 
-        placeholders_lbl = QLabel(
-            self.tr(
-                "Segnaposto supportati: {hotel_name}, {date}, {partenze_count}, "
-                "{arrivi_count}, {partenza_arrivo_count}, {fermate_count}, {total_rooms}"
+        mail_grid.addWidget(make_field_block(self.tr("Destinatari Predefiniti"), self.hk_email_recipients_edit), 0, 0)
+        mail_grid.addWidget(make_field_block(self.tr("Oggetto Email"), self.hk_email_subject_edit), 0, 1)
+        mail_grid.setColumnStretch(0, 1)
+        mail_grid.setColumnStretch(1, 1)
+        card_mail.body_layout.addLayout(mail_grid)
+        card_mail.body_layout.addWidget(
+            make_field_block(
+                self.tr("Modello Testo Email"),
+                self.hk_email_body_edit,
+                hint=self.tr(
+                    "Segnaposto supportati: {hotel_name}, {date}, {partenze_count}, "
+                    "{arrivi_count}, {partenza_arrivo_count}, {fermate_count}, {total_rooms}."
+                ),
             )
         )
-        placeholders_lbl.setWordWrap(True)
-        placeholders_lbl.setStyleSheet("color: #64748b; font-size: 11px;")
-        form.addRow("", placeholders_lbl)
+        layout.addWidget(card_mail)
 
-        layout.addWidget(grp_mail)
-
-        grp_wa = QGroupBox(self.tr("Invio WhatsApp PDF (Win32 + whatsapp://)"))
-        wa_form = QFormLayout(grp_wa)
-        wa_form.setSpacing(8)
-
+        # Card 3: WhatsApp PDF
+        card_wa = SettingsSectionCard(
+            self.tr("Invio WhatsApp PDF (Desktop Bridge)"),
+            accent_color="#0F766E",
+        )
         self.hk_whatsapp_recipient_edit = QLineEdit()
         self.hk_whatsapp_recipient_edit.setPlaceholderText("+39 333 1234567")
-        wa_form.addRow(self.tr("Numero WhatsApp Governante:"), self.hk_whatsapp_recipient_edit)
-
         self.hk_whatsapp_body_edit = QTextEdit()
         self.hk_whatsapp_body_edit.setAcceptRichText(False)
-        self.hk_whatsapp_body_edit.setMaximumHeight(85)
-        wa_form.addRow(self.tr("Messaggio accompagnamento PDF:"), self.hk_whatsapp_body_edit)
+        self.hk_whatsapp_body_edit.setMaximumHeight(90)
 
-        layout.addWidget(grp_wa)
+        card_wa.body_layout.addWidget(
+            make_field_block(self.tr("Numero WhatsApp Governante"), self.hk_whatsapp_recipient_edit)
+        )
+        card_wa.body_layout.addWidget(
+            make_field_block(self.tr("Messaggio Accompagnamento PDF"), self.hk_whatsapp_body_edit)
+        )
+        layout.addWidget(card_wa)
 
-        info_lbl = QLabel(
-            self.tr(
-                "Nota TeamSystem PMS: gli arrivi non ancora fissati su scheda prenotazione vengono risolti "
-                "automaticamente con lo stesso algoritmo RoomTetris del Planning (stati: Partenza, Arrivo, Partenza/Arrivo, Fermata)."
+        layout.addWidget(
+            SettingsInfoBanner(
+                self.tr(
+                    "<b>Nota TeamSystem PMS:</b> gli arrivi non ancora fissati su scheda prenotazione vengono risolti "
+                    "automaticamente con lo stesso algoritmo RoomTetris del Planning (stati: Partenza, Arrivo, Partenza/Arrivo, Fermata)."
+                ),
+                tone="info",
             )
         )
-        info_lbl.setWordWrap(True)
-        info_lbl.setStyleSheet("color: #475569; font-size: 11px;")
-        layout.addWidget(info_lbl)
+        layout.addStretch(1)
 
-        btn_row = QHBoxLayout()
-        from core.ui_ports import apply_button_style
-
-        btn_save = QPushButton(self.tr("💾 Salva Impostazioni Situazione Governante"))
-        apply_button_style(btn_save, "#0f766e", padding_v=7, padding_h=14, radius=4)
-        btn_save.clicked.connect(lambda: self.save_housekeeping_settings(silent=False))
-        btn_row.addWidget(btn_save)
-        btn_row.addStretch()
-        layout.addLayout(btn_row)
-        layout.addStretch()
-
-        return widget
+        install_settings_wheel_guard(page)
+        return page
 
     def _browse_hk_export_dir(self) -> None:
         """Esegue l'operazione di browse Situazione Governante esportazione directory (`_browse_hk_export_dir`) di `SettingsHousekeepingMixin`.

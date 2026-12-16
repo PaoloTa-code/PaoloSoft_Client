@@ -2,24 +2,26 @@
 from __future__ import annotations
 from core.exceptions import CrudValidationError
 
+from typing import Any
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
-    QVBoxLayout,
-    QWidget,
+    QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QLineEdit,
     QMessageBox,
-    QTabWidget,
-    QDialogButtonBox,
-    QTextEdit,
-    QComboBox,
-    QCheckBox,
     QSpinBox,
-    QDoubleSpinBox,
-    QGroupBox,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
 from api_sdk.remote_catalogs import (
+    CatalogHttpCache,
     extract_item_translations,
     is_supported_language_model,
     is_translatable_item,
@@ -27,6 +29,13 @@ from api_sdk.remote_catalogs import (
 )
 from .common import _get_supported_languages
 from .registry import SettingsPageRegistry
+from .theme import (
+    SettingsSectionCard,
+    build_dialog_header,
+    build_settings_dialog_stylesheet,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+)
 
 
 class CrudDialog(QDialog):
@@ -100,12 +109,25 @@ class CrudDialog(QDialog):
         self.columns = columns
         self.item = item
         self._crud_hook = SettingsPageRegistry.get_crud_hook(model_class)
-        self.setWindowTitle(f"{'Modifica / Edit' if item else 'Aggiungi / Add'} {model_class.__name__}")
-        self.setMinimumWidth(620)
+        action_lbl = self.tr("Modifica") if item else self.tr("Nuovo elemento")
+        self.setWindowTitle(f"{action_lbl} — {model_class.__name__}")
+        self.setMinimumWidth(660)
+        self.setStyleSheet(build_settings_dialog_stylesheet())
 
-        self.layout = QVBoxLayout()
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(
+            build_dialog_header(
+                f"{action_lbl}: {model_class.__name__}",
+                self.tr("Configura parametri operativi e testi localizzati nelle lingue supportate."),
+            )
+        )
+
+        body_host = QWidget()
+        self.layout = QVBoxLayout(body_host)
         self.layout.setSpacing(12)
-        self.layout.setContentsMargins(16, 16, 16, 16)
+        self.layout.setContentsMargins(16, 14, 16, 16)
         self.inputs: dict[str, QWidget] = {}
         self.translation_inputs: dict[tuple[str, str], QWidget] = {}
         self._pos_extra_fields: dict[str, Any] = {
@@ -261,21 +283,23 @@ class CrudDialog(QDialog):
             elif "logic" in col or "type" in col:
                 inp = QComboBox()
                 if "logic" in col:
-                    inp.addItems(
-                        [
-                            "PER_DAY",
-                            "PER_NIGHT",
-                            "PER_STAY",
-                            "PER_PERSON",
-                            "PER_PERSON_PER_NIGHT",
-                            "PER_PERSON_PER_DAY",
-                            "PER_UNIT",
-                        ]
-                    )
+                    for code_l, label_l in (
+                        ("PER_DAY", "Per Giorno"),
+                        ("PER_NIGHT", "Per Notte"),
+                        ("PER_STAY", "Per Soggiorno (una tantum)"),
+                        ("PER_PERSON", "A Persona"),
+                        ("PER_PERSON_PER_NIGHT", "A Persona / Notte"),
+                        ("PER_PERSON_PER_DAY", "A Persona / Giorno"),
+                        ("PER_UNIT", "Per Unità"),
+                    ):
+                        inp.addItem(label_l, code_l)
                 if item:
                     val = getattr(item, col, None)
                     if val is not None:
-                        idx = inp.findText(val.name if hasattr(val, "name") else str(val))
+                        val_key = val.name if hasattr(val, "name") else str(val)
+                        idx = inp.findData(val_key)
+                        if idx < 0:
+                            idx = inp.findText(val_key)
                         if idx >= 0:
                             inp.setCurrentIndex(idx)
             elif "order" in col or "occupancy" in col:
@@ -344,29 +368,33 @@ class CrudDialog(QDialog):
             return inp
 
         if common_cols:
-            self.common_group = QGroupBox(self.tr("Parametri & Opzioni Operative"))
-            self.common_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-            common_form = QFormLayout(self.common_group)
+            self.common_group = SettingsSectionCard(
+                self.tr("Parametri e Opzioni Operative"),
+                accent_color="#0F766E",
+            )
+            common_form = QFormLayout()
             common_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
             common_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             common_form.setHorizontalSpacing(16)
             common_form.setVerticalSpacing(8)
             for col in common_cols:
                 inp = create_common_input(col)
+                if isinstance(inp, QComboBox):
+                    configure_responsive_combo(inp, min_chars=12)
                 self.inputs[col] = inp
                 row_label = self.LABEL_OVERRIDES.get(col, col.replace("_", " ").title() + ":")
                 if self._crud_hook and col in self._crud_hook.label_overrides:
                     override_key = self._crud_hook.label_overrides[col]
                     row_label = self.LABEL_OVERRIDES.get(override_key, row_label)
                 common_form.addRow(row_label, inp)
+            self.common_group.body_layout.addLayout(common_form)
             self.layout.addWidget(self.common_group)
 
         if translatable_cols:
-            self.trans_group = QGroupBox(self.tr("Testi & Traduzioni (Localizzazione)"))
-            self.trans_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-            trans_layout = QVBoxLayout(self.trans_group)
-            trans_layout.setContentsMargins(10, 12, 10, 10)
-
+            self.trans_group = SettingsSectionCard(
+                self.tr("Testi e Traduzioni (Localizzazione)"),
+                accent_color="#0284C7",
+            )
             self.lang_tabs = QTabWidget()
             for lang_code, lang_name in _get_supported_languages():
                 lang_widget = QWidget()
@@ -389,17 +417,26 @@ class CrudDialog(QDialog):
                     lang_form.addRow(row_label, inp)
                 lang_widget.setLayout(lang_form)
                 self.lang_tabs.addTab(lang_widget, f"{lang_name} ({lang_code})")
-            trans_layout.addWidget(self.lang_tabs)
+            self.trans_group.body_layout.addWidget(self.lang_tabs)
             self.layout.addWidget(self.trans_group)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok_btn:
+            ok_btn.setText(self.tr("Salva"))
+            ok_btn.setObjectName("settingsPrimaryBtn")
+        if cancel_btn:
+            cancel_btn.setText(self.tr("Annulla"))
+            cancel_btn.setObjectName("settingsGhostBtn")
         self.buttons.accepted.connect(self.validate_and_accept)
         self.buttons.rejected.connect(self.reject)
 
         self.layout.addWidget(self.buttons)
-        self.setLayout(self.layout)
+        root_layout.addWidget(body_host, 1)
+        install_settings_wheel_guard(self)
 
     def validate_and_accept(self):
         """Verifica e valida e accept (`validate_and_accept`) di `CrudDialog`.
@@ -499,7 +536,8 @@ class CrudDialog(QDialog):
             elif isinstance(inp, QComboBox):
                 enum_cls = self._crud_hook.enum_fields.get(col) if self._crud_hook else None
                 if enum_cls is not None:
-                    data[col] = enum_cls[inp.currentText()]
+                    raw_enum_key = str(inp.currentData() or inp.currentText())
+                    data[col] = enum_cls[raw_enum_key]
                 elif col == "pms_room_code":
                     cur_txt = (inp.currentText() or "").strip()
                     idx_match = inp.findText(cur_txt)

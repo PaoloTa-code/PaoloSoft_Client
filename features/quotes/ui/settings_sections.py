@@ -53,25 +53,24 @@ def register_quote_settings_tabs(
         (
             "rooms",
             "rooms_tab",
-            tr("Room Types"),
+            tr("Tipologie Camera"),
             RoomType,
             dict(
-                headers=["Order", "Name (IT)", "Name (EN)", "Tipologia PMS"],
-                columns=["sort_order", "name:IT", "name:EN", "pms_room_code"],
-                editable_columns=["sort_order", "pms_room_code", "name", "description"],
+                headers=["Nome (IT)", "Nome (EN)", "Tipologia PMS"],
+                columns=["name:IT", "name:EN", "pms_room_code"],
+                editable_columns=["pms_room_code", "name", "description"],
                 order_by_col="sort_order",
             ),
         ),
         (
             "meeting_rooms",
             "meeting_rooms_tab",
-            tr("Meeting Rooms"),
+            tr("Sale Meeting"),
             MeetingRoom,
             dict(
-                headers=["Order", "Name (IT)", "Name (EN)", "Max Pax", "Net Rate (€)"],
-                columns=["sort_order", "name:IT", "name:EN", "max_occupancy", "default_net_rate"],
+                headers=["Nome (IT)", "Nome (EN)", "Capienza Max", "Tariffa Netta (€)"],
+                columns=["name:IT", "name:EN", "max_occupancy", "default_net_rate"],
                 editable_columns=[
-                    "sort_order",
                     "name",
                     "description",
                     "max_occupancy",
@@ -84,10 +83,10 @@ def register_quote_settings_tabs(
         (
             "board_bases",
             "board_bases_tab",
-            tr("Board Basis"),
+            tr("Trattamenti"),
             BoardBasis,
             dict(
-                headers=["Name (IT)", "Name (EN)"],
+                headers=["Nome (IT)", "Nome (EN)"],
                 columns=["name:IT", "name:EN"],
                 editable_columns=["name", "description"],
                 is_default_setter="default_board_basis_id",
@@ -96,10 +95,10 @@ def register_quote_settings_tabs(
         (
             "rate_plans",
             "rate_plans_tab",
-            tr("Rate Plans"),
+            tr("Piani Tariffari"),
             RatePlan,
             dict(
-                headers=["Name (IT)", "Name (EN)"],
+                headers=["Nome (IT)", "Nome (EN)"],
                 columns=["name:IT", "name:EN"],
                 editable_columns=["name", "conditions_text"],
                 is_default_setter="default_rate_plan_id",
@@ -109,10 +108,10 @@ def register_quote_settings_tabs(
         (
             "supplements",
             "supplements_tab",
-            tr("Supplements"),
+            tr("Supplementi"),
             Supplement,
             dict(
-                headers=["Name (IT)", "Name (EN)", "Price (€)", "Logic", "PMS"],
+                headers=["Nome (IT)", "Nome (EN)", "Prezzo (€)", "Logica", "PMS"],
                 columns=["name:IT", "name:EN", "default_price", "pricing_logic", "send_to_pms"],
                 editable_columns=[
                     "name",
@@ -129,10 +128,10 @@ def register_quote_settings_tabs(
         (
             "payments",
             "payments_tab",
-            tr("Payment Methods"),
+            tr("Metodi di Pagamento"),
             PaymentMethod,
             dict(
-                headers=["Name (IT)", "Name (EN)"],
+                headers=["Nome (IT)", "Nome (EN)"],
                 columns=["name:IT", "name:EN"],
                 editable_columns=["name", "instructions_text", "confirmation_text"],
                 is_default_setter="default_payment_method_id",
@@ -142,21 +141,19 @@ def register_quote_settings_tabs(
         (
             "sections",
             "sections_tab",
-            tr("Template Sections"),
+            tr("Sezioni Documento"),
             TemplateSection,
             dict(
                 headers=[
-                    "Order",
-                    "Section Name",
-                    "Title (IT)",
-                    "Title (EN)",
-                    "Default (Quote)",
-                    "Default (Group Quote)",
-                    "Default (Confirm)",
-                    "Default (Group Confirm)",
+                    "Nome Sezione",
+                    "Titolo (IT)",
+                    "Titolo (EN)",
+                    "Prev.",
+                    "Prev. Gruppi",
+                    "Conf.",
+                    "Conf. Gruppi",
                 ],
                 columns=[
-                    "sort_order",
                     "internal_name",
                     "title:IT",
                     "title:EN",
@@ -166,7 +163,6 @@ def register_quote_settings_tabs(
                     "is_default_group_confirmation",
                 ],
                 editable_columns=[
-                    "sort_order",
                     "internal_name",
                     "title",
                     "content_text",
@@ -181,10 +177,10 @@ def register_quote_settings_tabs(
         (
             "endings",
             "endings_tab",
-            tr("Document Endings"),
+            tr("Testi di Chiusura"),
             DocumentEnding,
             dict(
-                headers=["Name (IT)", "Name (EN)", "Type (Q/C)"],
+                headers=["Nome (IT)", "Nome (EN)", "Tipo"],
                 columns=["name:IT", "name:EN", "document_type"],
                 editable_columns=["document_type", "name", "text"],
                 is_default_setter="document_endings",
@@ -194,10 +190,10 @@ def register_quote_settings_tabs(
         (
             "statuses",
             "statuses_tab",
-            tr("Document Statuses"),
+            tr("Stati Documento"),
             DocStatus,
             dict(
-                headers=["Name (IT)", "Name (EN)", "Default (Quote)", "Default (Confirm)"],
+                headers=["Nome (IT)", "Nome (EN)", "Default Prev.", "Default Conf."],
                 columns=["name:IT", "name:EN", "is_default_quote", "is_default_confirmation"],
                 editable_columns=["name", "is_default_quote", "is_default_confirmation"],
             ),
@@ -205,12 +201,12 @@ def register_quote_settings_tabs(
         (
             "languages",
             "languages_tab",
-            tr("Languages"),
+            tr("Lingue Supportate"),
             SupportedLanguage,
             dict(
-                headers=["Order", "Code", "Language Name", "Default"],
-                columns=["sort_order", "code", "name", "is_default"],
-                editable_columns=["sort_order", "code", "name", "is_default"],
+                headers=["Codice", "Lingua", "Predefinita"],
+                columns=["code", "name", "is_default"],
+                editable_columns=["code", "name", "is_default"],
                 order_by_col="sort_order",
             ),
         ),

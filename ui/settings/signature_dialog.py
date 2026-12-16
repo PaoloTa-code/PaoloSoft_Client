@@ -18,9 +18,17 @@ from PyQt6.QtWidgets import (
     QTextEdit,
     QWidget,
 )
+from core.paths import resource_path
 from microservices.clients.email_client import EmailServiceClient
 from services.email import generate_signature_html
 from ui.web_view_utils import create_sandboxed_html_view
+from .theme import (
+    SettingsSectionCard,
+    build_dialog_header,
+    build_settings_dialog_stylesheet,
+    install_settings_wheel_guard,
+    tinted_svg_icon,
+)
 
 
 class EmailSignatureDialog(QDialog):
@@ -52,12 +60,31 @@ class EmailSignatureDialog(QDialog):
         self.signature_id = signature_id
         title = self.tr("Modifica Firma Operatore") if signature_id else self.tr("Nuova Firma Operatore")
         self.setWindowTitle(title)
-        self.resize(780, 700)
+        self.resize(820, 720)
+        self.setStyleSheet(build_settings_dialog_stylesheet())
 
-        main_layout = QVBoxLayout(self)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(
+            build_dialog_header(
+                title,
+                self.tr("Personalizza nome operatore, reparto e codice HTML della firma con anteprima istantanea."),
+            )
+        )
+
+        body_host = QWidget()
+        main_layout = QVBoxLayout(body_host)
+        main_layout.setContentsMargins(16, 14, 16, 16)
         main_layout.setSpacing(12)
 
+        info_card = SettingsSectionCard(
+            self.tr("Identità Operatore"),
+            accent_color="#0284C7",
+        )
         form_layout = QFormLayout()
+        form_layout.setHorizontalSpacing(14)
+        form_layout.setVerticalSpacing(8)
         self.operator_name_input = QLineEdit()
         self.operator_name_input.setPlaceholderText("Es. Mario Rossi")
         self.department_input = QLineEdit()
@@ -66,59 +93,55 @@ class EmailSignatureDialog(QDialog):
         self.sort_order_spin.setRange(0, 999)
         self.is_default_cb = QCheckBox(self.tr("Imposta come firma predefinita per l'invio email"))
 
-        form_layout.addRow(self.tr("Nome Operatore:"), self.operator_name_input)
+        form_layout.addRow(self.tr("Nome Operatore *:"), self.operator_name_input)
         form_layout.addRow(self.tr("Reparto / Ruolo:"), self.department_input)
         form_layout.addRow(self.tr("Ordine Elenco:"), self.sort_order_spin)
         form_layout.addRow("", self.is_default_cb)
+        info_card.body_layout.addLayout(form_layout)
+        main_layout.addWidget(info_card)
 
-        main_layout.addLayout(form_layout)
-
-        # Template reset helper button
-        reset_bar = QHBoxLayout()
-        from ui.button_styles import apply_button_style
-
-        self.reset_template_btn = QPushButton(self.tr("🔄 Genera / Reimposta HTML con Modello Standard Resort"))
-        apply_button_style(
-            self.reset_template_btn,
-            "#ffffff",
-            fg="#1e293b",
-            border="#cbd5e1",
-            padding_v=6,
-            padding_h=12,
-            radius=4,
-            font_weight="normal",
-            font_size=11,
-        )
+        self.reset_template_btn = QPushButton(self.tr("Genera / Reimposta Modello Resort"))
+        self.reset_template_btn.setObjectName("settingsSecondaryBtn")
+        self.reset_template_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
         self.reset_template_btn.clicked.connect(self._reset_to_standard_template)
-        reset_bar.addWidget(self.reset_template_btn)
-        reset_bar.addStretch()
-        main_layout.addLayout(reset_bar)
 
-        # Tabs for preview / edit
+        preview_card = SettingsSectionCard(
+            self.tr("Anteprima e Codice HTML"),
+            accent_color="#0F766E",
+            header_actions=[self.reset_template_btn],
+        )
         self.content_tabs = QTabWidget()
 
-        # Visual preview
         self.web_view = self._create_web_view()
         self.content_tabs.addTab(self.web_view, self.tr("Anteprima Grafica"))
 
-        # Source editor
         self.source_edit = QPlainTextEdit()
         self.source_edit.setStyleSheet(
-            "font-family: Consolas, 'Courier New', monospace; font-size: 11px;"
+            "font-family: Consolas, 'Courier New', monospace; font-size: 11.5px;"
         )
         self.content_tabs.addTab(self.source_edit, self.tr("Sorgente HTML"))
 
         self.content_tabs.currentChanged.connect(self._on_tab_changed)
-        main_layout.addWidget(self.content_tabs)
+        preview_card.body_layout.addWidget(self.content_tabs)
+        main_layout.addWidget(preview_card, 1)
 
-        # Dialog Buttons
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if ok_btn:
+            ok_btn.setText(self.tr("Salva Firma"))
+            ok_btn.setObjectName("settingsPrimaryBtn")
+        if cancel_btn:
+            cancel_btn.setText(self.tr("Annulla"))
+            cancel_btn.setObjectName("settingsGhostBtn")
         buttons.accepted.connect(self.save_and_accept)
         buttons.rejected.connect(self.reject)
         main_layout.addWidget(buttons)
 
+        root_layout.addWidget(body_host, 1)
+        install_settings_wheel_guard(self)
         self._load_data()
 
     def _create_web_view(self) -> QWidget:

@@ -3,19 +3,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
     QFrame,
-    QGroupBox,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QStackedWidget,
     QTableWidget,
@@ -24,138 +24,148 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.paths import resource_path
+from .theme import (
+    SETTINGS_SECTION_META,
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
+
 
 def build_scheduler_widget_ui(
     owner: Any,
     weekday_choices: tuple[tuple[str, str], ...],
 ) -> None:
-    """Costruisce e restituisce scheduler widget grafico interfaccia utente (UI) (`build_scheduler_widget_ui`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce l'interfaccia grafica della pagina Scheduler con barra superiore fissa e card elevate (`build_scheduler_widget_ui`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        weekday_choices (tuple[tuple[str, str], ...]): Parametro relativo a giorno della settimana choices (`weekday_choices`).
+        owner (Any): Oggetto proprietario `SchedulerSettingsWidget`.
+        weekday_choices (tuple[tuple[str, str], ...]): Scelte dei giorni della settimana `(eng, it)`.
     """
     outer = QVBoxLayout(owner)
     outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
 
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-    container = QWidget()
-    layout = QVBoxLayout(container)
-    layout.setContentsMargins(16, 16, 16, 16)
-    layout.setSpacing(12)
+    meta = SETTINGS_SECTION_META.get("scheduler")
 
-    _build_header_and_banner(owner, layout)
+    owner.refresh_btn = QPushButton(owner.tr("Aggiorna Stato"))
+    owner.refresh_btn.setObjectName("settingsGhostBtn")
+    owner.refresh_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 14))
+    owner.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    owner.refresh_btn.clicked.connect(owner.load_data)
+
+    owner.server_scheduler_toggle_btn = QPushButton(owner.tr("▶ Attiva Scheduler Server"))
+    owner.server_scheduler_toggle_btn.setObjectName("settingsPrimaryBtn")
+    owner.server_scheduler_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    owner.server_scheduler_toggle_btn.clicked.connect(owner._on_toggle_server_scheduler)
+    owner.server_scheduler_toggle_btn.setVisible(False)
+
+    owner.export_all_btn = QPushButton(owner.tr("Esporta XML..."))
+    owner.export_all_btn.setObjectName("settingsGhostBtn")
+    owner.export_all_btn.clicked.connect(owner._on_export_all_xml)
+
+    owner.register_all_btn = QPushButton(owner.tr("Registra Tutti"))
+    owner.register_all_btn.setObjectName("settingsBlueBtn")
+    owner.register_all_btn.clicked.connect(owner._on_register_all)
+
+    page, layout, title_lbl = build_settings_page_shell(
+        owner.tr("Pianificazione Automatica (Scheduler Server)"),
+        meta.subtitle if meta else owner.tr("Configura operazioni automatiche, canali, destinatari e storico invii."),
+        accent_color=meta.accent_color if meta else "#D97706",
+        actions=[
+            owner.refresh_btn,
+            owner.server_scheduler_toggle_btn,
+            owner.export_all_btn,
+            owner.register_all_btn,
+        ],
+        scrollable=True,
+    )
+    owner.title_lbl = title_lbl
+
+    _build_status_banner(owner, layout)
     _build_tasks_table(owner, layout)
     _build_task_editor_group(owner, layout, weekday_choices)
     _build_system_defaults_group(owner, layout)
     _build_dispatches_group(owner, layout)
 
     layout.addStretch(1)
-    scroll.setWidget(container)
-    outer.addWidget(scroll)
+    outer.addWidget(page)
+    install_settings_wheel_guard(page)
 
 
-def _build_header_and_banner(owner: Any, layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce intestazione e banner (`_build_header_and_banner`) (del pannello Impostazioni dell'interfaccia PyQt6).
+def _build_status_banner(owner: Any, layout: QVBoxLayout) -> None:
+    """Costruisce la barra di stato live per Scheduler Server, Desktop WhatsApp e coda Outbox (`_build_status_banner`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        layout (QVBoxLayout): Layout principale del corpo pagina.
     """
-    hdr_row = QHBoxLayout()
-    owner.title_lbl = QLabel(owner.tr("Pianificazione Automatica (Windows Task Scheduler)"))
-    owner.title_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
-    hdr_row.addWidget(owner.title_lbl, 1)
-
-    owner.refresh_btn = QPushButton(owner.tr("🔄 Aggiorna Stato Windows"))
-    owner.refresh_btn.clicked.connect(owner.load_data)
-    hdr_row.addWidget(owner.refresh_btn)
-
-    from ui.button_styles import apply_button_style
-
-    owner.server_scheduler_toggle_btn = QPushButton(owner.tr("▶ Attiva Scheduler Server"))
-    apply_button_style(owner.server_scheduler_toggle_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
-    owner.server_scheduler_toggle_btn.clicked.connect(owner._on_toggle_server_scheduler)
-    owner.server_scheduler_toggle_btn.setVisible(False)
-    hdr_row.addWidget(owner.server_scheduler_toggle_btn)
-
-    owner.export_all_btn = QPushButton(owner.tr("📦 Esporta Tutti XML..."))
-    owner.export_all_btn.clicked.connect(owner._on_export_all_xml)
-    hdr_row.addWidget(owner.export_all_btn)
-
-    owner.register_all_btn = QPushButton(owner.tr("⚡ Registra Tutti su Windows"))
-    apply_button_style(owner.register_all_btn, "#0284c7", padding_v=6, padding_h=12, radius=4)
-    owner.register_all_btn.clicked.connect(owner._on_register_all)
-    hdr_row.addWidget(owner.register_all_btn)
-    layout.addLayout(hdr_row)
-
-    info_lbl = QLabel(
-        owner.tr(
-            "Configura qui le operazioni automatiche (es. Report Colazioni ogni giorno alle 05:00 e "
-            "Controllo Scadenza Opzioni PMS ogni 10 minuti). Puoi scegliere canale (Email, WhatsApp o entrambi), "
-            "impostare destinatari dedicati al singolo task e attivare l'invio solo in caso di modifiche."
-        )
-    )
-    info_lbl.setWordWrap(True)
-    info_lbl.setStyleSheet("color: #475569; font-size: 11px;")
-    layout.addWidget(info_lbl)
-
     owner.automation_banner = QFrame()
-    owner.automation_banner.setStyleSheet(
-        "QFrame { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; }"
-    )
+    owner.automation_banner.setObjectName("settingsCard")
     banner_lay = QHBoxLayout(owner.automation_banner)
-    banner_lay.setContentsMargins(8, 4, 8, 4)
-    banner_lay.setSpacing(12)
+    banner_lay.setContentsMargins(14, 10, 14, 10)
+    banner_lay.setSpacing(14)
 
     owner.scheduler_engine_status_lbl = QLabel(owner.tr("Scheduler Server: verifica..."))
-    owner.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #334155;")
+    owner.scheduler_engine_status_lbl.setStyleSheet("border: none; font-weight: 700; color: #334155; font-size: 12px;")
     owner.scheduler_engine_status_lbl.setVisible(False)
     banner_lay.addWidget(owner.scheduler_engine_status_lbl)
 
     owner.desktop_status_lbl = QLabel(owner.tr("Desktop WhatsApp: verifica..."))
-    owner.desktop_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #334155;")
+    owner.desktop_status_lbl.setStyleSheet("border: none; font-weight: 700; color: #334155; font-size: 12px;")
     banner_lay.addWidget(owner.desktop_status_lbl)
 
     owner.outbox_status_lbl = QLabel(owner.tr("Coda WhatsApp (Outbox): 0 in attesa"))
-    owner.outbox_status_lbl.setStyleSheet("border: none; font-weight: bold; color: #334155;")
+    owner.outbox_status_lbl.setStyleSheet("border: none; font-weight: 700; color: #334155; font-size: 12px;")
     banner_lay.addWidget(owner.outbox_status_lbl, 1)
 
-    owner.retry_outbox_btn = QPushButton(owner.tr("🔄 Riprova Coda WhatsApp Ora"))
+    owner.retry_outbox_btn = QPushButton(owner.tr("Riprova Coda"))
+    owner.retry_outbox_btn.setObjectName("settingsGhostBtn")
+    owner.retry_outbox_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 13))
+    owner.retry_outbox_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.retry_outbox_btn.clicked.connect(owner._on_retry_outbox_now)
     banner_lay.addWidget(owner.retry_outbox_btn)
 
-    owner.diagnostics_btn = QPushButton(owner.tr("🩺 Diagnostica Automazione"))
+    owner.diagnostics_btn = QPushButton(owner.tr("Diagnostica"))
+    owner.diagnostics_btn.setObjectName("settingsSecondaryBtn")
+    owner.diagnostics_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.diagnostics_btn.clicked.connect(owner._on_run_diagnostics)
     banner_lay.addWidget(owner.diagnostics_btn)
     layout.addWidget(owner.automation_banner)
 
 
 def _build_tasks_table(owner: Any, layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce task schedulati tabella (`_build_tasks_table`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la card tabellare delle operazioni pianificate (`_build_tasks_table`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        layout (QVBoxLayout): Layout principale del corpo pagina.
     """
-    owner.tasks_table = QTableWidget(0, 6)
-    owner.tasks_table.setHorizontalHeaderLabels(
-        [
-            owner.tr("Operazione"),
-            owner.tr("Pianificazione"),
-            owner.tr("Canale / Destinatari"),
-            owner.tr("Stato Windows"),
-            owner.tr("Prossima Esecuzione"),
-            owner.tr("Ultimo Risultato"),
-        ]
+    tasks_card = SettingsSectionCard(
+        owner.tr("Operazioni Pianificate"),
+        accent_color="#D97706",
+        subtitle=owner.tr("Seleziona una riga per modificare frequenza, opzioni specifiche, canale e destinatari."),
     )
+    owner.tasks_table = QTableWidget(0, 6)
+    owner.tasks_table.setHorizontalHeaderLabels([
+        owner.tr("Operazione"),
+        owner.tr("Pianificazione"),
+        owner.tr("Canale / Destinatari"),
+        owner.tr("Stato Scheduler"),
+        owner.tr("Prossima Esecuzione"),
+        owner.tr("Ultimo Risultato"),
+    ])
+    owner.tasks_table.setAlternatingRowColors(True)
     owner.tasks_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     owner.tasks_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     owner.tasks_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     owner.tasks_table.verticalHeader().setVisible(False)
-    owner.tasks_table.setMinimumHeight(185)
+    owner.tasks_table.verticalHeader().setDefaultSectionSize(34)
+    owner.tasks_table.setMinimumHeight(200)
     header = owner.tasks_table.horizontalHeader()
     header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
     header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -165,7 +175,8 @@ def _build_tasks_table(owner: Any, layout: QVBoxLayout) -> None:
     header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     owner.tasks_table.itemSelectionChanged.connect(owner._on_table_selection_changed)
-    layout.addWidget(owner.tasks_table)
+    tasks_card.body_layout.addWidget(owner.tasks_table)
+    layout.addWidget(tasks_card)
 
 
 def _build_task_editor_group(
@@ -173,21 +184,22 @@ def _build_task_editor_group(
     layout: QVBoxLayout,
     weekday_choices: tuple[tuple[str, str], ...],
 ) -> None:
-    """Costruisce e restituisce task asincrono / schedulato editor gruppo (`_build_task_editor_group`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la card di configurazione del task attualmente selezionato (`_build_task_editor_group`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
-        weekday_choices (tuple[tuple[str, str], ...]): Parametro relativo a giorno della settimana choices (`weekday_choices`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        layout (QVBoxLayout): Layout principale del corpo pagina.
+        weekday_choices (tuple[tuple[str, str], ...]): Giorni della settimana localizzati.
     """
-    owner.editor_group = QGroupBox(owner.tr("Configurazione Task Selezionato"))
-    owner.editor_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-    ed_layout = QVBoxLayout(owner.editor_group)
-    ed_layout.setSpacing(10)
+    owner.editor_group = SettingsSectionCard(
+        owner.tr("Configurazione Task Selezionato"),
+        accent_color="#0284C7",
+    )
+    ed_layout = owner.editor_group.body_layout
 
     owner.task_desc_lbl = QLabel("")
     owner.task_desc_lbl.setWordWrap(True)
-    owner.task_desc_lbl.setStyleSheet("font-weight: normal; color: #334155;")
+    owner.task_desc_lbl.setStyleSheet("font-weight: normal; color: #334155; font-size: 12px;")
     ed_layout.addWidget(owner.task_desc_lbl)
 
     _build_schedule_form(owner, ed_layout, weekday_choices)
@@ -203,12 +215,12 @@ def _build_schedule_form(
     ed_layout: QVBoxLayout,
     weekday_choices: tuple[tuple[str, str], ...],
 ) -> None:
-    """Costruisce e restituisce pianificazione modulo UI (`_build_schedule_form`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce i controlli di frequenza e abilitazione del task selezionato (`_build_schedule_form`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        ed_layout (QVBoxLayout): Parametro relativo a ed allestimento / layout (`ed_layout`).
-        weekday_choices (tuple[tuple[str, str], ...]): Parametro relativo a giorno della settimana choices (`weekday_choices`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        ed_layout (QVBoxLayout): Layout corpo della card editor.
+        weekday_choices (tuple[tuple[str, str], ...]): Giorni della settimana localizzati.
     """
     form = QFormLayout()
     form.setHorizontalSpacing(14)
@@ -216,19 +228,20 @@ def _build_schedule_form(
 
     owner.task_name_lbl = QLineEdit()
     owner.task_name_lbl.setReadOnly(True)
-    owner.task_name_lbl.setStyleSheet("background-color: #f8fafc; color: #475569;")
-    form.addRow(owner.tr("Nome Task Windows:"), owner.task_name_lbl)
+    owner.task_name_lbl.setStyleSheet("background-color: #F8FAFC; color: #475569;")
+    form.addRow(owner.tr("Identificativo Task:"), owner.task_name_lbl)
 
     trig_row = QHBoxLayout()
-    owner.trigger_kind_combo = QComboBox()
+    trig_row.setSpacing(8)
+    owner.trigger_kind_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.trigger_kind_combo.addItem(owner.tr("Ogni giorno (orario fisso)"), "daily")
     owner.trigger_kind_combo.addItem(owner.tr("Ripetizione ogni N minuti"), "interval")
     owner.trigger_kind_combo.addItem(owner.tr("Settimanale (giorno e ora)"), "weekly")
     owner.trigger_kind_combo.addItem(owner.tr("Mensile (giorno del mese e ora)"), "monthly")
     owner.trigger_kind_combo.currentIndexChanged.connect(owner._on_trigger_kind_changed)
-    trig_row.addWidget(owner.trigger_kind_combo)
+    trig_row.addWidget(owner.trigger_kind_combo, 1)
 
-    owner.weekday_combo = QComboBox()
+    owner.weekday_combo = configure_responsive_combo(QComboBox(), min_chars=8)
     for eng_day, it_day in weekday_choices:
         owner.weekday_combo.addItem(it_day, eng_day)
     owner.weekday_combo.currentIndexChanged.connect(owner._update_cli_preview)
@@ -255,7 +268,8 @@ def _build_schedule_form(
     form.addRow(owner.tr("Frequenza:"), trig_row)
 
     flags_row = QHBoxLayout()
-    owner.enabled_chk = QCheckBox(owner.tr("Abilitato"))
+    flags_row.setSpacing(16)
+    owner.enabled_chk = QCheckBox(owner.tr("Task abilitato"))
     owner.enabled_chk.stateChanged.connect(owner._update_cli_preview)
     owner.s4u_chk = QCheckBox(owner.tr("Esegui anche senza utente connesso (S4U)"))
     owner.s4u_chk.stateChanged.connect(owner._on_delivery_controls_changed)
@@ -267,19 +281,20 @@ def _build_schedule_form(
 
 
 def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce job schedulato opzioni pila di widget (`_build_job_options_stack`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce lo stack di opzioni specifiche per ciascun tipo di job pianificato (`_build_job_options_stack`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        ed_layout (QVBoxLayout): Parametro relativo a ed allestimento / layout (`ed_layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        ed_layout (QVBoxLayout): Layout corpo della card editor.
     """
     owner.job_options_stack = QStackedWidget()
 
     # Page 0: breakfast.send_daily
     bf_daily_w = QWidget()
+    bf_daily_w.setObjectName("settingsTransparentBox")
     bf_daily_form = QFormLayout(bf_daily_w)
     bf_daily_form.setContentsMargins(0, 4, 0, 4)
-    owner.bf_for_day_combo = QComboBox()
+    owner.bf_for_day_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.bf_for_day_combo.addItem(owner.tr("Colazioni di OGGI (es. esecuzione alle 05:00)"), "today")
     owner.bf_for_day_combo.addItem(owner.tr("Colazioni di DOMANI (es. esecuzione serale)"), "tomorrow")
     owner.bf_for_day_combo.currentIndexChanged.connect(owner._update_cli_preview)
@@ -298,6 +313,7 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 1: options.check_expired
     opt_w = QWidget()
+    opt_w.setObjectName("settingsTransparentBox")
     opt_form = QFormLayout(opt_w)
     opt_form.setContentsMargins(0, 4, 0, 4)
     owner.opt_notify_chk = QCheckBox(
@@ -314,9 +330,10 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 2: housekeeping.send_daily
     hk_w = QWidget()
+    hk_w.setObjectName("settingsTransparentBox")
     hk_form = QFormLayout(hk_w)
     hk_form.setContentsMargins(0, 4, 0, 4)
-    owner.hk_for_day_combo = QComboBox()
+    owner.hk_for_day_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.hk_for_day_combo.addItem(owner.tr("Situazione di DOMANI (es. invio serale alle 18:30)"), "tomorrow")
     owner.hk_for_day_combo.addItem(owner.tr("Situazione di OGGI (es. invio mattutino)"), "today")
     owner.hk_for_day_combo.currentIndexChanged.connect(owner._update_cli_preview)
@@ -328,6 +345,7 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 3: breakfast.send_weekly
     bf_wk_w = QWidget()
+    bf_wk_w.setObjectName("settingsTransparentBox")
     bf_wk_layout = QVBoxLayout(bf_wk_w)
     bf_wk_layout.setContentsMargins(0, 4, 0, 4)
     bf_wk_info = QLabel(
@@ -336,12 +354,13 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
         )
     )
     bf_wk_info.setWordWrap(True)
-    bf_wk_info.setStyleSheet("font-weight: normal; color: #475569; font-size: 11px;")
+    bf_wk_info.setObjectName("settingsFieldHint")
     bf_wk_layout.addWidget(bf_wk_info)
     owner.job_options_stack.addWidget(bf_wk_w)
 
     # Page 4: db.backup
     db_w = QWidget()
+    db_w.setObjectName("settingsTransparentBox")
     db_form = QFormLayout(db_w)
     db_form.setContentsMargins(0, 4, 0, 4)
     owner.db_retention_spin = QSpinBox()
@@ -357,9 +376,10 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 5: breakfast.send_forecast
     bf_fc_w = QWidget()
+    bf_fc_w.setObjectName("settingsTransparentBox")
     bf_fc_form = QFormLayout(bf_fc_w)
     bf_fc_form.setContentsMargins(0, 4, 0, 4)
-    owner.fc_start_day_combo = QComboBox()
+    owner.fc_start_day_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.fc_start_day_combo.addItem(owner.tr("Prossimi giorni a partire da DOMANI"), "tomorrow")
     owner.fc_start_day_combo.addItem(owner.tr("Prossimi giorni a partire da OGGI"), "today")
     owner.fc_start_day_combo.currentIndexChanged.connect(owner._update_cli_preview)
@@ -381,11 +401,12 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 6: night_audit.send_summary
     na_w = QWidget()
+    na_w.setObjectName("settingsTransparentBox")
     na_form = QFormLayout(na_w)
     na_form.setContentsMargins(0, 4, 0, 4)
 
     na_range_row = QHBoxLayout()
-    owner.na_range_preset_combo = QComboBox()
+    owner.na_range_preset_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.na_range_preset_combo.addItem(owner.tr("Ieri (giornata singola)"), "yesterday")
     owner.na_range_preset_combo.addItem(owner.tr("Oggi (giornata singola)"), "today")
     owner.na_range_preset_combo.addItem(owner.tr("Ultimi 7 giorni (fino a ieri)"), "last_7_days")
@@ -430,11 +451,12 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
     # Page 7: credits_audit.send_summary
     ca_w = QWidget()
+    ca_w.setObjectName("settingsTransparentBox")
     ca_form = QFormLayout(ca_w)
     ca_form.setContentsMargins(0, 4, 0, 4)
 
     ca_range_row = QHBoxLayout()
-    owner.ca_range_preset_combo = QComboBox()
+    owner.ca_range_preset_combo = configure_responsive_combo(QComboBox(), min_chars=14)
     owner.ca_range_preset_combo.addItem(owner.tr("Ieri (giornata singola)"), "yesterday")
     owner.ca_range_preset_combo.addItem(owner.tr("Oggi (giornata singola)"), "today")
     owner.ca_range_preset_combo.addItem(owner.tr("Ultimi 7 giorni (fino a ieri)"), "last_7_days")
@@ -456,7 +478,7 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
     ca_groups_row = QHBoxLayout()
     owner.ca_group_checks = {}
     for gk, lbl, default_on in (
-        ("cards_pos", owner.tr("Carte & POS"), True),
+        ("cards_pos", owner.tr("Carte e POS"), True),
         ("bank_transfer", owner.tr("Bonifici"), False),
         ("cash", owner.tr("Contanti"), False),
         ("other", owner.tr("Altri"), True),
@@ -481,85 +503,71 @@ def _build_job_options_stack(owner: Any, ed_layout: QVBoxLayout) -> None:
 
 
 def _build_delivery_override_group(owner: Any, ed_layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce recapito sovrascrittura gruppo (`_build_delivery_override_group`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la sub-card per canale e override destinatari del task selezionato (`_build_delivery_override_group`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        ed_layout (QVBoxLayout): Parametro relativo a ed allestimento / layout (`ed_layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        ed_layout (QVBoxLayout): Layout corpo della card editor.
     """
-    owner.delivery_group = QGroupBox(owner.tr("Invio Report (Canale e Override Destinatari per questo Task)"))
-    owner.delivery_group.setStyleSheet(
-        "QGroupBox { font-weight: bold; font-size: 11px; color: #1e293b; background-color: #f8fafc; "
-        "border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 6px; padding-top: 10px; }"
-    )
+    owner.delivery_group = QFrame()
+    owner.delivery_group.setObjectName("settingsSubCard")
     del_layout = QVBoxLayout(owner.delivery_group)
-    del_layout.setSpacing(6)
+    del_layout.setContentsMargins(14, 12, 14, 12)
+    del_layout.setSpacing(8)
+
+    del_title = QLabel(owner.tr("Invio Report — Canale e Override Destinatari per questo Task"))
+    del_title.setStyleSheet("color: #0F2942; font-size: 12px; font-weight: 700; background-color: transparent;")
+    del_layout.addWidget(del_title)
 
     owner.delivery_defaults_info_lbl = QLabel("")
     owner.delivery_defaults_info_lbl.setWordWrap(True)
-    owner.delivery_defaults_info_lbl.setStyleSheet("font-weight: normal; color: #334155; font-size: 11px;")
+    owner.delivery_defaults_info_lbl.setObjectName("settingsFieldHint")
     del_layout.addWidget(owner.delivery_defaults_info_lbl)
 
-    del_form = QFormLayout()
-    del_form.setHorizontalSpacing(14)
-    del_form.setVerticalSpacing(6)
+    del_grid = QGridLayout()
+    del_grid.setHorizontalSpacing(14)
+    del_grid.setVerticalSpacing(8)
 
-    owner.delivery_channel_combo = QComboBox()
+    owner.delivery_channel_combo = configure_responsive_combo(QComboBox(), min_chars=10)
     owner.delivery_channel_combo.currentIndexChanged.connect(owner._on_delivery_controls_changed)
-    del_form.addRow(owner.tr("Canale di Invio:"), owner.delivery_channel_combo)
 
     owner.override_email_edit = QLineEdit()
-    owner.override_email_edit.setToolTip(
-        owner.tr(
-            "Lascia vuoto per inviare ai destinatari email predefiniti. "
-            "Inserisci uno o più indirizzi separati da virgola o punto e virgola per sovrascriverli solo per questo task."
-        )
-    )
+    owner.override_email_edit.setPlaceholderText(owner.tr("Lascia vuoto per usare destinatari predefiniti"))
     owner.override_email_edit.textChanged.connect(owner._update_cli_preview)
-    del_form.addRow(owner.tr("Override Email:"), owner.override_email_edit)
 
     owner.override_whatsapp_edit = QLineEdit()
-    owner.override_whatsapp_edit.setPlaceholderText(
-        "+39 333 1111111, +39 334 2222222, +39 335 3333333 (nessun limite)"
-    )
-    owner.override_whatsapp_edit.setToolTip(
-        owner.tr(
-            "Lascia vuoto per inviare ai numeri WhatsApp predefiniti. "
-            "Inserisci 1, 2, 3 o più numeri (es. +39 333 1111111, +39 334 2222222, +39 335 3333333) "
-            "separati da virgola o punto e virgola solo per questo task."
-        )
-    )
+    owner.override_whatsapp_edit.setPlaceholderText("+39 333 1111111, +39 334 2222222")
     owner.override_whatsapp_edit.textChanged.connect(owner._update_cli_preview)
-    del_form.addRow(owner.tr("Override WhatsApp:"), owner.override_whatsapp_edit)
+
+    del_grid.addWidget(make_field_block(owner.tr("Canale di Invio"), owner.delivery_channel_combo), 0, 0)
+    del_grid.addWidget(make_field_block(owner.tr("Override Email"), owner.override_email_edit), 0, 1)
+    del_grid.addWidget(make_field_block(owner.tr("Override WhatsApp"), owner.override_whatsapp_edit), 0, 2)
+    del_grid.setColumnStretch(0, 1)
+    del_grid.setColumnStretch(1, 2)
+    del_grid.setColumnStretch(2, 2)
+    del_layout.addLayout(del_grid)
 
     owner.only_if_changed_chk = QCheckBox(
         owner.tr("Invia solo se il report è cambiato dall'ultimo invio (manuale o schedulato)")
     )
-    owner.only_if_changed_chk.setToolTip(
-        owner.tr(
-            "Confronta il contenuto attuale del report con l'ultimo invio registrato (manuale o pianificato) "
-            "per la stessa data servizio: se identico, salta l'invio."
-        )
-    )
     owner.only_if_changed_chk.stateChanged.connect(owner._update_cli_preview)
-    del_form.addRow(owner.tr("Filtro Modifiche:"), owner.only_if_changed_chk)
-    del_layout.addLayout(del_form)
+    del_layout.addWidget(owner.only_if_changed_chk)
 
     owner.last_dispatch_lbl = QLabel("")
     owner.last_dispatch_lbl.setWordWrap(True)
-    owner.last_dispatch_lbl.setStyleSheet("font-weight: normal; color: #0369a1; font-size: 11px;")
+    owner.last_dispatch_lbl.setStyleSheet("font-weight: 600; color: #0369A1; font-size: 11.5px;")
     del_layout.addWidget(owner.last_dispatch_lbl)
 
     owner.whatsapp_s4u_warning_lbl = QLabel(
         owner.tr(
-            "⚠️ Attenzione: WhatsApp Desktop e la stampa automatica PDF richiedono una sessione utente desktop attiva "
-            "(disattiva l'opzione S4U oppure mantieni attivo il servizio nella sessione interattiva)."
+            "Attenzione: WhatsApp Desktop e stampa automatica PDF richiedono una sessione utente desktop attiva "
+            "(disattiva S4U o mantieni attivo il Desktop Bridge)."
         )
     )
     owner.whatsapp_s4u_warning_lbl.setWordWrap(True)
     owner.whatsapp_s4u_warning_lbl.setStyleSheet(
-        "font-weight: normal; color: #92400e; background-color: #fef3c7; "
-        "border: 1px solid #f59e0b; border-radius: 4px; padding: 6px 8px; font-size: 11px;"
+        "font-weight: normal; color: #92400E; background-color: #FEF3C7; "
+        "border: 1px solid #F59E0B; border-radius: 5px; padding: 6px 10px; font-size: 11.5px;"
     )
     owner.whatsapp_s4u_warning_lbl.setVisible(False)
     del_layout.addWidget(owner.whatsapp_s4u_warning_lbl)
@@ -567,165 +575,169 @@ def _build_delivery_override_group(owner: Any, ed_layout: QVBoxLayout) -> None:
 
 
 def _build_cli_preview_and_actions(owner: Any, ed_layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce CLI anteprima e actions (`_build_cli_preview_and_actions`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la riga di anteprima comando CLI e la barra azioni del task selezionato (`_build_cli_preview_and_actions`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        ed_layout (QVBoxLayout): Parametro relativo a ed allestimento / layout (`ed_layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        ed_layout (QVBoxLayout): Layout corpo della card editor.
     """
     cli_row = QHBoxLayout()
-    cli_lbl = QLabel(owner.tr("Comando CLI:"))
-    cli_lbl.setStyleSheet("font-weight: bold;")
+    cli_row.setSpacing(8)
+    cli_lbl = QLabel(owner.tr("Comando:"))
+    cli_lbl.setObjectName("settingsFieldLabel")
     owner.cli_preview_edit = QLineEdit()
     owner.cli_preview_edit.setReadOnly(True)
     owner.cli_preview_edit.setFont(QFont("Consolas", 9))
     owner.cli_preview_edit.setStyleSheet(
-        "background-color: #0f172a; color: #e2e8f0; padding: 5px; border-radius: 4px;"
+        "background-color: #0F172A; color: #E2E8F0; border: 1px solid #334155; "
+        "padding: 6px 10px; border-radius: 6px;"
     )
-    owner.copy_cli_btn = QPushButton(owner.tr("📋 Copia"))
+    owner.copy_cli_btn = QPushButton(owner.tr("Copia"))
+    owner.copy_cli_btn.setObjectName("settingsGhostBtn")
+    owner.copy_cli_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/copy.svg"), "#334155", 13))
+    owner.copy_cli_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.copy_cli_btn.clicked.connect(owner._on_copy_cli)
     cli_row.addWidget(cli_lbl)
     cli_row.addWidget(owner.cli_preview_edit, 1)
     cli_row.addWidget(owner.copy_cli_btn)
     ed_layout.addLayout(cli_row)
 
-    from ui.button_styles import apply_button_style
-
     actions_row = QHBoxLayout()
-    owner.save_apply_btn = QPushButton(owner.tr("💾 Salva & Applica su Windows"))
-    apply_button_style(owner.save_apply_btn, "#16a34a", padding_v=6, padding_h=12, radius=4)
+    actions_row.setSpacing(6)
+
+    owner.save_apply_btn = QPushButton(owner.tr("Salva e Applica"))
+    owner.save_apply_btn.setObjectName("settingsPrimaryBtn")
+    owner.save_apply_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 13))
+    owner.save_apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.save_apply_btn.clicked.connect(owner._on_save_and_apply)
     actions_row.addWidget(owner.save_apply_btn)
 
-    owner.save_only_btn = QPushButton(owner.tr("💾 Solo Salva Configurazione"))
+    owner.save_only_btn = QPushButton(owner.tr("Solo Salva"))
+    owner.save_only_btn.setObjectName("settingsSecondaryBtn")
+    owner.save_only_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.save_only_btn.clicked.connect(owner._on_save_only)
     actions_row.addWidget(owner.save_only_btn)
 
-    owner.toggle_win_btn = QPushButton(owner.tr("⏸ Disabilita / Abilita"))
-    owner.toggle_win_btn.clicked.connect(owner._on_toggle_windows_task)
-    actions_row.addWidget(owner.toggle_win_btn)
-
-    owner.run_now_btn = QPushButton(owner.tr("⚡ Esegui Ora"))
-    apply_button_style(owner.run_now_btn, "#f59e0b", padding_v=6, padding_h=12, radius=4)
+    owner.run_now_btn = QPushButton(owner.tr("Esegui Ora"))
+    owner.run_now_btn.setObjectName("settingsWarningBtn")
+    owner.run_now_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.run_now_btn.clicked.connect(owner._on_run_now)
     actions_row.addWidget(owner.run_now_btn)
 
-    owner.export_one_btn = QPushButton(owner.tr("📄 Esporta XML..."))
+    owner.toggle_win_btn = QPushButton(owner.tr("Abilita / Disabilita"))
+    owner.toggle_win_btn.setObjectName("settingsGhostBtn")
+    owner.toggle_win_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    owner.toggle_win_btn.clicked.connect(owner._on_toggle_windows_task)
+    actions_row.addWidget(owner.toggle_win_btn)
+
+    owner.export_one_btn = QPushButton(owner.tr("Esporta XML..."))
+    owner.export_one_btn.setObjectName("settingsGhostBtn")
     owner.export_one_btn.clicked.connect(owner._on_export_selected_xml)
     actions_row.addWidget(owner.export_one_btn)
 
-    owner.remove_win_btn = QPushButton(owner.tr("🗑️ Rimuovi"))
+    owner.reset_default_btn = QPushButton(owner.tr("Default"))
+    owner.reset_default_btn.setObjectName("settingsGhostBtn")
+    owner.reset_default_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    owner.reset_default_btn.clicked.connect(owner._on_reset_default)
+    actions_row.addWidget(owner.reset_default_btn)
+
+    actions_row.addStretch(1)
+
+    owner.remove_win_btn = QPushButton(owner.tr("Rimuovi"))
+    owner.remove_win_btn.setObjectName("settingsDangerBtn")
+    owner.remove_win_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/trash.svg"), "#B91C1C", 13))
+    owner.remove_win_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.remove_win_btn.clicked.connect(owner._on_remove_windows_task)
     actions_row.addWidget(owner.remove_win_btn)
 
-    owner.reset_default_btn = QPushButton(owner.tr("↩️ Default"))
-    owner.reset_default_btn.clicked.connect(owner._on_reset_default)
-    actions_row.addWidget(owner.reset_default_btn)
-    actions_row.addStretch(1)
     ed_layout.addLayout(actions_row)
 
 
 def _build_system_defaults_group(owner: Any, layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce sistema valori predefiniti gruppo (`_build_system_defaults_group`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la card collassabile per i destinatari predefiniti dei report di sistema (`_build_system_defaults_group`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        layout (QVBoxLayout): Layout principale del corpo pagina.
     """
-    owner.sys_defaults_group = QGroupBox(
-        owner.tr("Destinatari Predefiniti Report di Sistema (Opzioni PMS & Backup DB)")
+    owner.save_sys_defaults_btn = QPushButton(owner.tr("Salva Predefiniti Sistema"))
+    owner.save_sys_defaults_btn.setObjectName("settingsPrimaryBtn")
+    owner.save_sys_defaults_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 13))
+    owner.save_sys_defaults_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    owner.save_sys_defaults_btn.clicked.connect(owner._on_save_system_defaults)
+
+    owner.sys_defaults_group = SettingsSectionCard(
+        owner.tr("Destinatari Predefiniti Report di Sistema (Opzioni PMS e Backup DB)"),
+        accent_color="#0F766E",
+        subtitle=owner.tr("Usati per Scadenza Opzioni PMS e Backup Firebird quando nel task non è impostato un override."),
+        header_actions=[owner.save_sys_defaults_btn],
+        collapsible=True,
+        collapsed=True,
     )
-    owner.sys_defaults_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-    sys_layout = QVBoxLayout(owner.sys_defaults_group)
-    sys_layout.setSpacing(6)
 
-    sys_hint = QLabel(
-        owner.tr(
-            "Usati come canale e destinatari predefiniti per i task di sistema (Scadenza Opzioni PMS e Backup Firebird) "
-            "quando nel singolo task non è impostato alcun override."
-        )
-    )
-    sys_hint.setWordWrap(True)
-    sys_hint.setStyleSheet("font-weight: normal; color: #475569; font-size: 11px;")
-    sys_layout.addWidget(sys_hint)
+    sys_grid = QGridLayout()
+    sys_grid.setHorizontalSpacing(14)
+    sys_grid.setVerticalSpacing(10)
 
-    sys_form = QFormLayout()
-    sys_form.setHorizontalSpacing(14)
-    sys_form.setVerticalSpacing(6)
-
-    owner.sys_report_channel_combo = QComboBox()
+    owner.sys_report_channel_combo = configure_responsive_combo(QComboBox(), min_chars=12)
     owner.sys_report_channel_combo.addItem(owner.tr("Disattivato (nessun report)"), "none")
     owner.sys_report_channel_combo.addItem(owner.tr("Solo Email"), "email")
     owner.sys_report_channel_combo.addItem(owner.tr("Solo WhatsApp"), "whatsapp")
     owner.sys_report_channel_combo.addItem(owner.tr("Email + WhatsApp"), "both")
-    sys_form.addRow(owner.tr("Canale Predefinito:"), owner.sys_report_channel_combo)
 
     owner.sys_report_email_edit = QLineEdit()
-    owner.sys_report_email_edit.setPlaceholderText(
-        owner.tr("es. direzione@hotel.it (vuoto = email mittente SMTP)")
-    )
-    sys_form.addRow(owner.tr("Email Predefinite:"), owner.sys_report_email_edit)
+    owner.sys_report_email_edit.setPlaceholderText(owner.tr("es. direzione@hotel.it (vuoto = mittente SMTP)"))
 
     owner.sys_report_whatsapp_edit = QLineEdit()
     owner.sys_report_whatsapp_edit.setPlaceholderText(owner.tr("es. +39 333 1234567, +39 334 7654321"))
-    sys_form.addRow(owner.tr("WhatsApp Predefiniti:"), owner.sys_report_whatsapp_edit)
-    sys_layout.addLayout(sys_form)
 
-    from ui.button_styles import apply_button_style
-
-    sys_btn_row = QHBoxLayout()
-    owner.save_sys_defaults_btn = QPushButton(owner.tr("💾 Salva Predefiniti Sistema"))
-    apply_button_style(owner.save_sys_defaults_btn, "#0f766e", padding_v=5, padding_h=12, radius=4)
-    owner.save_sys_defaults_btn.clicked.connect(owner._on_save_system_defaults)
-    sys_btn_row.addWidget(owner.save_sys_defaults_btn)
-    sys_btn_row.addStretch(1)
-    sys_layout.addLayout(sys_btn_row)
+    sys_grid.addWidget(make_field_block(owner.tr("Canale Predefinito"), owner.sys_report_channel_combo), 0, 0)
+    sys_grid.addWidget(make_field_block(owner.tr("Email Predefinite"), owner.sys_report_email_edit), 0, 1)
+    sys_grid.addWidget(make_field_block(owner.tr("WhatsApp Predefiniti"), owner.sys_report_whatsapp_edit), 0, 2)
+    sys_grid.setColumnStretch(0, 1)
+    sys_grid.setColumnStretch(1, 2)
+    sys_grid.setColumnStretch(2, 2)
+    owner.sys_defaults_group.body_layout.addLayout(sys_grid)
     layout.addWidget(owner.sys_defaults_group)
 
 
 def _build_dispatches_group(owner: Any, layout: QVBoxLayout) -> None:
-    """Costruisce e restituisce invii gruppo (`_build_dispatches_group`) (del pannello Impostazioni dell'interfaccia PyQt6).
+    """Costruisce la card collassabile dello storico invii report (`_build_dispatches_group`).
 
     Args:
-        owner (Any): Oggetto proprietario responsabile del ciclo di vita del componente o del task.
-        layout (QVBoxLayout): Parametro relativo a allestimento / layout (`layout`).
+        owner (Any): Istanza `SchedulerSettingsWidget`.
+        layout (QVBoxLayout): Layout principale del corpo pagina.
     """
-    owner.dispatches_group = QGroupBox(owner.tr("Storico Invii Report (Manuali e Schedulati)"))
-    owner.dispatches_group.setStyleSheet("QGroupBox { font-weight: bold; font-size: 11px; }")
-    disp_layout = QVBoxLayout(owner.dispatches_group)
-    disp_layout.setSpacing(6)
-
-    disp_hdr = QHBoxLayout()
-    disp_desc = QLabel(
-        owner.tr(
-            "Registro condiviso degli invii eseguiti (manualmente o da pianificazione). "
-            "Utilizzato anche per il controllo 'Invia solo se cambiato'."
-        )
-    )
-    disp_desc.setWordWrap(True)
-    disp_desc.setStyleSheet("font-weight: normal; color: #475569; font-size: 11px;")
-    disp_hdr.addWidget(disp_desc, 1)
-
-    owner.refresh_dispatches_btn = QPushButton(owner.tr("🔄 Aggiorna Storico"))
+    owner.refresh_dispatches_btn = QPushButton(owner.tr("Aggiorna Storico"))
+    owner.refresh_dispatches_btn.setObjectName("settingsGhostBtn")
+    owner.refresh_dispatches_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 13))
+    owner.refresh_dispatches_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     owner.refresh_dispatches_btn.clicked.connect(owner._refresh_dispatches_table)
-    disp_hdr.addWidget(owner.refresh_dispatches_btn)
-    disp_layout.addLayout(disp_hdr)
+
+    owner.dispatches_group = SettingsSectionCard(
+        owner.tr("Storico Invii Report (Manuali e Schedulati)"),
+        accent_color="#475569",
+        subtitle=owner.tr("Registro condiviso degli invii eseguiti, utilizzato anche dal controllo 'Invia solo se cambiato'."),
+        header_actions=[owner.refresh_dispatches_btn],
+        collapsible=True,
+        collapsed=True,
+    )
 
     owner.dispatches_table = QTableWidget(0, 6)
-    owner.dispatches_table.setHorizontalHeaderLabels(
-        [
-            owner.tr("Data / Ora"),
-            owner.tr("Report"),
-            owner.tr("Data Servizio"),
-            owner.tr("Canale"),
-            owner.tr("Destinatari"),
-            owner.tr("Origine"),
-        ]
-    )
+    owner.dispatches_table.setHorizontalHeaderLabels([
+        owner.tr("Data / Ora"),
+        owner.tr("Report"),
+        owner.tr("Data Servizio"),
+        owner.tr("Canale"),
+        owner.tr("Destinatari"),
+        owner.tr("Origine"),
+    ])
+    owner.dispatches_table.setAlternatingRowColors(True)
     owner.dispatches_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     owner.dispatches_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     owner.dispatches_table.verticalHeader().setVisible(False)
-    owner.dispatches_table.setMinimumHeight(140)
+    owner.dispatches_table.verticalHeader().setDefaultSectionSize(32)
+    owner.dispatches_table.setMinimumHeight(150)
     d_hdr = owner.dispatches_table.horizontalHeader()
     d_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
     d_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -733,5 +745,5 @@ def _build_dispatches_group(owner: Any, layout: QVBoxLayout) -> None:
     d_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     d_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
     d_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-    disp_layout.addWidget(owner.dispatches_table)
+    owner.dispatches_group.body_layout.addWidget(owner.dispatches_table)
     layout.addWidget(owner.dispatches_group)

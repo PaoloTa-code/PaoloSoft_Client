@@ -4,12 +4,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
-    QFormLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
+    QGridLayout,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -18,8 +16,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.paths import resource_path
 from core.service_ports import get_core_service_client
 from features.credits_audit.domain import GROUP_LABELS_IT, TARGET_GROUP_KEYS
+from features.settings_ui_kit import (
+    SettingsSectionCard,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,49 +52,81 @@ class CreditsAuditSettingsWidget(QWidget):
         self.load_from_server()
 
     def _setup_ui(self) -> None:
-        """Costruisce il form Impostazioni (`_setup_ui`)."""
-        root = QVBoxLayout(self)
-        root.setSpacing(10)
+        """Costruisce il form Impostazioni con shell scorrevole e barra azioni superiore fissa (`_setup_ui`)."""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # 1. Mapping PaymentActives -> 4 Gruppi
-        map_grp = QGroupBox(self.tr("💳 Mappatura Metodi di Pagamento TeamSystem PMS"))
-        map_lay = QVBoxLayout(map_grp)
-        info = QLabel(
-            self.tr(
-                "Associa i metodi di pagamento attivi su TeamSystem ai 4 gruppi del Controllo Accrediti. "
-                "Separa più nomi con una virgola."
-            )
+        self.btn_save = QPushButton(self.tr("Salva Impostazioni Accrediti"))
+        self.btn_save.setObjectName("settingsPrimaryBtn")
+        self.btn_save.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.clicked.connect(self.save_to_server)
+
+        page, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Controllo Accrediti e Incassi"),
+            self.tr("Mappatura metodi di pagamento TeamSystem PMS, fonti di verifica gateway e modelli di riepilogo."),
+            accent_color="#7C3AED",
+            actions=[self.btn_save],
+            scrollable=True,
         )
-        info.setWordWrap(True)
-        info.setStyleSheet("color: #475569; font-size: 11px;")
-        map_lay.addWidget(info)
 
-        form = QFormLayout()
-        for gk in TARGET_GROUP_KEYS:
+        # Card 1: Mapping PaymentActives -> 4 Gruppi
+        btn_auto = QPushButton(self.tr("Auto-rileva dal PMS"))
+        btn_auto.setObjectName("settingsSecondaryBtn")
+        btn_auto.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
+        btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_auto.clicked.connect(self._on_auto_detect)
+
+        map_card = SettingsSectionCard(
+            self.tr("Mappatura Metodi di Pagamento TeamSystem PMS"),
+            accent_color="#7C3AED",
+            subtitle=self.tr("Associa i metodi di pagamento attivi sul PMS ai 4 gruppi del Controllo Accrediti (nomi separati da virgola)."),
+            header_actions=[btn_auto],
+        )
+
+        map_grid = QGridLayout()
+        map_grid.setHorizontalSpacing(14)
+        map_grid.setVerticalSpacing(10)
+        for idx, gk in enumerate(TARGET_GROUP_KEYS):
             ed = QLineEdit()
             ed.setPlaceholderText(self.tr("es. Visa, Mastercard, Bancomat..."))
             self._group_name_edits[gk] = ed
-            form.addRow(f"{GROUP_LABELS_IT[gk]}:", ed)
-        map_lay.addLayout(form)
+            map_grid.addWidget(make_field_block(GROUP_LABELS_IT[gk], ed), idx // 2, idx % 2)
 
-        btn_auto = QPushButton(self.tr("🔍 Auto-rileva Metodi di Pagamento dal PMS"))
-        btn_auto.clicked.connect(self._on_auto_detect)
-        map_lay.addWidget(btn_auto)
-
-        gw_form = QFormLayout()
         self.verification_sources_edit = QLineEdit()
         self.verification_sources_edit.setPlaceholderText(self.tr("es. WorldLine, SumUp, TSPAY, Teya"))
         self.verification_sources_edit.setToolTip(
             self.tr("Fonti/gateway selezionabili quando spunti un accredito (es. Verificato WorldLine, SumUp, Teya).")
         )
-        gw_form.addRow(self.tr("Fonti / Gateway verifica spunta:"), self.verification_sources_edit)
-        map_lay.addLayout(gw_form)
-        root.addWidget(map_grp)
+        map_grid.addWidget(
+            make_field_block(
+                self.tr("Fonti / Gateway Verifica Spunta"),
+                self.verification_sources_edit,
+                hint=self.tr("Valori proposti nel menu di spunta accrediti, separati da virgola."),
+            ),
+            2,
+            0,
+            1,
+            2,
+        )
+        map_grid.setColumnStretch(0, 1)
+        map_grid.setColumnStretch(1, 1)
+        map_card.body_layout.addLayout(map_grid)
+        layout.addWidget(map_card)
 
-        # 2. Recapiti e Canale predefinito
-        rec_grp = QGroupBox(self.tr("✉️ Recapiti & Canale Invio Predefinito"))
-        rec_form = QFormLayout(rec_grp)
-        self.channel_combo = QComboBox()
+        # Card 2: Recapiti e Modelli Invio
+        rec_card = SettingsSectionCard(
+            self.tr("Recapiti e Modelli di Invio"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Canale predefinito, destinatari e testi per il riepilogo giornaliero degli accrediti."),
+        )
+
+        rec_grid = QGridLayout()
+        rec_grid.setHorizontalSpacing(14)
+        rec_grid.setVerticalSpacing(10)
+
+        self.channel_combo = configure_responsive_combo(QComboBox(), min_chars=10)
         self.channel_combo.addItem(self.tr("Email"), "email")
         self.channel_combo.addItem(self.tr("WhatsApp"), "whatsapp")
         self.channel_combo.addItem(self.tr("Email + WhatsApp"), "both")
@@ -96,33 +135,37 @@ class CreditsAuditSettingsWidget(QWidget):
         self.email_recips_edit.setPlaceholderText("amministrazione@hotel.it, direzione@hotel.it")
         self.wa_recips_edit = QLineEdit()
         self.wa_recips_edit.setPlaceholderText("+39 333 1234567")
+
+        rec_grid.addWidget(make_field_block(self.tr("Canale Predefinito"), self.channel_combo), 0, 0)
+        rec_grid.addWidget(make_field_block(self.tr("Destinatari Email"), self.email_recips_edit), 0, 1)
+        rec_grid.addWidget(make_field_block(self.tr("Destinatari WhatsApp"), self.wa_recips_edit), 0, 2)
+        rec_grid.setColumnStretch(0, 1)
+        rec_grid.setColumnStretch(1, 2)
+        rec_grid.setColumnStretch(2, 2)
+        rec_card.body_layout.addLayout(rec_grid)
+
         self.email_subject_edit = QLineEdit()
-        self.email_body_edit = QTextEdit()
-        self.email_body_edit.setMaximumHeight(95)
-        self.wa_body_edit = QTextEdit()
-        self.wa_body_edit.setMaximumHeight(85)
-
-        rec_form.addRow(self.tr("Canale predefinito:"), self.channel_combo)
-        rec_form.addRow(self.tr("Destinatari Email:"), self.email_recips_edit)
-        rec_form.addRow(self.tr("Destinatari WhatsApp:"), self.wa_recips_edit)
-        rec_form.addRow(self.tr("Oggetto Email giornaliera:"), self.email_subject_edit)
-        rec_form.addRow(self.tr("Template Email giornaliera:"), self.email_body_edit)
-        rec_form.addRow(self.tr("Template WhatsApp giornaliero:"), self.wa_body_edit)
-        root.addWidget(rec_grp)
-
-        # 3. Salva
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        self.btn_save = QPushButton(self.tr("💾 Salva Impostazioni Accrediti"))
-        self.btn_save.setStyleSheet(
-            "QPushButton { background-color: #059669; color: white; font-weight: 700; "
-            "padding: 7px 16px; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background-color: #047857; }"
+        rec_card.body_layout.addWidget(
+            make_field_block(self.tr("Oggetto Email Giornaliera"), self.email_subject_edit)
         )
-        self.btn_save.clicked.connect(self.save_to_server)
-        btn_row.addWidget(self.btn_save)
-        root.addLayout(btn_row)
-        root.addStretch()
+
+        tpl_grid = QGridLayout()
+        tpl_grid.setHorizontalSpacing(14)
+        self.email_body_edit = QTextEdit()
+        self.email_body_edit.setMaximumHeight(105)
+        self.wa_body_edit = QTextEdit()
+        self.wa_body_edit.setMaximumHeight(105)
+
+        tpl_grid.addWidget(make_field_block(self.tr("Template Email Giornaliera"), self.email_body_edit), 0, 0)
+        tpl_grid.addWidget(make_field_block(self.tr("Template WhatsApp Giornaliero"), self.wa_body_edit), 0, 1)
+        tpl_grid.setColumnStretch(0, 1)
+        tpl_grid.setColumnStretch(1, 1)
+        rec_card.body_layout.addLayout(tpl_grid)
+        layout.addWidget(rec_card)
+        layout.addStretch(1)
+
+        outer.addWidget(page)
+        install_settings_wheel_guard(page)
 
     def load_from_server(self) -> None:
         """Carica la configurazione dal Server (`load_from_server`)."""

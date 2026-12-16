@@ -14,24 +14,32 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFormLayout,
-    QFrame,
-    QGroupBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from core.paths import resource_path
 from core.service_ports import CheckinServicePort, get_checkin_service_client
-from ui.button_styles import apply_button_style
 from ui.shell.async_runner import BackgroundTask, stop_background_task
+from .theme import (
+    SETTINGS_SECTION_META,
+    SettingsInfoBanner,
+    SettingsSectionCard,
+    apply_status_pill_style,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 _CTX_PRESETS: tuple[tuple[str, int], ...] = (
     ("2048 tok — Ultraleggero (1 foto)", 2048),
@@ -130,107 +138,137 @@ class CheckinAiSettingsWidget(QWidget):
             self.load_config()
 
     def _build_ui(self) -> None:
-        """Costruisce il layout completo del pannello impostazioni AI/Ollama (`_build_ui`)."""
+        """Costruisce il layout completo del pannello impostazioni AI/Ollama con barra azioni fissa e card (`_build_ui`)."""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-
-        content = QWidget()
-        root = QVBoxLayout(content)
-        root.setContentsMargins(16, 14, 16, 16)
-        root.setSpacing(12)
-
-        # Header + Stato Runtime
-        header_row = QHBoxLayout()
-        header_row.setSpacing(10)
-        title_lbl = QLabel("<b>AI & OCR Locale Check-in (Ollama GPU)</b>")
-        title_lbl.setStyleSheet("font-size: 14px; color: #0F172A;")
-        header_row.addWidget(title_lbl)
+        meta = SETTINGS_SECTION_META.get("checkin_ai")
 
         self.status_badge = QLabel("Verifica Ollama...")
-        self.status_badge.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; background: #E2E8F0; color: #334155; font-weight: 700; font-size: 11.5px;"
-        )
-        header_row.addWidget(self.status_badge)
-        header_row.addStretch()
+        apply_status_pill_style(self.status_badge, "neutral", compact=True)
 
-        self.btn_refresh = QPushButton("Aggiorna Stato")
-        apply_button_style(self.btn_refresh, "neutral")
+        self.btn_refresh = QPushButton("Aggiorna")
+        self.btn_refresh.setObjectName("settingsGhostBtn")
+        self.btn_refresh.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#334155", 13))
+        self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refresh.clicked.connect(self.load_config)
-        header_row.addWidget(self.btn_refresh)
-        root.addLayout(header_row)
 
-        intro_lbl = QLabel(
-            "Ottimizza velocità di prefill e reattività del modello Vision locale (RTX GPU). "
-            "<b>La context window viene azzerata completamente tra un documento e l'altro</b> "
-            "(chiamate stateless: nessun dato di un ospite resta nel contesto successivo)."
+        self.btn_warmup = QPushButton("Pre-carica VRAM")
+        self.btn_warmup.setObjectName("settingsBlueBtn")
+        self.btn_warmup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_warmup.setToolTip(
+            "Salva i parametri correnti e carica subito il modello in VRAM con num_ctx e keep_alive configurati."
         )
-        intro_lbl.setWordWrap(True)
-        intro_lbl.setStyleSheet(
-            "background: #F0F9FF; border: 1px solid #BAE6FD; border-radius: 6px; padding: 8px 10px; "
-            "color: #0C4A6E; font-size: 11.5px;"
-        )
-        root.addWidget(intro_lbl)
+        self.btn_warmup.clicked.connect(lambda: self._run_warmup(restart_ollama=False))
 
-        # ------------------------------------------------------------------
-        # 1. Connessione Ollama & Modello VLM
-        # ------------------------------------------------------------------
-        grp_model = QGroupBox("1. Runtime Ollama & Modello Vision")
-        form_model = QFormLayout(grp_model)
-        form_model.setSpacing(8)
+        self.btn_restart_ollama = QPushButton("Riavvia Ollama")
+        self.btn_restart_ollama.setObjectName("settingsWarningBtn")
+        self.btn_restart_ollama.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restart_ollama.setToolTip(
+            "Salva, applica OLLAMA_FLASH_ATTENTION / OLLAMA_KV_CACHE_TYPE / OLLAMA_KEEP_ALIVE, "
+            "riavvia il processo ollama serve locale e pre-carica il modello in VRAM."
+        )
+        self.btn_restart_ollama.clicked.connect(lambda: self._run_warmup(restart_ollama=True))
+
+        self.btn_save = QPushButton("Salva AI")
+        self.btn_save.setObjectName("settingsPrimaryBtn")
+        self.btn_save.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.clicked.connect(self.save_config)
+
+        page, root, _title_lbl = build_settings_page_shell(
+            "AI e OCR Locale Check-in (Ollama GPU)",
+            meta.subtitle if meta else "Modello Vision locale Ollama GPU, context window, VRAM keep_alive e Flash Attention.",
+            accent_color=meta.accent_color if meta else "#7C3AED",
+            badge_widget=self.status_badge,
+            actions=[self.btn_refresh, self.btn_warmup, self.btn_restart_ollama, self.btn_save],
+            scrollable=True,
+        )
+
+        root.addWidget(
+            SettingsInfoBanner(
+                "Ottimizza velocità di prefill e reattività del modello Vision locale (RTX GPU). "
+                "<b>La context window viene azzerata completamente tra un documento e l'altro</b> "
+                "(chiamate stateless: nessun dato di un ospite resta nel contesto successivo).",
+                tone="info",
+            )
+        )
+
+        self._feedback_banner = SettingsInfoBanner("", tone="success")
+        self._feedback_banner.setVisible(False)
+        self.feedback_label = self._feedback_banner.text_lbl
+        root.addWidget(self._feedback_banner)
+
+        # Card 1: Connessione Ollama e Modello VLM
+        card_model = SettingsSectionCard(
+            "Runtime Ollama e Modello Vision",
+            accent_color="#7C3AED",
+            subtitle="Endpoint del runtime Ollama locale o LAN e modello multimodale utilizzato per l'estrazione documenti.",
+        )
+        model_grid = QGridLayout()
+        model_grid.setHorizontalSpacing(14)
+        model_grid.setVerticalSpacing(10)
 
         self.ollama_url_edit = QLineEdit("http://127.0.0.1:11434")
         self.ollama_url_edit.setPlaceholderText("http://127.0.0.1:11434")
         self.ollama_url_edit.textChanged.connect(self._update_env_preview)
-        form_model.addRow("URL Server Ollama:", self.ollama_url_edit)
 
-        model_row = QHBoxLayout()
+        model_wrap = QWidget()
+        model_wrap.setObjectName("settingsTransparentBox")
+        model_row = QHBoxLayout(model_wrap)
+        model_row.setContentsMargins(0, 0, 0, 0)
         model_row.setSpacing(6)
-        self.model_combo = QComboBox()
+        self.model_combo = configure_responsive_combo(QComboBox(), min_chars=16)
         self.model_combo.setEditable(True)
         self.model_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.model_combo.setMinimumWidth(320)
         self.model_combo.currentIndexChanged.connect(self._on_model_selection_changed)
         self.model_combo.editTextChanged.connect(self._on_model_text_changed)
         model_row.addWidget(self.model_combo, 1)
 
         self.btn_pull_model = QPushButton("Scarica Modello")
-        apply_button_style(self.btn_pull_model, "secondary")
+        self.btn_pull_model.setObjectName("settingsSecondaryBtn")
+        self.btn_pull_model.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pull_model.clicked.connect(self._on_pull_model_clicked)
         model_row.addWidget(self.btn_pull_model)
-        form_model.addRow("Modello VLM Attivo:", model_row)
+
+        model_grid.addWidget(make_field_block("URL Server Ollama", self.ollama_url_edit), 0, 0)
+        model_grid.addWidget(make_field_block("Modello VLM Attivo", model_wrap), 0, 1)
+        model_grid.setColumnStretch(0, 1)
+        model_grid.setColumnStretch(1, 2)
+        card_model.body_layout.addLayout(model_grid)
 
         pull_row = QHBoxLayout()
+        pull_row.setSpacing(8)
         self.pull_progress = QProgressBar()
         self.pull_progress.setRange(0, 100)
         self.pull_progress.setFixedHeight(16)
         self.pull_progress.setVisible(False)
         pull_row.addWidget(self.pull_progress, 1)
         self.pull_status_lbl = QLabel("")
-        self.pull_status_lbl.setStyleSheet("color: #1E40AF; font-size: 11px; font-weight: 600;")
+        self.pull_status_lbl.setStyleSheet("color: #1E40AF; font-size: 11.5px; font-weight: 600;")
         self.pull_status_lbl.setVisible(False)
         pull_row.addWidget(self.pull_status_lbl)
-        form_model.addRow("", pull_row)
+        card_model.body_layout.addLayout(pull_row)
 
         self.ocr_enabled_cb = QCheckBox("Abilita pipeline OCR / AI automatica per il Check-in da Smartphone")
         self.ocr_enabled_cb.setChecked(True)
-        form_model.addRow("", self.ocr_enabled_cb)
-        root.addWidget(grp_model)
+        card_model.body_layout.addWidget(self.ocr_enabled_cb)
+        root.addWidget(card_model)
 
-        # ------------------------------------------------------------------
-        # 2. Context Window, keep_alive & Riduzione Prefill
-        # ------------------------------------------------------------------
-        grp_ctx = QGroupBox("2. Context Window (per modello), keep_alive & Ottimizzazione Prefill")
-        form_ctx = QFormLayout(grp_ctx)
-        form_ctx.setSpacing(8)
+        # Card 2: Context Window, keep_alive e Riduzione Prefill
+        card_ctx = SettingsSectionCard(
+            "Context Window (per modello), keep_alive e Prefill",
+            accent_color="#0284C7",
+            subtitle="La context window viene memorizzata separatamente per ogni modello; 4096–8192 tok è ottimale su GPU 8 GB.",
+        )
 
-        ctx_row = QHBoxLayout()
+        ctx_wrap = QWidget()
+        ctx_wrap.setObjectName("settingsTransparentBox")
+        ctx_row = QHBoxLayout(ctx_wrap)
+        ctx_row.setContentsMargins(0, 0, 0, 0)
         ctx_row.setSpacing(8)
-        self.ctx_preset_combo = QComboBox()
+        self.ctx_preset_combo = configure_responsive_combo(QComboBox(), min_chars=16)
         for label, val in _CTX_PRESETS:
             self.ctx_preset_combo.addItem(label, val)
         self.ctx_preset_combo.addItem("Personalizzato...", None)
@@ -245,24 +283,19 @@ class CheckinAiSettingsWidget(QWidget):
         self.num_ctx_spin.setMinimumWidth(120)
         self.num_ctx_spin.valueChanged.connect(self._on_num_ctx_spin_changed)
         ctx_row.addWidget(self.num_ctx_spin)
-        form_ctx.addRow("Context Window (num_ctx):", ctx_row)
+        card_ctx.body_layout.addWidget(make_field_block("Context Window (num_ctx)", ctx_wrap))
 
-        ctx_hint = QLabel(
-            "Memorizzata automaticamente per il modello scelto: su RTX 4060 (8 GB) "
-            "valori tra 4096 e 8192 evitano offload su CPU e riducono il tempo di prefill."
-        )
-        ctx_hint.setWordWrap(True)
-        ctx_hint.setStyleSheet("color: #64748B; font-size: 11px;")
-        form_ctx.addRow("", ctx_hint)
+        ctx_grid = QGridLayout()
+        ctx_grid.setHorizontalSpacing(14)
+        ctx_grid.setVerticalSpacing(10)
 
-        self.keep_alive_combo = QComboBox()
+        self.keep_alive_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         self.keep_alive_combo.setEditable(True)
         self.keep_alive_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         for label, val in _KEEP_ALIVE_PRESETS:
             self.keep_alive_combo.addItem(label, val)
         self.keep_alive_combo.currentIndexChanged.connect(self._update_env_preview)
         self.keep_alive_combo.editTextChanged.connect(self._update_env_preview)
-        form_ctx.addRow("Permanenza VRAM (keep_alive):", self.keep_alive_combo)
 
         self.vlm_img_dim_spin = QSpinBox()
         self.vlm_img_dim_spin.setRange(512, 2400)
@@ -273,122 +306,126 @@ class CheckinAiSettingsWidget(QWidget):
             "Ridimensiona in memoria solo la copia inviata al VLM per ridurre i vision token di prefill. "
             "Le foto originali archiviate per RapidOCR e TeamSystem restano a 1800 px."
         )
-        form_ctx.addRow("Lato max foto per AI (prefill):", self.vlm_img_dim_spin)
-
-        img_hint = QLabel(
-            "Riduce drasticamente i vision token del prefill (1024–1280 px = prefill 2–3× più rapido). "
-            "Le foto salvate sul server, usate da RapidOCR e inviate a TeamSystem restano ad alta risoluzione (1800 px)."
-        )
-        img_hint.setWordWrap(True)
-        img_hint.setStyleSheet("color: #64748B; font-size: 11px;")
-        form_ctx.addRow("", img_hint)
 
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(15, 300)
         self.timeout_spin.setSingleStep(15)
         self.timeout_spin.setSuffix(" s")
         self.timeout_spin.setValue(120)
-        form_ctx.addRow("Timeout inferenza AI:", self.timeout_spin)
-        root.addWidget(grp_ctx)
 
-        # ------------------------------------------------------------------
-        # 3. Accelerazione GPU Runtime Ollama & Avvio Server
-        # ------------------------------------------------------------------
-        grp_gpu = QGroupBox("3. Accelerazione Runtime Ollama (Flash Attention, KV Cache & Avvio Server)")
-        form_gpu = QFormLayout(grp_gpu)
-        form_gpu.setSpacing(8)
+        ctx_grid.addWidget(
+            make_field_block("Permanenza VRAM (keep_alive)", self.keep_alive_combo),
+            0,
+            0,
+            Qt.AlignmentFlag.AlignTop,
+        )
+        ctx_grid.addWidget(
+            make_field_block("Lato max foto AI (prefill)", self.vlm_img_dim_spin),
+            0,
+            1,
+            Qt.AlignmentFlag.AlignTop,
+        )
+        ctx_grid.addWidget(
+            make_field_block("Timeout inferenza AI", self.timeout_spin),
+            0,
+            2,
+            Qt.AlignmentFlag.AlignTop,
+        )
+        ctx_grid.setColumnStretch(0, 2)
+        ctx_grid.setColumnStretch(1, 1)
+        ctx_grid.setColumnStretch(2, 1)
+        card_ctx.body_layout.addLayout(ctx_grid)
+
+        prefill_hint = QLabel(
+            "Riduce i vision token del prefill (1024–1280 px = prefill 2–3× più rapido). "
+            "Le foto originali archiviate sul Server per RapidOCR e TeamSystem restano sempre ad alta risoluzione (1800 px)."
+        )
+        prefill_hint.setWordWrap(True)
+        prefill_hint.setObjectName("settingsFieldHint")
+        card_ctx.body_layout.addWidget(prefill_hint)
+        root.addWidget(card_ctx)
+
+        # Card 3: Accelerazione GPU Runtime Ollama e Avvio Server
+        card_gpu = SettingsSectionCard(
+            "Accelerazione GPU Runtime Ollama e Avvio Server",
+            accent_color="#0F766E",
+            subtitle="Parametri applicati al processo ollama serve locale (Flash Attention, KV Cache quantizzata e startup).",
+        )
 
         self.flash_attention_cb = QCheckBox(
             "Abilita Flash Attention (OLLAMA_FLASH_ATTENTION=1) — accelera il prefill e abilita KV Cache quantizzata"
         )
         self.flash_attention_cb.setChecked(True)
         self.flash_attention_cb.toggled.connect(self._on_flash_attention_toggled)
-        form_gpu.addRow("", self.flash_attention_cb)
+        card_gpu.body_layout.addWidget(self.flash_attention_cb)
 
-        self.kv_cache_combo = QComboBox()
+        gpu_grid = QGridLayout()
+        gpu_grid.setHorizontalSpacing(14)
+        gpu_grid.setVerticalSpacing(10)
+
+        self.kv_cache_combo = configure_responsive_combo(QComboBox(), min_chars=14)
         for label, code in _KV_CACHE_OPTIONS:
             self.kv_cache_combo.addItem(label, code)
         self.kv_cache_combo.currentIndexChanged.connect(self._update_env_preview)
-        form_gpu.addRow("KV Cache (OLLAMA_KV_CACHE_TYPE):", self.kv_cache_combo)
 
-        slots_row = QHBoxLayout()
-        slots_row.setSpacing(12)
         self.num_parallel_spin = QSpinBox()
         self.num_parallel_spin.setRange(1, 4)
         self.num_parallel_spin.setValue(1)
-        self.num_parallel_spin.setToolTip("Consigliato 1 su GPU 8 GB: evita che Ollama moltiplichi la KV cache per più slot paralleli.")
+        self.num_parallel_spin.setToolTip("Consigliato 1 su GPU 8 GB: evita duplicazione della KV cache.")
         self.num_parallel_spin.valueChanged.connect(self._update_env_preview)
-        slots_row.addWidget(QLabel("Slot paralleli:"))
-        slots_row.addWidget(self.num_parallel_spin)
 
         self.max_loaded_spin = QSpinBox()
         self.max_loaded_spin.setRange(1, 4)
         self.max_loaded_spin.setValue(1)
         self.max_loaded_spin.setToolTip("Consigliato 1: mantiene in VRAM solo il modello VLM attivo.")
         self.max_loaded_spin.valueChanged.connect(self._update_env_preview)
-        slots_row.addWidget(QLabel("Max modelli in VRAM:"))
-        slots_row.addWidget(self.max_loaded_spin)
-        slots_row.addStretch()
-        form_gpu.addRow("Concorrenza VRAM:", slots_row)
+
+        gpu_grid.addWidget(make_field_block("KV Cache (OLLAMA_KV_CACHE_TYPE)", self.kv_cache_combo), 0, 0)
+        gpu_grid.addWidget(make_field_block("Slot paralleli", self.num_parallel_spin), 0, 1)
+        gpu_grid.addWidget(make_field_block("Max modelli in VRAM", self.max_loaded_spin), 0, 2)
+        gpu_grid.setColumnStretch(0, 3)
+        gpu_grid.setColumnStretch(1, 1)
+        gpu_grid.setColumnStretch(2, 1)
+        card_gpu.body_layout.addLayout(gpu_grid)
 
         self.autostart_ollama_cb = QCheckBox(
             "Avvia automaticamente Ollama locale all'avvio di PaoloSoft Server se spento"
         )
         self.autostart_ollama_cb.setChecked(True)
-        form_gpu.addRow("", self.autostart_ollama_cb)
+        card_gpu.body_layout.addWidget(self.autostart_ollama_cb)
 
         self.warmup_startup_cb = QCheckBox(
             "Pre-carica automaticamente il modello in VRAM all'avvio del Server (reattivo alla prima richiesta)"
         )
         self.warmup_startup_cb.setChecked(True)
-        form_gpu.addRow("", self.warmup_startup_cb)
+        card_gpu.body_layout.addWidget(self.warmup_startup_cb)
 
         self.env_preview_label = QLabel("")
         self.env_preview_label.setWordWrap(True)
         self.env_preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.env_preview_label.setStyleSheet(
-            "background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 5px; padding: 6px 8px; "
-            "font-family: Consolas, monospace; font-size: 11px; color: #334155;"
+            "background-color: #0F172A; border: 1px solid #334155; border-radius: 6px; padding: 8px 10px; "
+            "font-family: Consolas, monospace; font-size: 11px; color: #E2E8F0;"
         )
-        form_gpu.addRow("Variabili runtime:", self.env_preview_label)
-        root.addWidget(grp_gpu)
+        card_gpu.body_layout.addWidget(make_field_block("Variabili ambiente runtime calcolate", self.env_preview_label))
+        root.addWidget(card_gpu)
+        root.addStretch(1)
 
-        # Feedback + Barra Pulsanti
-        self.feedback_label = QLabel("")
-        self.feedback_label.setWordWrap(True)
-        self.feedback_label.setStyleSheet("font-size: 12px; color: #334155;")
-        root.addWidget(self.feedback_label)
-
-        actions_row = QHBoxLayout()
-        actions_row.setSpacing(8)
-        self.btn_save = QPushButton("Salva Impostazioni AI")
-        apply_button_style(self.btn_save, "primary")
-        self.btn_save.clicked.connect(self.save_config)
-        actions_row.addWidget(self.btn_save)
-
-        self.btn_warmup = QPushButton("Pre-carica in VRAM Ora")
-        apply_button_style(self.btn_warmup, "success")
-        self.btn_warmup.setToolTip(
-            "Salva i parametri correnti e carica subito il modello in VRAM con num_ctx e keep_alive configurati."
-        )
-        self.btn_warmup.clicked.connect(lambda: self._run_warmup(restart_ollama=False))
-        actions_row.addWidget(self.btn_warmup)
-
-        self.btn_restart_ollama = QPushButton("Applica Env & Riavvia Ollama Locale")
-        apply_button_style(self.btn_restart_ollama, "warning")
-        self.btn_restart_ollama.setToolTip(
-            "Salva, applica OLLAMA_FLASH_ATTENTION=1 / OLLAMA_KV_CACHE_TYPE / OLLAMA_KEEP_ALIVE=-1, "
-            "riavvia il processo ollama serve locale e pre-carica il modello in VRAM."
-        )
-        self.btn_restart_ollama.clicked.connect(lambda: self._run_warmup(restart_ollama=True))
-        actions_row.addWidget(self.btn_restart_ollama)
-        actions_row.addStretch()
-        root.addLayout(actions_row)
-        root.addStretch()
-
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
+        outer.addWidget(page)
+        install_settings_wheel_guard(page)
         self._update_env_preview()
+
+    def _set_feedback(self, message: str, tone: str = "info") -> None:
+        """Aggiorna il banner operativo di feedback AI/Ollama (`_set_feedback`).
+
+        Args:
+            message (str): Testo di feedback da mostrare.
+            tone (str): Tono semantico (`'info'`, `'success'`, `'warning'`, `'danger'`).
+        """
+        self.feedback_label.setText(message)
+        if hasattr(self, "_feedback_banner"):
+            self._feedback_banner.set_tone(tone)
+            self._feedback_banner.setVisible(bool(message))
 
     def _selected_model_id(self) -> str:
         """Restituisce il tag modello Ollama attualmente selezionato o digitato (`_selected_model_id`).
@@ -585,11 +622,8 @@ class CheckinAiSettingsWidget(QWidget):
             resp = self._client.get_config()
         except Exception as exc:
             self.status_badge.setText("Server / Modulo Check-in non raggiungibile")
-            self.status_badge.setStyleSheet(
-                "padding: 4px 10px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-weight: 700; font-size: 11.5px;"
-            )
-            self.feedback_label.setText(f"Impossibile leggere la configurazione AI dal Server: {exc}")
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #B91C1C;")
+            apply_status_pill_style(self.status_badge, "danger", compact=True)
+            self._set_feedback(f"Impossibile leggere la configurazione AI dal Server: {exc}", "danger")
             return
 
         cfg = resp.get("config") if isinstance(resp.get("config"), dict) else {}
@@ -618,19 +652,13 @@ class CheckinAiSettingsWidget(QWidget):
 
         if reachable and model_ok:
             self.status_badge.setText(f"Ollama GPU OK ({active_model})")
-            self.status_badge.setStyleSheet(
-                "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700; font-size: 11.5px;"
-            )
+            apply_status_pill_style(self.status_badge, "success", compact=True)
         elif reachable:
             self.status_badge.setText(f"Ollama online · modello '{active_model}' da scaricare")
-            self.status_badge.setStyleSheet(
-                "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700; font-size: 11.5px;"
-            )
+            apply_status_pill_style(self.status_badge, "warning", compact=True)
         else:
             self.status_badge.setText("Ollama non raggiungibile")
-            self.status_badge.setStyleSheet(
-                "padding: 4px 10px; border-radius: 10px; background: #FEF3C7; color: #92400E; font-weight: 700; font-size: 11.5px;"
-            )
+            apply_status_pill_style(self.status_badge, "warning", compact=True)
 
         self._syncing_controls = True
         try:
@@ -692,11 +720,11 @@ class CheckinAiSettingsWidget(QWidget):
 
         last_wu = resp.get("last_warmup_status")
         if isinstance(last_wu, dict) and last_wu.get("warmed_up"):
-            self.feedback_label.setText(
+            self._set_feedback(
                 f"Ultimo warmup VRAM riuscito: {last_wu.get('model')} · ctx {last_wu.get('num_ctx')} · "
-                f"keep_alive={last_wu.get('keep_alive')} · load {last_wu.get('load_ms')} ms."
+                f"keep_alive={last_wu.get('keep_alive')} · load {last_wu.get('load_ms')} ms.",
+                "success",
             )
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #166534; font-weight: 600;")
 
     def _collect_update_kwargs(self) -> dict[str, Any]:
         """Raccoglie i parametri modificati nella UI nel dizionario pronto per `update_config()` (`_collect_update_kwargs`).
@@ -739,22 +767,19 @@ class CheckinAiSettingsWidget(QWidget):
             res = self._client.update_config(**kwargs)
             self._default_num_ctx = int(kwargs["num_ctx"])
             self._model_num_ctx_map = dict(kwargs["vlm_model_num_ctx"])
-            self.feedback_label.setText(
+            self._set_feedback(
                 f"Impostazioni AI salvate sul Server: modello '{kwargs['vlm_model']}', "
                 f"context window {kwargs['num_ctx']} tok, keep_alive={kwargs['keep_alive']}, "
                 f"Flash Attention={'1' if kwargs['ollama_flash_attention'] else '0'}, "
-                f"KV cache={kwargs['ollama_kv_cache_type']}."
+                f"KV cache={kwargs['ollama_kv_cache_type']}.",
+                "success",
             )
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #166534; font-weight: 600;")
             if res.get("ollama_reachable") and res.get("vlm_model_available"):
                 self.status_badge.setText(f"Ollama GPU OK ({kwargs['vlm_model']})")
-                self.status_badge.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #DCFCE7; color: #166534; font-weight: 700; font-size: 11.5px;"
-                )
+                apply_status_pill_style(self.status_badge, "success", compact=True)
             return True
         except Exception as exc:
-            self.feedback_label.setText(f"Errore salvataggio impostazioni AI: {exc}")
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #B91C1C; font-weight: 600;")
+            self._set_feedback(f"Errore salvataggio impostazioni AI: {exc}", "danger")
             QMessageBox.warning(self, "Errore salvataggio impostazioni AI", str(exc))
             return False
 
@@ -775,8 +800,7 @@ class CheckinAiSettingsWidget(QWidget):
             if restart_ollama
             else f"Pre-caricamento '{kwargs['vlm_model']}' (ctx {kwargs['num_ctx']}) in VRAM in corso..."
         )
-        self.feedback_label.setText(action_txt)
-        self.feedback_label.setStyleSheet("font-size: 12px; color: #1E40AF; font-weight: 600;")
+        self._set_feedback(action_txt, "info")
 
         def _task() -> dict[str, Any]:
             """Invoca `warmup_model()` sul Server in un thread worker (`_task`).
@@ -819,17 +843,16 @@ class CheckinAiSettingsWidget(QWidget):
         self._set_action_buttons_enabled(True)
         if res.get("ok"):
             restarted_note = " (Ollama locale riavviato con nuove env)" if res.get("ollama_restarted") else ""
-            self.feedback_label.setText(
+            self._set_feedback(
                 f"Modello '{res.get('model')}' pronto in VRAM{restarted_note} · "
                 f"ctx {res.get('num_ctx')} · keep_alive={res.get('keep_alive')} · "
-                f"caricamento {res.get('load_ms', 0)} ms."
+                f"caricamento {res.get('load_ms', 0)} ms.",
+                "success",
             )
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #166534; font-weight: 700;")
             self.load_config()
         else:
             err = str(res.get("error") or "Errore sconosciuto durante warmup VRAM.")
-            self.feedback_label.setText(f"Warmup VRAM non completato: {err}")
-            self.feedback_label.setStyleSheet("font-size: 12px; color: #B91C1C; font-weight: 600;")
+            self._set_feedback(f"Warmup VRAM non completato: {err}", "danger")
 
     def _on_warmup_error(self, err_msg: str) -> None:
         """Gestisce errori del worker di warmup VRAM (`_on_warmup_error`).
@@ -839,8 +862,7 @@ class CheckinAiSettingsWidget(QWidget):
         """
         self._warmup_worker = None
         self._set_action_buttons_enabled(True)
-        self.feedback_label.setText(f"Errore warmup VRAM / riavvio Ollama: {err_msg}")
-        self.feedback_label.setStyleSheet("font-size: 12px; color: #B91C1C; font-weight: 600;")
+        self._set_feedback(f"Errore warmup VRAM / riavvio Ollama: {err_msg}", "danger")
 
     def _on_pull_model_clicked(self) -> None:
         """Avvia sul Server il download del modello Ollama selezionato (`_on_pull_model_clicked`)."""

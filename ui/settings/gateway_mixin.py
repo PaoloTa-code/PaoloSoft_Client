@@ -4,20 +4,18 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QScrollArea,
-    QWidget,
-    QVBoxLayout,
-    QGroupBox,
-    QFormLayout,
-    QComboBox,
-    QLineEdit,
-    QHBoxLayout,
-    QPushButton,
     QCheckBox,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 from api_sdk.remote_catalogs import CatalogHttpCache
 from core.exceptions import ConfigurationFormatError
@@ -33,6 +31,16 @@ from services.contracts.payments import (
 )
 from ui.settings.headers_editor import BrowserHeadersEditorWidget
 from ui.shell.async_runner import BackgroundTask
+from .theme import (
+    SETTINGS_SECTION_META,
+    SettingsSectionCard,
+    apply_status_pill_style,
+    build_settings_page_shell,
+    configure_responsive_combo,
+    install_settings_wheel_guard,
+    make_field_block,
+    tinted_svg_icon,
+)
 
 
 class SettingsGatewayMixin:
@@ -48,23 +56,46 @@ class SettingsGatewayMixin:
         """Esegue l'operazione di configurazione pagamento gateway di pagamento scheda UI (`setup_payment_gateway_tab`) di `SettingsGatewayMixin`.
 
         Returns:
-            Istanza di `Any` risultante dall'esecuzione.
+            QWidget: Pagina shell con barra azioni superiore fissa e card di configurazione Teya.
         """
         self._teya_verify_worker: Optional[BackgroundTask] = None
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setSpacing(14)
-        layout.setContentsMargins(16, 16, 16, 16)
+        meta = SETTINGS_SECTION_META.get("gateway")
 
-        # 1. Gateway Provider & Credentials Group
-        gw_group = QGroupBox(self.tr("Configurazione Gateway di Pagamento"))
-        gw_group.setStyleSheet("font-weight: bold;")
-        gw_layout = QFormLayout(gw_group)
-        gw_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.gw_status_lbl = QLabel()
+        self.gw_status_lbl.setVisible(False)
 
-        self.gw_provider_combo = QComboBox()
+        self.test_teya_btn = QPushButton(self.tr("Verifica Accesso Teya"))
+        self.test_teya_btn.setObjectName("settingsSecondaryBtn")
+        self.test_teya_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/refresh.svg"), "#1E40AF", 14))
+        self.test_teya_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_teya_btn.clicked.connect(self.test_teya_connection)
+
+        self.save_gw_btn = QPushButton(self.tr("Salva Impostazioni Gateway"))
+        self.save_gw_btn.setObjectName("settingsPrimaryBtn")
+        self.save_gw_btn.setIcon(tinted_svg_icon(resource_path("assets/icons/save.svg"), "#FFFFFF", 14))
+        self.save_gw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_gw_btn.clicked.connect(self.save_payment_gateway_settings)
+
+        page_shell, layout, _title_lbl = build_settings_page_shell(
+            self.tr("Gateway di Pagamento (Teya)"),
+            meta.subtitle if meta else "",
+            accent_color=meta.accent_color if meta else "#0284C7",
+            badge_widget=self.gw_status_lbl,
+            actions=[self.test_teya_btn, self.save_gw_btn],
+            scrollable=True,
+        )
+
+        # 1. Card: Connessione e Credenziali Gateway
+        gw_card = SettingsSectionCard(
+            self.tr("Connessione e Credenziali Gateway"),
+            accent_color="#0284C7",
+            subtitle=self.tr("Parametri di accesso al portale Teya Business per la generazione e verifica dei link di pagamento."),
+        )
+        gw_grid = QGridLayout()
+        gw_grid.setHorizontalSpacing(14)
+        gw_grid.setVerticalSpacing(10)
+
+        self.gw_provider_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         try:
             providers_list = PaymentsServiceClient().get_config().get("supported_providers") or []
             if providers_list:
@@ -77,62 +108,82 @@ class SettingsGatewayMixin:
             pass
         if self.gw_provider_combo.count() == 0:
             self.gw_provider_combo.addItem("Teya Business (teya)", "teya")
-        gw_layout.addRow(self.tr("Provider Gateway:"), self.gw_provider_combo)
 
         self.teya_url_input = QLineEdit()
         self.teya_url_input.setPlaceholderText("https://business.teya.com")
-        gw_layout.addRow(self.tr("URL Portale Teya:"), self.teya_url_input)
 
         self.teya_username_input = QLineEdit()
         self.teya_username_input.setPlaceholderText("Email o username di accesso a business.teya.com")
-        gw_layout.addRow(self.tr("Email / Username Teya:"), self.teya_username_input)
 
         self.teya_password_input = QLineEdit()
         self.teya_password_input.setEchoMode(QLineEdit.EchoMode.Password)
-        pwd_layout = QHBoxLayout()
-        pwd_layout.addWidget(self.teya_password_input)
+        pwd_wrap = QWidget()
+        pwd_wrap.setObjectName("settingsTransparentBox")
+        pwd_layout = QHBoxLayout(pwd_wrap)
+        pwd_layout.setContentsMargins(0, 0, 0, 0)
+        pwd_layout.setSpacing(6)
+        pwd_layout.addWidget(self.teya_password_input, 1)
         self.teya_show_pwd_btn = QPushButton(self.tr("Mostra"))
+        self.teya_show_pwd_btn.setObjectName("settingsGhostBtn")
         self.teya_show_pwd_btn.setCheckable(True)
+        self.teya_show_pwd_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.teya_show_pwd_btn.toggled.connect(
             lambda checked: self.teya_password_input.setEchoMode(
                 QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
             )
         )
         pwd_layout.addWidget(self.teya_show_pwd_btn)
-        gw_layout.addRow(self.tr("Password Teya:"), pwd_layout)
 
-        layout.addWidget(gw_group)
+        gw_grid.addWidget(make_field_block(self.tr("Provider Gateway"), self.gw_provider_combo), 0, 0)
+        gw_grid.addWidget(make_field_block(self.tr("URL Portale Teya"), self.teya_url_input), 0, 1)
+        gw_grid.addWidget(make_field_block(self.tr("Email / Username Teya"), self.teya_username_input), 1, 0)
+        gw_grid.addWidget(make_field_block(self.tr("Password Teya"), pwd_wrap), 1, 1)
+        gw_grid.setColumnStretch(0, 1)
+        gw_grid.setColumnStretch(1, 1)
+        gw_card.body_layout.addLayout(gw_grid)
+        layout.addWidget(gw_card)
 
-        # 2. Defaults Group
-        defaults_group = QGroupBox(self.tr("Impostazioni Predefinite per i Preventivi"))
-        defaults_group.setStyleSheet("font-weight: bold;")
-        def_layout = QFormLayout(defaults_group)
-        def_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        # 2. Card: Causale Sicura Teya e Predefiniti Preventivi
+        defaults_card = SettingsSectionCard(
+            self.tr("Causale Sicura Teya e Predefiniti Preventivi"),
+            accent_color="#0F766E",
+            subtitle=self.tr("Configura l'importo predefinito del link e il formato della causale compatibile con i limiti Teya (max 60 caratteri)."),
+        )
+        def_grid = QGridLayout()
+        def_grid.setHorizontalSpacing(14)
+        def_grid.setVerticalSpacing(10)
 
-        self.teya_default_target_combo = QComboBox()
+        self.teya_default_target_combo = configure_responsive_combo(QComboBox(), min_chars=12)
         self.teya_default_target_combo.addItem(self.tr("Totale preventivo"), "total")
         self.teya_default_target_combo.addItem(self.tr("Caparra confirmatoria"), "caparra")
-        def_layout.addRow(self.tr("Importo Link Predefinito:"), self.teya_default_target_combo)
 
-        self.teya_template_preset_combo = QComboBox()
-        self.teya_template_preset_combo.setStyleSheet("font-weight: normal;")
+        self.teya_template_preset_combo = configure_responsive_combo(QComboBox(), min_chars=14)
         self.teya_template_preset_combo.addItem(self.tr("-- Scegli un formato preimpostato --"), "")
         for preset_label, preset_tpl in PAYMENT_DESCRIPTION_PRESETS:
             self.teya_template_preset_combo.addItem(preset_label, preset_tpl)
         self.teya_template_preset_combo.currentIndexChanged.connect(self._on_teya_template_preset_selected)
-        def_layout.addRow(self.tr("Modelli Rapidi Causale:"), self.teya_template_preset_combo)
 
         self.teya_template_input = QLineEdit()
-        self.teya_template_input.setStyleSheet("font-weight: normal;")
         self.teya_template_input.setPlaceholderText(DEFAULT_TEYA_SAFE_PAYMENT_DESCRIPTION_TEMPLATE)
         self.teya_template_input.textChanged.connect(self._update_teya_template_preview)
-        def_layout.addRow(self.tr("Modello Causale / Riferimento:"), self.teya_template_input)
 
-        # Pulsanti rapidi per inserire segnaposto senza caratteri speciali
-        chips_container = QWidget()
-        chips_vbox = QVBoxLayout(chips_container)
-        chips_vbox.setContentsMargins(0, 0, 0, 0)
-        chips_vbox.setSpacing(4)
+        def_grid.addWidget(make_field_block(self.tr("Importo Link Predefinito"), self.teya_default_target_combo), 0, 0)
+        def_grid.addWidget(make_field_block(self.tr("Modelli Rapidi Causale"), self.teya_template_preset_combo), 0, 1)
+        def_grid.addWidget(make_field_block(self.tr("Modello Causale / Riferimento"), self.teya_template_input), 1, 0, 1, 2)
+        def_grid.setColumnStretch(0, 1)
+        def_grid.setColumnStretch(1, 1)
+        defaults_card.body_layout.addLayout(def_grid)
+
+        # Sub-card segnaposto e anteprima live
+        chips_card = QFrame()
+        chips_card.setObjectName("settingsSubCard")
+        chips_vbox = QVBoxLayout(chips_card)
+        chips_vbox.setContentsMargins(12, 10, 12, 10)
+        chips_vbox.setSpacing(6)
+
+        chips_lbl = QLabel(self.tr("Segnaposto rapidi (clicca per inserire nel modello):"))
+        chips_lbl.setObjectName("settingsFieldLabel")
+        chips_vbox.addWidget(chips_lbl)
 
         quick_rows = (
             (
@@ -158,17 +209,12 @@ class SettingsGatewayMixin:
         for row_tokens in quick_rows:
             row_h = QHBoxLayout()
             row_h.setContentsMargins(0, 0, 0, 0)
-            row_h.setSpacing(4)
+            row_h.setSpacing(5)
             for tok in row_tokens:
                 btn = QPushButton(tok)
+                btn.setObjectName("settingsChipBtn")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setToolTip(placeholder_docs.get(tok, tok))
-                btn.setStyleSheet(
-                    "QPushButton { background-color: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; "
-                    "border-radius: 4px; padding: 2px 6px; font-family: Consolas, monospace; font-size: 11px; "
-                    "font-weight: normal; } "
-                    "QPushButton:hover { background-color: #e0f2fe; border-color: #0284c7; color: #0369a1; }"
-                )
                 btn.clicked.connect(lambda _checked=False, t=tok: self._insert_teya_template_placeholder(t))
                 row_h.addWidget(btn)
             row_h.addStretch(1)
@@ -176,65 +222,34 @@ class SettingsGatewayMixin:
 
         self.teya_template_preview_lbl = QLabel()
         self.teya_template_preview_lbl.setWordWrap(True)
-        self.teya_template_preview_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #334155;")
         chips_vbox.addWidget(self.teya_template_preview_lbl)
 
         teya_hint_lbl = QLabel(
             self.tr(
-                "Suggerimento Teya: usa segnaposto senza '/' o virgole (es. "
+                "Suggerimento Teya: evita '/' o virgole (es. "
                 "\"{room_code} dal {check_in_day} al {check_out_day} {check_out_month} {last_name}\" -> "
                 "\"DLX dal 6 al 12 Dicembre Rossi\") e resta entro 60 caratteri."
             )
         )
         teya_hint_lbl.setWordWrap(True)
-        teya_hint_lbl.setStyleSheet("font-weight: normal; font-size: 11px; color: #64748b;")
+        teya_hint_lbl.setObjectName("settingsFieldHint")
         chips_vbox.addWidget(teya_hint_lbl)
-        def_layout.addRow(self.tr("Segnaposto e Anteprima:"), chips_container)
+        defaults_card.body_layout.addWidget(chips_card)
         self._update_teya_template_preview()
 
-        self.teya_default_enabled_cb = QCheckBox(self.tr("Abilita link di pagamento di default sui nuovi preventivi"))
-        def_layout.addRow("", self.teya_default_enabled_cb)
-
-        layout.addWidget(defaults_group)
-
-        # 2b. Custom Playwright / API Request Headers Group
-        self.teya_headers_editor = BrowserHeadersEditorWidget("Teya Business", parent=container)
-        layout.addWidget(self.teya_headers_editor)
-
-        # 3. Actions & Status
-        from ui.button_styles import apply_button_style
-
-        actions_layout = QHBoxLayout()
-        self.save_gw_btn = QPushButton(self.tr("Salva Impostazioni Gateway"))
-        self.save_gw_btn.setIcon(QIcon(resource_path("assets/icons/save.svg")))
-        apply_button_style(self.save_gw_btn, "#0284c7", padding_v=8, padding_h=16, radius=6)
-        self.save_gw_btn.clicked.connect(self.save_payment_gateway_settings)
-        actions_layout.addWidget(self.save_gw_btn)
-
-        self.test_teya_btn = QPushButton(self.tr("Verifica Accesso Teya"))
-        self.test_teya_btn.setIcon(QIcon(resource_path("assets/icons/refresh.svg")))
-        apply_button_style(
-            self.test_teya_btn,
-            "#f1f5f9",
-            fg="#334155",
-            border="#cbd5e1",
-            padding_v=8,
-            padding_h=16,
-            radius=6,
+        self.teya_default_enabled_cb = QCheckBox(
+            self.tr("Abilita link di pagamento di default sui nuovi preventivi")
         )
-        self.test_teya_btn.clicked.connect(self.test_teya_connection)
-        actions_layout.addWidget(self.test_teya_btn)
+        defaults_card.body_layout.addWidget(self.teya_default_enabled_cb)
+        layout.addWidget(defaults_card)
 
-        self.gw_status_lbl = QLabel()
-        self.gw_status_lbl.setStyleSheet("font-size: 11px; font-weight: bold;")
-        actions_layout.addWidget(self.gw_status_lbl)
-        actions_layout.addStretch()
+        # 3. Card collassabile: Header HTTP Playwright / API
+        self.teya_headers_editor = BrowserHeadersEditorWidget("Teya Business")
+        layout.addWidget(self.teya_headers_editor)
+        layout.addStretch(1)
 
-        layout.addLayout(actions_layout)
-        layout.addStretch()
-
-        scroll.setWidget(container)
-        return scroll
+        install_settings_wheel_guard(page_shell)
+        return page_shell
 
     def _on_teya_template_preset_selected(self, index: int) -> None:
         """Applica al campo modello il formato preimpostato selezionato dalla tendina (`_on_teya_template_preset_selected`).
@@ -354,6 +369,17 @@ class SettingsGatewayMixin:
             )
             return
 
+    def _set_gw_status_badge(self, text: str, tone: str = "info") -> None:
+        """Aggiorna la pillola di stato nella barra superiore del Gateway (`_set_gw_status_badge`).
+
+        Args:
+            text (str): Messaggio di stato sintetico.
+            tone (str): Tono semantico (`'info'`, `'success'`, `'danger'`, `'warning'`).
+        """
+        self.gw_status_lbl.setText(text)
+        apply_status_pill_style(self.gw_status_lbl, tone, compact=True)
+        self.gw_status_lbl.setVisible(bool(text))
+
     def save_payment_gateway_settings(self):
         """Salva in modo persistente pagamento gateway di pagamento impostazioni (`save_payment_gateway_settings`) di `SettingsGatewayMixin`.
         """
@@ -362,10 +388,7 @@ class SettingsGatewayMixin:
             try:
                 custom_headers = self.teya_headers_editor.validate_and_get_headers()
             except ConfigurationFormatError as exc:
-                self.gw_status_lbl.setText(
-                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc))
-                )
-                self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+                self._set_gw_status_badge(self.tr("Header HTTP non validi"), "danger")
                 QMessageBox.warning(
                     self,
                     self.tr("Header HTTP Teya non validi"),
@@ -391,18 +414,15 @@ class SettingsGatewayMixin:
             CatalogHttpCache.invalidate()
             if self.teya_password_input.text():
                 self._has_saved_teya_password = True
-            self.gw_status_lbl.setText(self.tr("✅ Impostazioni Gateway salvate con successo!"))
-            self.gw_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
+            self._set_gw_status_badge(self.tr("Salvato"), "success")
             QMessageBox.information(
                 self,
                 self.tr("Impostazioni Salvate"),
                 self.tr("Le credenziali e impostazioni del Gateway di Pagamento sono state salvate con successo."),
             )
         except Exception as e:
-            self.gw_status_lbl.setText(
-                self.tr("❌ Errore durante il salvataggio: {error}").format(error=str(e))
-            )
-            self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+            self._set_gw_status_badge(self.tr("Errore salvataggio"), "danger")
+            QMessageBox.critical(self, self.tr("Errore"), str(e))
 
     def test_teya_connection(self):
         """Esegue l'operazione di test Teya Business connessione (`test_teya_connection`) di `SettingsGatewayMixin`.
@@ -430,10 +450,7 @@ class SettingsGatewayMixin:
             try:
                 preview_headers = self.teya_headers_editor.validate_and_get_headers()
             except ConfigurationFormatError as exc:
-                self.gw_status_lbl.setText(
-                    self.tr("❌ Header HTTP non validi: {error}").format(error=str(exc))
-                )
-                self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+                self._set_gw_status_badge(self.tr("Header HTTP non validi"), "danger")
                 QMessageBox.warning(
                     self,
                     self.tr("Header HTTP Teya non validi"),
@@ -442,8 +459,7 @@ class SettingsGatewayMixin:
                 return
         self._last_teya_preview_headers = preview_headers
 
-        self.gw_status_lbl.setText(self.tr("⏳ Verifica accesso a Teya in corso..."))
-        self.gw_status_lbl.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 11px;")
+        self._set_gw_status_badge(self.tr("Verifica in corso..."), "info")
         self.test_teya_btn.setEnabled(False)
 
         use_unattended = True
@@ -488,12 +504,10 @@ class SettingsGatewayMixin:
         self._teya_verify_worker = None
         self.test_teya_btn.setEnabled(True)
         if ok:
-            self.gw_status_lbl.setText(f"✅ {msg}")
-            self.gw_status_lbl.setStyleSheet("color: #16a34a; font-weight: bold; font-size: 11px;")
+            self._set_gw_status_badge(self.tr("Accesso verificato"), "success")
             QMessageBox.information(self, self.tr("Verifica Connessione Teya"), msg)
         else:
-            self.gw_status_lbl.setText(self.tr("❌ Verifica fallita"))
-            self.gw_status_lbl.setStyleSheet("color: #dc2626; font-weight: bold; font-size: 11px;")
+            self._set_gw_status_badge(self.tr("Verifica fallita"), "danger")
             low_msg = str(msg or "").lower()
             if any(
                 k in low_msg for k in ("teya_interactive_login_required", "captcha", "verifica interattiva", "409")
