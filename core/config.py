@@ -745,7 +745,8 @@ DEFAULT_CHECKIN_OLLAMA_MAX_LOADED_MODELS = 1
 DEFAULT_CHECKIN_WARMUP_ON_STARTUP = True
 DEFAULT_CHECKIN_OLLAMA_AUTOSTART = True
 DEFAULT_CHECKIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024
-DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 1800
+DEFAULT_CHECKIN_TARGET_IMAGE_BYTES = 700 * 1024
+DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION = 2400
 DEFAULT_CHECKIN_VLM_MAX_IMAGE_DIMENSION = 1280
 DEFAULT_CHECKIN_ALLOW_MOBILE_DIRECT_PMS_SUBMIT = False
 DEFAULT_CHECKIN_PWA_HTTPS_ENABLED = True
@@ -974,6 +975,14 @@ def get_checkin_config() -> dict[str, Any]:
         max_image_bytes = DEFAULT_CHECKIN_MAX_IMAGE_BYTES
 
     try:
+        target_image_bytes = max(
+            150 * 1024,
+            min(int(sec.get("target_image_bytes", DEFAULT_CHECKIN_TARGET_IMAGE_BYTES)), 5 * 1024 * 1024),
+        )
+    except (TypeError, ValueError):
+        target_image_bytes = DEFAULT_CHECKIN_TARGET_IMAGE_BYTES
+
+    try:
         max_image_dimension = max(
             640,
             min(int(sec.get("max_image_dimension", DEFAULT_CHECKIN_MAX_IMAGE_DIMENSION)), 4096),
@@ -1042,6 +1051,7 @@ def get_checkin_config() -> dict[str, Any]:
         "warmup_on_startup": warmup_on_startup,
         "ollama_autostart_on_startup": ollama_autostart_on_startup,
         "max_image_bytes": max_image_bytes,
+        "target_image_bytes": target_image_bytes,
         "max_image_dimension": max_image_dimension,
         "vlm_max_image_dimension": vlm_max_image_dimension,
         "media_dir": media_dir,
