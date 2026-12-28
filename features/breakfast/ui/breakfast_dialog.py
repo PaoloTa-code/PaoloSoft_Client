@@ -565,8 +565,9 @@ class BreakfastMultiChannelSendDialog(QDialog):
             if send_wa:
                 msg_client = MessagingServiceClient()
                 for num in wa_numbers:
+                    wire_num = f"+{num}" if (num and num.isdigit()) else num
                     res = msg_client.send_file(
-                        num,
+                        wire_num,
                         self.pdf_path,
                         caption=wa_caption,
                         default_prefix="39",

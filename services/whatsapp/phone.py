@@ -30,7 +30,10 @@ def clean_phone_input(raw_phone: str) -> str:
     """
     if not raw_phone:
         return ""
-    cleaned = re.sub(r"\(\s*0\s*\)", "", str(raw_phone).strip())
+    cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", str(raw_phone)).strip()
+    if cleaned.startswith("\uff0b"):
+        cleaned = "+" + cleaned[1:]
+    cleaned = re.sub(r"\(\s*0\s*\)", "", cleaned)
     has_plus = cleaned.startswith("+")
     digits_only = re.sub(r"\D", "", cleaned)
     return ("+" + digits_only) if has_plus else digits_only

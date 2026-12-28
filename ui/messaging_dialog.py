@@ -604,9 +604,10 @@ class InstantMessagingSendDialog(QDialog):
                 Any: Risultato `DispatchResult`.
             """
             if not has_instance_override and type(self.provider).__module__.startswith("services.whatsapp"):
+                wire_target = f"+{target}" if (target and target.isdigit()) else target
                 if has_attachment:
                     return msg_client.send_file(
-                        target,
+                        wire_target,
                         self.attachment_path,
                         caption=text,
                         default_prefix=self.default_prefix,
@@ -615,7 +616,7 @@ class InstantMessagingSendDialog(QDialog):
                         wait_for_completion=wait_each,
                     )
                 return msg_client.send_text(
-                    target,
+                    wire_target,
                     text,
                     provider_id=getattr(self.provider, "provider_id", "whatsapp"),
                     default_prefix=self.default_prefix,
