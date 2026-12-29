@@ -211,6 +211,13 @@ class DocumentContextBuilder:
             room_rp = (getattr(room, "snapshot_rate_plan_name", "") or "").strip()
             room_rp_conds = (getattr(room, "snapshot_rate_plan_conditions", "") or "").strip()
             has_custom_rp = bool(room_rp)
+            if (
+                has_custom_rp
+                and not room_rp_conds
+                and document.rate_plan
+                and (document.rate_plan.name or "").strip().lower() == room_rp.lower()
+            ):
+                room_rp_conds = (document.rate_plan.conditions or "").strip()
 
             eff_rp = room_rp or (document.rate_plan.name if document.rate_plan else "") or ""
             eff_rp_conds = room_rp_conds if has_custom_rp else (document.rate_plan.conditions if document.rate_plan else "") or ""
@@ -718,6 +725,32 @@ class DocumentContextBuilder:
             or "11:00"
         ).strip()
 
+        eff_doc_rp_name = (document.rate_plan.name if document.rate_plan else "") or ""
+        eff_doc_rp_conds = (document.rate_plan.conditions if document.rate_plan else "") or ""
+        all_doc_rooms = list(document.all_rooms)
+        has_per_room_rp = bool(all_doc_rooms) and all(
+            bool((r.snapshot_rate_plan_name or "").strip()) for r in all_doc_rooms
+        )
+        if not is_multi_option and has_per_room_rp:
+            distinct_room_rp_keys = {
+                (r.snapshot_rate_plan_name or "").strip().lower()
+                for r in all_doc_rooms
+            }
+            if len(distinct_room_rp_keys) == 1:
+                uniform_rp_name = (all_doc_rooms[0].snapshot_rate_plan_name or "").strip()
+                uniform_rp_conds = next(
+                    (
+                        (r.snapshot_rate_plan_conditions or "").strip()
+                        for r in all_doc_rooms
+                        if (r.snapshot_rate_plan_conditions or "").strip()
+                    ),
+                    "",
+                )
+                if not uniform_rp_conds and eff_doc_rp_name.strip().lower() == uniform_rp_name.lower():
+                    uniform_rp_conds = eff_doc_rp_conds.strip()
+                eff_doc_rp_name = uniform_rp_name
+                eff_doc_rp_conds = uniform_rp_conds
+
         return {
             "document": document,
             "hotel_name": hotel_name,
@@ -817,12 +850,9 @@ class DocumentContextBuilder:
             "has_payment_link": bool(is_quote and safe_pay_url),
             "balance_due": document.balance_due if is_conf else 0.0,
             "amount_due": document.balance_due if is_conf else 0.0,
-            "snapshot_rate_plan_name": document.rate_plan.name if document.rate_plan else "",
-            "snapshot_rate_plan_conditions": document.rate_plan.conditions if document.rate_plan else "",
-            "has_per_room_rate_plans": (
-                bool(document.all_rooms)
-                and all(bool((r.snapshot_rate_plan_name or "").strip()) for r in document.all_rooms)
-            ),
+            "snapshot_rate_plan_name": eff_doc_rp_name,
+            "snapshot_rate_plan_conditions": eff_doc_rp_conds,
+            "has_per_room_rate_plans": has_per_room_rp,
             "snapshot_payment_instructions": document.payment_terms.instructions,
             "snapshot_ending_text": (
                 document.ending.text.strip()

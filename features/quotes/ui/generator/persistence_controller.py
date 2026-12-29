@@ -697,7 +697,13 @@ class GeneratorPersistenceMixin:
             rt_name = r_inp.room_combo.currentText() or f"Camera {idx}"
             bb_name = r_inp.board_combo.currentText() or ""
             bb_txt = f" ({bb_name})" if bb_name else ""
-            items.append(f"Proposta {idx}: {rt_name}{bb_txt} - € {r_inp.calculate_line_total():,.2f}")
+            rp_txt = (
+                f" [{r_inp.rate_plan_combo.currentText().strip()}]"
+                if r_inp.rate_plan_combo.currentData() is not None
+                and r_inp.rate_plan_combo.currentText().strip()
+                else ""
+            )
+            items.append(f"Proposta {idx}: {rt_name}{bb_txt}{rp_txt} - € {r_inp.calculate_line_total():,.2f}")
 
         chosen, ok = QInputDialog.getItem(
             self,
@@ -720,6 +726,23 @@ class GeneratorPersistenceMixin:
         for r in list(self.room_inputs):
             if r != chosen_comp:
                 self.remove_room_row(r)
+        chosen_rp_id = chosen_comp.rate_plan_combo.currentData()
+        if chosen_rp_id is not None and hasattr(self, "rate_plan_combo"):
+            rp_idx = self.rate_plan_combo.findData(chosen_rp_id)
+            if rp_idx >= 0:
+                prev_rp = self.rate_plan_combo.blockSignals(True)
+                try:
+                    self.rate_plan_combo.setCurrentIndex(rp_idx)
+                finally:
+                    self.rate_plan_combo.blockSignals(prev_rp)
+            chosen_rp_snap = getattr(chosen_comp, "loaded_rate_plan_snapshot", None)
+            self.loaded_rate_plan_snapshot = (
+                dict(chosen_rp_snap)
+                if isinstance(chosen_rp_snap, dict) and chosen_rp_snap.get("rate_plan_id") == chosen_rp_id
+                else None
+            )
+            if hasattr(self, "_sync_room_inherited_rate_plan_labels"):
+                self._sync_room_inherited_rate_plan_labels()
         prev_m = self.multi_option_check.blockSignals(True)
         try:
             self.multi_option_check.setChecked(False)

@@ -281,10 +281,17 @@ class GeneratorScrapingMixin:
             if row_rp_idx >= 0:
                 target_row.rate_plan_combo.setCurrentIndex(row_rp_idx)
 
-            # Also set document-level rate plan only if currently unset (-1)
+            # Aggiorna il piano del documento se non impostato oppure su camera singola (non multi-opzione)
+            is_single_room = len(self.room_inputs) == 1 and not (
+                hasattr(self, "multi_option_check") and self.multi_option_check.isChecked()
+            )
             idx = self.rate_plan_combo.findData(target_rp_id)
-            if idx >= 0 and self.rate_plan_combo.currentIndex() < 0:
-                self.rate_plan_combo.setCurrentIndex(idx)
+            if idx >= 0 and (self.rate_plan_combo.currentIndex() < 0 or is_single_room):
+                prev_rp = self.rate_plan_combo.blockSignals(True)
+                try:
+                    self.rate_plan_combo.setCurrentIndex(idx)
+                finally:
+                    self.rate_plan_combo.blockSignals(prev_rp)
                 if hasattr(self, "_sync_room_inherited_rate_plan_labels"):
                     self._sync_room_inherited_rate_plan_labels()
 
