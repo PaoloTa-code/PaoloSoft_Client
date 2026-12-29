@@ -268,7 +268,8 @@ class _MunicipalityPickerWidget(QWidget):
             self._last_results = {}
             labels: list[str] = []
             for m in items:
-                lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
+                base_lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
+                lbl = f"{base_lbl} [ex {m['historical_alias']}]" if m.get("historical_alias") else base_lbl
                 self._last_results[lbl] = m
                 labels.append(lbl)
 
@@ -295,6 +296,8 @@ class _MunicipalityPickerWidget(QWidget):
                 m = self._last_results.get(lbl)
                 if m:
                     self._selected = dict(m)
+                    clean_lbl = f"{m['name']} ({m['province']})" if m.get("province") else str(m["name"])
+                    self.line_edit.setText(clean_lbl)
 
             comp.activated.connect(_on_picked)
             self.line_edit.setCompleter(comp)
